@@ -2,23 +2,9 @@
 import React, { useMemo } from 'react';
 import { api } from '../utils/api';
 
-const normalizeTenant = (val = '') =>
-  String(val || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '_')
-    .slice(0, 32);
-
 export const ExecutiveView = ({ tenantId, evidences = [], userRole, regionAnchor = '' }) => {
   const currentUser = api?.getCurrentUser?.() || {};
-  const activeTenant = normalizeTenant(
-    tenantId ||
-      currentUser.tenantId ||
-      currentUser.tenantName ||
-      window.sessionStorage?.getItem('saare_tenant_domain') ||
-      window.localStorage?.getItem('saare_tenant_domain') ||
-      ''
-  );
+  const activeTenant = tenantId || currentUser.tenantId || 'No definido';
   const activeRole = userRole || currentUser.role || 'BOARD_EXECUTIVE_LEVEL_1';
 
   const { totalAudited, totalBlocked, blockRate } = useMemo(() => {
@@ -43,7 +29,7 @@ export const ExecutiveView = ({ tenantId, evidences = [], userRole, regionAnchor
           RESILIENCIA ESTRUCTURAL &amp; GOBERNANZA DE IA — DIRECCIÓN
         </h3>
         <p style={{ margin: 0, color: '#94a3b8', fontSize: '0.85rem', lineHeight: '1.5' }}>
-          Organización: <strong style={{ color: '#f8fafc' }}>{activeTenant || 'No definido'}</strong> | Rol:{' '}
+          Organización: <strong style={{ color: '#f8fafc' }}>{activeTenant}</strong> | Rol:{' '}
           <strong style={{ color: '#a78bfa' }}>{activeRole}</strong>
           {regionAnchor ? (
             <>

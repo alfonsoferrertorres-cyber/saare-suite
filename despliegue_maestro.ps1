@@ -916,12 +916,8 @@ if (-not $SkipSmokeTests -and -not $SkipEd25519Verify -and $VerifyEd25519Signatu
     $sigTenant = ($SmokeTenants | Select-Object -First 1)
     if ([string]::IsNullOrWhiteSpace($sigTenant)) { $sigTenant = "ENTERPRISE" }
 
-    if ($null -eq $lastSmokeResponse) {
-        $sigProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $sigTenant -BodyTenant $sigTenant -Token $effectiveToken -PromptText "Validacion forense Ed25519 en pipeline."
-        if ($sigProbe.Ok) {
-            $lastSmokeResponse = $sigProbe.Response
-        }
-    }
+    $sigProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $sigTenant -BodyTenant $sigTenant -Token $effectiveToken -PromptText "Validacion forense Ed25519 [$sigTenant]."
+    $lastSmokeResponse = if ($sigProbe.Ok) { $sigProbe.Response } else { $null }
 
     $pbNode = $null
     if ($null -ne $lastSmokeResponse -and $null -ne $lastSmokeResponse.proofBundle) {
@@ -929,8 +925,14 @@ if (-not $SkipSmokeTests -and -not $SkipEd25519Verify -and $VerifyEd25519Signatu
     }
 
     if ($null -ne $pbNode -and -not [string]::IsNullOrWhiteSpace([string]$pbNode.ed25519Signature)) {
+        $effectiveSigTenant = if (-not [string]::IsNullOrWhiteSpace([string]$pbNode.tenantId)) {
+            [string]$pbNode.tenantId
+        } else {
+            $sigTenant
+        }
+
         $verifyPayload = @{
-            tenantId         = [string]$pbNode.tenantId
+            tenantId         = $effectiveSigTenant
             traceId          = [string]$lastSmokeResponse.trace_id
             verdictId        = [string]$pbNode.verdictId
             payloadHash      = [string]$pbNode.payloadHash
@@ -944,7 +946,7 @@ if (-not $SkipSmokeTests -and -not $SkipEd25519Verify -and $VerifyEd25519Signatu
 
         $verifyHeaders = @{
             "Content-Type"   = "application/json"
-            "x-saare-tenant" = $sigTenant
+            "x-saare-tenant" = $effectiveSigTenant
         }
         if (-not [string]::IsNullOrWhiteSpace($effectiveToken)) {
             $verifyHeaders["Authorization"] = "Bearer $effectiveToken"

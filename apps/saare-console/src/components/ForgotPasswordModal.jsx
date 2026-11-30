@@ -1,112 +1,60 @@
 // saare-console/src/components/ForgotPasswordModal.jsx
-import React, { useState, useEffect, useRef } from 'react';
-import { API_BASE_URL, API_HOST } from '../utils/api';
+import React, { useState } from 'react';
+import { API_BASE_URL } from '../utils/api';
 
-const normalizeTenant = (val = '') =>
-  String(val || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '_')
-    .slice(0, 32);
-
-export default function ForgotPasswordModal({ onClose, tenantId = '' }) {
-  const [step, setStep] = useState(1);
+export default function ForgotPasswordModal({ onClose }) {
+  const [step, setStep] = useState(1); // Step 1: Pedir Email | Step 2: Pedir OTP y Nueva Clave
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState({ text: '', isError: false });
-  const closeTimerRef = useRef(null);
 
-  const baseUrl = String(API_BASE_URL || API_HOST || '').trim().replace(/\/+$/, '');
-  const cleanTenant = normalizeTenant(
-    tenantId ||
-      window.sessionStorage?.getItem('saare_tenant_domain') ||
-      window.localStorage?.getItem('saare_tenant_domain') ||
-      ''
-  );
-
-  useEffect(() => {
-    return () => {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    };
-  }, []);
-
-  const buildHeaders = () => {
-    const h = { 'Content-Type': 'application/json' };
-    if (cleanTenant) h['x-saare-tenant'] = cleanTenant;
-    return h;
-  };
-
+  // Enviar correo con OTP
   const handleRequestOtp = async (e) => {
     e.preventDefault();
     setLoading(true);
     setMsg({ text: '', isError: false });
 
     try {
-      const res = await fetch(`${baseUrl}/auth/forgot-password`, {
+      const res = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
         method: 'POST',
-        headers: buildHeaders(),
-        body: JSON.stringify({
-          email: email.trim().toLowerCase(),
-          ...(cleanTenant ? { tenantId: cleanTenant } : {})
-        })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email })
       });
-      const data = await res.json().catch(() => ({}));
-
-      if (res.ok) {
-        setMsg({
-          text: data.message || 'Se ha enviado el código de verificación a su correo.',
-          isError: false
-        });
-        setStep(2);
-      } else {
-        setMsg({
-          text: data.error || data.message || `Error ${res.status} al solicitar el código.`,
-          isError: true
-        });
-      }
-    } catch {
-      setMsg({ text: 'Error de conexión con el servidor de autenticación.', isError: true });
+      const data = await res.json();
+      
+      setMsg({ text: data.message, isError: false });
+      setStep(2);
+    } catch (err) {
+      setMsg({ text: "Error de conexión con el servidor de autenticación.", isError: true });
     } finally {
       setLoading(false);
     }
   };
 
+  // Restablecer clave con OTP
   const handleResetPassword = async (e) => {
     e.preventDefault();
     setLoading(true);
     setMsg({ text: '', isError: false });
 
     try {
-      const res = await fetch(`${baseUrl}/auth/reset-password`, {
+      const res = await fetch(`${API_BASE_URL}/auth/reset-password`, {
         method: 'POST',
-        headers: buildHeaders(),
-        body: JSON.stringify({
-          email: email.trim().toLowerCase(),
-          otp: otp.trim(),
-          newPassword,
-          ...(cleanTenant ? { tenantId: cleanTenant } : {})
-        })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ otp, newPassword })
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
 
       if (res.ok) {
-        setMsg({
-          text: data.message || 'Contraseña restablecida con éxito. Ya puedes iniciar sesión.',
-          isError: false
-        });
-        closeTimerRef.current = setTimeout(() => {
-          onClose?.();
-        }, 2000);
+        setMsg({ text: "¡Contraseña restablecida con éxito! Ya puedes iniciar sesión.", isError: false });
+        setTimeout(() => onClose(), 2000);
       } else {
-        setMsg({
-          text: data.error || data.message || `Error ${res.status} al verificar el código.`,
-          isError: true
-        });
+        setMsg({ text: data.error || "Error al verificar código.", isError: true });
       }
-    } catch {
-      setMsg({ text: 'Error en la verificación de credenciales.', isError: true });
+    } catch (err) {
+      setMsg({ text: "Error en la verificación de credenciales.", isError: true });
     } finally {
       setLoading(false);
     }
@@ -115,9 +63,9 @@ export default function ForgotPasswordModal({ onClose, tenantId = '' }) {
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
       <div style={{ background: '#0b0f19', border: '1px solid #1e293b', borderRadius: '16px', width: '100%', maxWidth: '400px', padding: '28px', color: '#fff' }}>
-
+        
         <h2 style={{ margin: '0 0 10px 0', fontSize: '1.1rem', color: '#38bdf8', fontWeight: '900' }}>
-          Recuperación de Credenciales S.A.A.R.E.
+          🔑 Recuperación de Credenciales S.A.A.R.E.
         </h2>
 
         {msg.text && (
@@ -129,31 +77,30 @@ export default function ForgotPasswordModal({ onClose, tenantId = '' }) {
         {step === 1 ? (
           <form onSubmit={handleRequestOtp} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <p style={{ fontSize: '0.8rem', color: '#94a3b8', margin: 0 }}>
-              Introduce tu correo corporativo. Se enviará un código de verificación válido durante 15 minutos.
+              Introduce tu correo corporativo. Se enviará un código de verificación de 6 dígitos válido durante 15 minutos.
             </p>
-            <input
-              type="email"
-              required
+            <input 
+              type="email" 
+              required 
               placeholder="usuario@empresa.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               style={{ width: '100%', padding: '10px', background: '#020617', border: '1px solid #1e293b', color: '#fff', borderRadius: '6px', fontSize: '0.85rem', boxSizing: 'border-box' }}
             />
-            <button
-              type="submit"
+            <button 
+              type="submit" 
               disabled={loading}
-              style={{ width: '100%', padding: '10px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '800', cursor: 'pointer' }}
-            >
-              {loading ? 'ENVIANDO CÓDIGO...' : 'Enviar Código de Verificación'}
+              style={{ width: '100%', padding: '10px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '800', cursor: 'pointer' }}>
+              {loading ? 'ENVIANDO CÓDIGO...' : 'Enviar Código de Verificación ↗'}
             </button>
           </form>
         ) : (
           <form onSubmit={handleResetPassword} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.7rem', color: '#94a3b8', fontWeight: '800', marginBottom: '4px' }}>CÓDIGO DE VERIFICACIÓN (OTP)</label>
-              <input
-                type="text"
-                required
+              <input 
+                type="text" 
+                required 
                 maxLength={6}
                 placeholder="Ej. 870433"
                 value={otp}
@@ -163,31 +110,27 @@ export default function ForgotPasswordModal({ onClose, tenantId = '' }) {
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '0.7rem', color: '#94a3b8', fontWeight: '800', marginBottom: '4px' }}>NUEVA CONTRASEÑA</label>
-              <input
-                type="password"
-                required
-                minLength={8}
+              <input 
+                type="password" 
+                required 
                 placeholder="Mínimo 8 caracteres"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 style={{ width: '100%', padding: '10px', background: '#020617', border: '1px solid #1e293b', color: '#fff', borderRadius: '6px', fontSize: '0.85rem', boxSizing: 'border-box' }}
               />
             </div>
-            <button
-              type="submit"
+            <button 
+              type="submit" 
               disabled={loading}
-              style={{ width: '100%', padding: '10px', background: '#059669', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '800', cursor: 'pointer' }}
-            >
-              {loading ? 'ACTUALIZANDO...' : 'Restablecer Contraseña'}
+              style={{ width: '100%', padding: '10px', background: '#059669', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '800', cursor: 'pointer' }}>
+              {loading ? 'ACTUALIZANDO...' : 'Restablecer Contraseña ↗'}
             </button>
           </form>
         )}
 
-        <button
-          type="button"
+        <button 
           onClick={onClose}
-          style={{ width: '100%', padding: '8px', background: 'none', border: 'none', color: '#64748b', fontSize: '0.75rem', fontWeight: '700', cursor: 'pointer', marginTop: '12px' }}
-        >
+          style={{ width: '100%', padding: '8px', background: 'none', border: 'none', color: '#64748b', fontSize: '0.75rem', fontWeight: '700', cursor: 'pointer', marginTop: '12px' }}>
           Cancelar / Volver
         </button>
 
