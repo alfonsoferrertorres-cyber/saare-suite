@@ -29,10 +29,12 @@ const EXTRA_SESSION_KEYS = [
   'saare_plan_id',
   'saare_session',
   'saare_session_user',
-  'saare_consent_accepted'
+  'saare_consent_accepted',
+  'SAARE_ROUTE_MODE'
 ];
 const USER_STORAGE_KEY = 'saare_user_email';
 const ROLE_STORAGE_KEY = 'saare_user_role';
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
 
 function toSafeText(value, fallback = '') {
   if (value === null || value === undefined) return fallback;
@@ -89,6 +91,10 @@ function readStoredValue(keys = [], { isToken = false } = {}) {
   return '';
 }
 
+function isExplicitLogoutFlagSet() {
+  return readStoredValue([LOGGED_OUT_FLAG_KEY]) === '1';
+}
+
 function readParsedSessionStorage() {
   const raw = readStoredValue(['saare_session']);
   if (!raw) return {};
@@ -128,6 +134,15 @@ function syncApiTenant(tenant = '') {
 }
 
 function readInitialSession() {
+  if (isExplicitLogoutFlagSet()) {
+    return {
+      tenantId: '',
+      userEmail: '',
+      role: ROLES.READ_ONLY,
+      hasSessionToken: false
+    };
+  }
+
   const storedSession = readParsedSessionStorage();
   const rawTenant =
     readStoredValue(TENANT_STORAGE_KEYS) ||
@@ -169,17 +184,25 @@ function getInitialRoute() {
 
 export function ConsoleProvider({ children, initialTenant = '', initialRole = '' }) {
   const initialSession = useMemo(() => readInitialSession(), []);
-  const startTenant = normalizeConsoleTenantId(initialTenant || initialSession.tenantId || '');
+  const explicitLogout = useMemo(() => isExplicitLogoutFlagSet(), []);
+  const startTenant = explicitLogout
+    ? ''
+    : normalizeConsoleTenantId(initialTenant || initialSession.tenantId || '');
 
   const [tenantId, setTenantId] = useState(() => {
     syncApiTenant(startTenant);
     return startTenant;
   });
-  const [userEmail, setUserEmailState] = useState(() => initialSession.userEmail || '');
-  const [role, setRoleState] = useState(() =>
-    initialRole ? normalizeRole(toSafeText(initialRole)) : initialSession.role
+  const [userEmail, setUserEmailState] = useState(() =>
+    explicitLogout ? '' : initialSession.userEmail || ''
   );
-  const [hasSessionToken, setHasSessionToken] = useState(() => initialSession.hasSessionToken);
+  const [role, setRoleState] = useState(() => {
+    if (explicitLogout) return ROLES.READ_ONLY;
+    return initialRole ? normalizeRole(toSafeText(initialRole)) : initialSession.role;
+  });
+  const [hasSessionToken, setHasSessionToken] = useState(() =>
+    explicitLogout ? false : initialSession.hasSessionToken
+  );
 
   const [activeRoute, setActiveRoute] = useState(() => getInitialRoute());
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -212,6 +235,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   }, [tenantId]);
 
   useEffect(() => {
+    if (isExplicitLogoutFlagSet()) return;
     const normalizedPropTenant = normalizeConsoleTenantId(initialTenant || '');
     if (normalizedPropTenant && normalizedPropTenant !== activeTenantRef.current) {
       nodeRequestSeqRef.current += 1;
@@ -223,6 +247,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   }, [initialTenant]);
 
   useEffect(() => {
+    if (isExplicitLogoutFlagSet()) return;
     if (initialRole) {
       const norm = normalizeRole(toSafeText(initialRole));
       setRoleState(norm);
@@ -231,6 +256,10 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   }, [initialRole]);
 
   const syncSessionTokenState = useCallback(() => {
+    if (isExplicitLogoutFlagSet()) {
+      setHasSessionToken(false);
+      return false;
+    }
     const storedSession = readParsedSessionStorage();
     const token =
       readStoredValue(TOKEN_STORAGE_KEYS, { isToken: true }) ||
@@ -243,6 +272,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   const setUserEmail = useCallback((nextEmail = '') => {
     const clean = toSafeText(nextEmail).trim().toLowerCase();
     setUserEmailState(clean);
+    if (clean) {
+      writeStoredValue([LOGGED_OUT_FLAG_KEY], '');
+    }
     writeStoredValue([USER_STORAGE_KEY], clean);
   }, []);
 
@@ -250,6 +282,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
     const raw = toSafeText(nextRole).trim();
     const normalized = normalizeRole(raw);
     setRoleState(normalized);
+    if (raw) {
+      writeStoredValue([LOGGED_OUT_FLAG_KEY], '');
+    }
     writeStoredValue([ROLE_STORAGE_KEY], raw ? normalized : '');
   }, []);
 
@@ -273,6 +308,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   const clearSession = useCallback(
     (reason = 'Sesión cerrada.') => {
       nodeRequestSeqRef.current += 1;
+      writeStoredValue([LOGGED_OUT_FLAG_KEY], '1');
       writeStoredValue(TOKEN_STORAGE_KEYS, '');
       writeStoredValue(TENANT_STORAGE_KEYS, '');
       writeStoredValue([USER_STORAGE_KEY], '');
@@ -285,6 +321,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       activeTenantRef.current = '';
       setUserEmailState('');
       setRoleState(ROLES.READ_ONLY);
+      setRouteModeState('CLOUD_EDGE');
       setNodeStatus(normalizeNodeStatus({ status: 'NO_DISPONIBLE' }, ''));
       setLastVerification({
         status: EXECUTION_STATUS.NOT_RUN,
@@ -312,6 +349,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       const cleanEmail = toSafeText(session.email).trim().toLowerCase();
       const normRole = session.role ? normalizeRole(toSafeText(session.role)) : ROLES.TENANT_ADMIN;
 
+      writeStoredValue([LOGGED_OUT_FLAG_KEY], '');
       if (cleanToken) writeStoredValue(TOKEN_STORAGE_KEYS, cleanToken);
       if (cleanTenant) writeStoredValue(TENANT_STORAGE_KEYS, cleanTenant);
       if (cleanEmail) writeStoredValue([USER_STORAGE_KEY], cleanEmail);
@@ -378,6 +416,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   const selectTenant = useCallback(
     (nextTenantId) => {
       const clean = normalizeConsoleTenantId(nextTenantId);
+      if (clean) {
+        writeStoredValue([LOGGED_OUT_FLAG_KEY], '');
+      }
       const hasToken = syncSessionTokenState();
 
       if (clean === activeTenantRef.current) {

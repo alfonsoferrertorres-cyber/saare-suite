@@ -11,11 +11,20 @@ import {
 
 const DEFAULT_LOCAL_SIDECAR_URL = 'http://127.0.0.1:8080/api/v1/validate';
 const ROUTE_MODE_KEY = 'SAARE_ROUTE_MODE';
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
 
 const TOKEN_KEYS = ['saare_auth_token', 'saare_token'];
 const TENANT_KEYS = ['saare_tenant_domain', 'saare_tenant'];
 const USER_KEYS = ['saare_user_email'];
 const ROLE_KEYS = ['saare_user_role'];
+const EXTRA_KEYS = [
+  'saare_api_key',
+  'saare_plan_id',
+  'saare_session',
+  'saare_session_user',
+  'saare_consent_accepted',
+  ROUTE_MODE_KEY
+];
 
 let onUnauthorizedCallback = null;
 
@@ -95,6 +104,10 @@ function readStorage(keys = []) {
   return '';
 }
 
+function isExplicitlyLoggedOut() {
+  return readStorage([LOGGED_OUT_FLAG_KEY]) === '1';
+}
+
 function writeStorage(key, value) {
   if (typeof window === 'undefined') return;
   try {
@@ -151,13 +164,18 @@ function normalizeControlPlaneEndpoint(endpoint = '') {
 }
 
 export function getAuthContext() {
+  const cleanRoot = resolveControlPlaneRoot();
+  const baseUrl = `${cleanRoot}/api/v1`;
+
+  if (isExplicitlyLoggedOut()) {
+    return { token: '', tenant: '', user: '', role: '', baseUrl, cleanRoot };
+  }
+
   const token = readStorage(TOKEN_KEYS).replace(/^Bearer\s+/i, '').trim();
   const rawTenant = readStorage(TENANT_KEYS);
   const tenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
   const user = readStorage(USER_KEYS).trim();
   const role = readStorage(ROLE_KEYS).trim();
-  const cleanRoot = resolveControlPlaneRoot();
-  const baseUrl = `${cleanRoot}/api/v1`;
 
   return { token, tenant, user, role, baseUrl, cleanRoot };
 }
@@ -251,6 +269,9 @@ export const apiService = {
 
   setTenant(nextTenant = '') {
     const clean = isValidTenantCode(nextTenant) ? sanitizeTenantCode(nextTenant) : '';
+    if (clean) {
+      writeStorage(LOGGED_OUT_FLAG_KEY, '');
+    }
     writeStorageKeys(TENANT_KEYS, clean);
     return clean;
   },
@@ -260,6 +281,9 @@ export const apiService = {
   },
 
   getCurrentUser() {
+    if (isExplicitlyLoggedOut()) {
+      return { email: '', tenantId: '', tenantName: '', role: '' };
+    }
     const { user, tenant, role } = getAuthContext();
     return {
       email: user,
@@ -270,14 +294,12 @@ export const apiService = {
   },
 
   clearSession() {
+    writeStorage(LOGGED_OUT_FLAG_KEY, '1');
     writeStorageKeys(TOKEN_KEYS, '');
     writeStorageKeys(TENANT_KEYS, '');
     writeStorageKeys(USER_KEYS, '');
     writeStorageKeys(ROLE_KEYS, '');
-    writeStorage('saare_api_key', '');
-    writeStorage('saare_plan_id', '');
-    writeStorage('saare_consent_accepted', '');
-    writeStorage(ROUTE_MODE_KEY, '');
+    writeStorageKeys(EXTRA_KEYS, '');
   },
 
   async login(email, password, tenantId = '') {
@@ -315,9 +337,10 @@ export const apiService = {
       ? sanitizeTenantCode(candidateTenant)
       : '';
     const resolvedEmail = String(data?.user?.email || cleanEmail).trim().toLowerCase();
-    const preservedRole = readStorage(ROLE_KEYS).trim();
+    const preservedRole = isExplicitlyLoggedOut() ? '' : readStorage(ROLE_KEYS).trim();
     const resolvedRole = String(data?.user?.role || preservedRole || '').trim();
 
+    writeStorage(LOGGED_OUT_FLAG_KEY, '');
     if (token) writeStorageKeys(TOKEN_KEYS, token);
     if (resolvedTenant) writeStorageKeys(TENANT_KEYS, resolvedTenant);
     if (resolvedEmail) writeStorageKeys(USER_KEYS, resolvedEmail);
@@ -336,6 +359,7 @@ export const apiService = {
   },
 
   getRouteMode() {
+    if (isExplicitlyLoggedOut()) return 'CLOUD_EDGE';
     const mode = readStorage([ROUTE_MODE_KEY]);
     return mode === 'LOCAL_SIDECAR' ? 'LOCAL_SIDECAR' : 'CLOUD_EDGE';
   },
@@ -357,6 +381,7 @@ export const apiService = {
       if (!probe.ok) {
         throw new Error(`El agente local respondió con estado HTTP ${probe.status}.`);
       }
+      writeStorage(LOGGED_OUT_FLAG_KEY, '');
       writeStorage(ROUTE_MODE_KEY, 'LOCAL_SIDECAR');
       return { mode: 'LOCAL_SIDECAR', endpoint: sidecarUrl };
     }
@@ -383,6 +408,7 @@ export const apiService = {
   },
 
   async getKpis(startDate, endDate, overrideTenant) {
+    if (isExplicitlyLoggedOut() && overrideTenant === undefined) return null;
     const { tenant } = getAuthContext();
     const rawTarget = overrideTenant !== undefined ? overrideTenant : tenant;
     const activeTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
@@ -429,6 +455,9 @@ export const apiService = {
 
   async getTelemetryTraces(params = {}) {
     try {
+      if (isExplicitlyLoggedOut() && params.tenant === undefined && !params.token) {
+        return [];
+      }
       const { tenant, user } = getAuthContext();
       const parsedLimit = Number(params.limit);
       const safeLimit =

@@ -180,6 +180,18 @@ const writeStorageItem = (key = '', value = '') => {
   }
 };
 
+const clearAllSessionStorageKeys = () => {
+  if (typeof window === 'undefined') return;
+  SESSION_STORAGE_KEYS.forEach((key) => {
+    try {
+      window.localStorage?.removeItem(key);
+      window.sessionStorage?.removeItem(key);
+    } catch {
+      // Ignorar restricciones de almacenamiento
+    }
+  });
+};
+
 const clearUrlQueryParams = () => {
   if (typeof window === 'undefined' || !window.history?.replaceState) return;
   try {
@@ -361,9 +373,10 @@ function SaareConsoleInner() {
   const urlRole = queryParams.get('role') ? toSafeDisplayText(queryParams.get('role')).trim() : null;
   const checkoutStatus = queryParams.get('checkout');
 
-  const [authToken, setAuthToken] = useState(
-    () => readStorageItem('saare_token') || readStorageItem('saare_auth_token') || ''
-  );
+  const [authToken, setAuthToken] = useState(() => {
+    if (readStorageItem(LOGGED_OUT_FLAG_KEY) === '1') return '';
+    return readStorageItem('saare_token') || readStorageItem('saare_auth_token') || '';
+  });
 
   const [availableTenants, setAvailableTenants] = useState([]);
 
@@ -444,6 +457,11 @@ function SaareConsoleInner() {
   const toastTimerRef = useRef(null);
   const vaultSyncSeqRef = useRef(0);
   const loggedOutRef = useRef(readStorageItem(LOGGED_OUT_FLAG_KEY) === '1');
+
+  const isExplicitlyLoggedOut = useCallback(() => {
+    if (loggedOutRef.current) return true;
+    return readStorageItem(LOGGED_OUT_FLAG_KEY) === '1';
+  }, []);
 
   const legalGovernanceContext = useMemo(() => {
     const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
@@ -547,24 +565,27 @@ function SaareConsoleInner() {
   ]);
 
   useEffect(() => {
-    if (loggedOutRef.current) return;
+    if (isExplicitlyLoggedOut()) {
+      loggedOutRef.current = true;
+      return;
+    }
     if (urlTenant && urlTenant !== tenantId) {
       selectTenant(urlTenant);
     }
-    if (urlRole) {
+    if (urlRole && urlRole !== role) {
       setRole(urlRole);
     }
-  }, [urlTenant, urlRole, tenantId, selectTenant, setRole]);
+  }, [urlTenant, urlRole, tenantId, role, selectTenant, setRole, isExplicitlyLoggedOut]);
 
   useEffect(() => {
     const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
-    if (!cleanTenant || !authToken) return;
+    if (!cleanTenant || !authToken || isExplicitlyLoggedOut()) return;
     setAvailableTenants((prev) =>
       prev.some((t) => t.id === cleanTenant)
         ? prev
         : [{ id: cleanTenant, name: cleanTenant }, ...prev]
     );
-  }, [tenantId, authToken]);
+  }, [tenantId, authToken, isExplicitlyLoggedOut]);
 
   const persistSessionData = useCallback(
     ({ token, tenant, email, role: nextRole, planId, apiKey, companyName }) => {
@@ -626,6 +647,10 @@ function SaareConsoleInner() {
 
   const fetchSoaStatus = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
+      if (isExplicitlyLoggedOut()) {
+        setSoaCompiledHash('');
+        return;
+      }
       const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
       const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
@@ -651,11 +676,15 @@ function SaareConsoleInner() {
         setSoaCompiledHash('');
       }
     },
-    [tenantId, authToken, buildTenantHeaders]
+    [tenantId, authToken, buildTenantHeaders, isExplicitlyLoggedOut]
   );
 
   const fetchBillingUsage = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
+      if (isExplicitlyLoggedOut()) {
+        setBillingInfo(null);
+        return;
+      }
       const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
       const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
@@ -682,11 +711,15 @@ function SaareConsoleInner() {
         setBillingInfo(null);
       }
     },
-    [tenantId, authToken, buildTenantHeaders, handleUnauthorizedSession]
+    [tenantId, authToken, buildTenantHeaders, handleUnauthorizedSession, isExplicitlyLoggedOut]
   );
 
   const fetchCustomRules = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
+      if (isExplicitlyLoggedOut()) {
+        setCustomRules([]);
+        return;
+      }
       const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
       const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
@@ -726,13 +759,20 @@ function SaareConsoleInner() {
         setIsRulesLoading(false);
       }
     },
-    [tenantId, authToken, buildTenantHeaders, handleUnauthorizedSession, triggerGovernance]
+    [
+      tenantId,
+      authToken,
+      buildTenantHeaders,
+      handleUnauthorizedSession,
+      triggerGovernance,
+      isExplicitlyLoggedOut
+    ]
   );
 
   const syncProtocolCommandsConfig = useCallback(
     async (nextCommandsMap) => {
       const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
-      if (!cleanTenant) return;
+      if (!cleanTenant || isExplicitlyLoggedOut()) return;
       const storageKey = getProtocolCommandsStorageKey(cleanTenant);
       writeStorageItem(storageKey, JSON.stringify(nextCommandsMap));
 
@@ -751,7 +791,7 @@ function SaareConsoleInner() {
         // Mantiene el estado local aunque falle la sincronización remota
       }
     },
-    [tenantId, authToken, tenantRulesEnabled, customRules, buildTenantHeaders]
+    [tenantId, authToken, tenantRulesEnabled, customRules, buildTenantHeaders, isExplicitlyLoggedOut]
   );
 
   const handleToggleProtocolCommand = useCallback(
@@ -798,7 +838,7 @@ function SaareConsoleInner() {
       setTenantRulesEnabled(desiredState);
       writeStorageItem(getRulesEnabledStorageKey(cleanTenant), String(desiredState));
 
-      if (!authToken) {
+      if (!authToken || isExplicitlyLoggedOut()) {
         triggerGovernance(
           desiredState
             ? `Reglas marcadas como activas en sesión para [${cleanTenant}].`
@@ -856,7 +896,8 @@ function SaareConsoleInner() {
       protocolCommandsEnabled,
       buildTenantHeaders,
       handleUnauthorizedSession,
-      triggerGovernance
+      triggerGovernance,
+      isExplicitlyLoggedOut
     ]
   );
 
@@ -874,7 +915,7 @@ function SaareConsoleInner() {
     });
     const finalRules = Array.from(mergedById.values());
 
-    if (!authToken) {
+    if (!authToken || isExplicitlyLoggedOut()) {
       setCustomRules(finalRules);
       triggerGovernance('Base DLP/AIMS ISO 42001 cargada en sesión.');
       return;
@@ -931,7 +972,7 @@ function SaareConsoleInner() {
       return;
     }
 
-    if (!authToken) {
+    if (!authToken || isExplicitlyLoggedOut()) {
       setAuthError('Introduce un Token Bearer o inicia sesión para guardar reglas en D1.');
       setAuthTab('TOKEN');
       setShowAuthModal(true);
@@ -976,7 +1017,7 @@ function SaareConsoleInner() {
     const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
     if (!cleanTenant || !ruleId) return;
 
-    if (!authToken) {
+    if (!authToken || isExplicitlyLoggedOut()) {
       setAuthError('Introduce un Token Bearer o inicia sesión para modificar reglas en D1.');
       setAuthTab('TOKEN');
       setShowAuthModal(true);
@@ -1137,6 +1178,10 @@ function SaareConsoleInner() {
 
   const fetchTenantMetrics = useCallback(
     async (overrideTenant = null, overrideToken = null, overrideRole = null) => {
+      if (isExplicitlyLoggedOut()) {
+        setTenantMetrics([]);
+        return;
+      }
       const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
       const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
@@ -1182,12 +1227,32 @@ function SaareConsoleInner() {
         setIsFetchingMetrics(false);
       }
     },
-    [tenantId, role, authToken, buildTenantHeaders, handleUnauthorizedSession]
+    [
+      tenantId,
+      role,
+      authToken,
+      buildTenantHeaders,
+      handleUnauthorizedSession,
+      isExplicitlyLoggedOut
+    ]
   );
 
   const fetchTelemetryDirectFromVault = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
       const seq = ++vaultSyncSeqRef.current;
+      if (isExplicitlyLoggedOut()) {
+        setEvidences([]);
+        setTenantMetrics([]);
+        setBillingInfo(null);
+        setForensicBatch(null);
+        setInclusionStatusByEvidence({});
+        setSoaCompiledHash('');
+        setMetricsError('');
+        setSelectedEvidenceDetail(null);
+        setIsFetchingVault(false);
+        return;
+      }
+
       const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
       const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
@@ -1224,7 +1289,7 @@ function SaareConsoleInner() {
           role
         });
 
-        if (seq !== vaultSyncSeqRef.current) return;
+        if (seq !== vaultSyncSeqRef.current || isExplicitlyLoggedOut()) return;
 
         const mapped = mapEvidences(traces, targetTenant);
         setEvidences(mapped);
@@ -1260,7 +1325,8 @@ function SaareConsoleInner() {
       fetchTenantMetrics,
       fetchBillingUsage,
       fetchSoaStatus,
-      triggerGovernance
+      triggerGovernance,
+      isExplicitlyLoggedOut
     ]
   );
 
@@ -1271,7 +1337,7 @@ function SaareConsoleInner() {
       return;
     }
 
-    if (!authToken) {
+    if (!authToken || isExplicitlyLoggedOut()) {
       setAuthError('Introduce un Token Bearer o inicia sesión para sellar lotes forenses.');
       setAuthTab('TOKEN');
       setShowAuthModal(true);
@@ -1327,7 +1393,8 @@ function SaareConsoleInner() {
     legalGovernanceContext,
     handleUnauthorizedSession,
     triggerGovernance,
-    pushActivity
+    pushActivity,
+    isExplicitlyLoggedOut
   ]);
 
   const handleDownloadForensicBatchBundle = useCallback(() => {
@@ -1603,7 +1670,7 @@ function SaareConsoleInner() {
     if (newTenant) {
       writeStorageItem('saare_tenant_domain', newTenant);
       writeStorageItem('saare_tenant', newTenant);
-      if (authToken) {
+      if (authToken && !isExplicitlyLoggedOut()) {
         fetchTelemetryDirectFromVault(newTenant, authToken);
         if (activeTab === 'RULES') {
           fetchCustomRules(newTenant, authToken);
@@ -1620,10 +1687,7 @@ function SaareConsoleInner() {
     vaultSyncSeqRef.current += 1;
     loggedOutRef.current = true;
     writeStorageItem(LOGGED_OUT_FLAG_KEY, '1');
-
-    SESSION_STORAGE_KEYS.forEach((k) => {
-      writeStorageItem(k, '');
-    });
+    clearAllSessionStorageKeys();
 
     if (typeof apiService?.clearSession === 'function') {
       apiService.clearSession();
@@ -1631,14 +1695,12 @@ function SaareConsoleInner() {
 
     if (typeof clearSession === 'function') {
       clearSession('Sesión cerrada desde la consola.');
-    } else {
-      setAuthToken('');
-      setUserEmail('');
-      setRole('READ_ONLY');
-      selectTenant('');
     }
 
     setAuthToken('');
+    setUserEmail('');
+    setRole('READ_ONLY');
+    selectTenant('');
     setAvailableTenants([]);
     setEvidences([]);
     setTenantMetrics([]);
@@ -1651,22 +1713,41 @@ function SaareConsoleInner() {
     setTestResult(null);
     setProtocolOutput(null);
     setSelectedEvidenceDetail(null);
+    setSelectedEvidenceForPdf(null);
     setSoaCompiledHash('');
     setMetricsError('');
     setSecondaryMode('');
+    setShowAuthModal(false);
+    setShowOfficialReportModal(false);
+    setShowSeatsModal(false);
+    setShowExportModal(false);
+    setShowFriaModal(false);
+    setPendingDangerCommand(null);
+
     clearUrlQueryParams();
+    if (routes?.OVERVIEW) {
+      navigateTo(routes.OVERVIEW);
+    }
     triggerGovernance('Sesión cerrada. Consola restablecida.');
-  }, [clearSession, selectTenant, setRole, setUserEmail, triggerGovernance]);
+  }, [
+    clearSession,
+    selectTenant,
+    setRole,
+    setUserEmail,
+    routes,
+    navigateTo,
+    triggerGovernance
+  ]);
 
   useEffect(() => {
-    if (checkoutStatus === 'success' && urlTenant && !loggedOutRef.current) {
+    if (checkoutStatus === 'success' && urlTenant && !isExplicitlyLoggedOut()) {
       writeStorageItem('saare_tenant_domain', urlTenant);
       writeStorageItem('saare_tenant', urlTenant);
       selectTenant(urlTenant);
       triggerGovernance(`Suscripción activada para [${urlTenant}].`);
       clearUrlQueryParams();
     }
-  }, [checkoutStatus, urlTenant, selectTenant, triggerGovernance]);
+  }, [checkoutStatus, urlTenant, selectTenant, triggerGovernance, isExplicitlyLoggedOut]);
 
   useEffect(() => {
     const updateClock = () => setTimeStr(new Date().toTimeString().split(' ')[0]);
@@ -1676,10 +1757,11 @@ function SaareConsoleInner() {
   }, []);
 
   useEffect(() => {
+    if (isExplicitlyLoggedOut()) return;
     if (isValidTenantCode(tenantId) && authToken) {
       fetchTelemetryDirectFromVault(sanitizeTenantCode(tenantId), authToken);
     }
-  }, [tenantId, authToken, fetchTelemetryDirectFromVault]);
+  }, [tenantId, authToken, fetchTelemetryDirectFromVault, isExplicitlyLoggedOut]);
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
@@ -1996,7 +2078,7 @@ function SaareConsoleInner() {
           legalGovernance: legalGovernanceContext
         });
         setTestResult(res);
-        if (isValidTenantCode(tenantId) && authToken) {
+        if (isValidTenantCode(tenantId) && authToken && !isExplicitlyLoggedOut()) {
           await fetchTelemetryDirectFromVault(sanitizeTenantCode(tenantId), authToken);
         }
       } finally {
@@ -2010,7 +2092,8 @@ function SaareConsoleInner() {
       role,
       authToken,
       legalGovernanceContext,
-      fetchTelemetryDirectFromVault
+      fetchTelemetryDirectFromVault,
+      isExplicitlyLoggedOut
     ]
   );
 
@@ -2038,7 +2121,7 @@ function SaareConsoleInner() {
           result: res
         });
         triggerGovernance(`Protocolo ${cmd.code} ejecutado.`);
-        if (isValidTenantCode(tenantId) && authToken) {
+        if (isValidTenantCode(tenantId) && authToken && !isExplicitlyLoggedOut()) {
           await fetchTelemetryDirectFromVault(sanitizeTenantCode(tenantId), authToken);
         }
       } finally {
@@ -2052,7 +2135,8 @@ function SaareConsoleInner() {
       authToken,
       legalGovernanceContext,
       triggerGovernance,
-      fetchTelemetryDirectFromVault
+      fetchTelemetryDirectFromVault,
+      isExplicitlyLoggedOut
     ]
   );
 
