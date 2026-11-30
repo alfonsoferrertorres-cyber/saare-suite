@@ -1,6 +1,7 @@
 // saare-console/src/features/evidence/EvidenceView.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
+import { sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS } from '../../domain/contracts';
 
 const EVIDENCE_PALETTE = {
@@ -71,19 +72,22 @@ export default function EvidenceView({
 }) {
   const { tenantId, can } = useConsole();
 
-  const [decisionFilter, setDecisionFilter] = useState('ALL'); // 'ALL' | 'DENY' | 'ALLOW'
+  const [decisionFilter, setDecisionFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [showRawJson, setShowRawJson] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
 
-  const cleanTenant = String(tenantId || '').trim();
+  const cleanTenant = sanitizeTenantCode(tenantId || '');
   const canVerify = can(CONSOLE_ACTIONS.VERIFY_SIGNATURE) || can(CONSOLE_ACTIONS.SYNC_VAULT);
 
   const scopedEvidences = useMemo(() => {
     const list = Array.isArray(evidences) ? evidences : [];
-    if (!cleanTenant) return list;
-    return list.filter((item) => !item?.tenant || item.tenant === cleanTenant);
+    if (!cleanTenant) return [];
+    return list.filter((item) => {
+      const itemTenant = sanitizeTenantCode(item?.tenant || item?.tenant_id || cleanTenant);
+      return !itemTenant || itemTenant === cleanTenant;
+    });
   }, [evidences, cleanTenant]);
 
   const filteredEvidences = useMemo(() => {
@@ -96,6 +100,7 @@ export default function EvidenceView({
       if (!q) return true;
       const haystack = [
         ev?.id,
+        ev?.evidenceId,
         ev?.cat,
         ev?.prompt,
         ev?.verdict,
@@ -109,8 +114,22 @@ export default function EvidenceView({
     });
   }, [scopedEvidences, decisionFilter, searchQuery]);
 
+  useEffect(() => {
+    setSelectedId('');
+    setShowRawJson(false);
+    setCopiedHash(false);
+  }, [cleanTenant]);
+
+  useEffect(() => {
+    if (selectedId && !filteredEvidences.some((ev) => ev.id === selectedId)) {
+      setSelectedId('');
+      setShowRawJson(false);
+    }
+  }, [filteredEvidences, selectedId]);
+
   const deniedCount = useMemo(
-    () => scopedEvidences.filter((ev) => String(ev?.decision || '').toUpperCase() === 'DENY').length,
+    () =>
+      scopedEvidences.filter((ev) => String(ev?.decision || '').toUpperCase() === 'DENY').length,
     [scopedEvidences]
   );
   const allowedCount = Math.max(0, scopedEvidences.length - deniedCount);
@@ -141,8 +160,9 @@ export default function EvidenceView({
         onSelectEvidence(null);
       } else {
         onSelectEvidence({
+          ...ev,
           id: ev.id,
-          evidenceId: ev.id,
+          evidenceId: ev.evidenceId || ev.id,
           verdict: ev.verdict || ev.decision || 'N/A',
           lifecycle: ev.decision === 'DENY' ? 'SANITIZED_EX_ANTE' : 'RECORDED',
           hash: extractEvidenceHash(ev),
@@ -200,7 +220,6 @@ export default function EvidenceView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
-      {/* Prioridad 1: Resumen forense y sellado de lote Merkle / RFC 3161 */}
       <section
         aria-label="Resumen de evidencias e integridad criptográfica"
         style={{
@@ -307,7 +326,6 @@ export default function EvidenceView({
         </div>
       </section>
 
-      {/* Nota compacta cuando hay trazas pero aún no hay lote sellado ni verificaciones */}
       {scopedEvidences.length > 0 && (!hasBatch || verifiedCount === 0) && (
         <div
           role="note"
@@ -328,7 +346,6 @@ export default function EvidenceView({
         </div>
       )}
 
-      {/* Prioridad 2: Controles principales de bóveda, sellado forense y verificación */}
       <section style={cardStyle} aria-label="Controles forenses y de bóveda">
         <div
           style={{
@@ -401,7 +418,6 @@ export default function EvidenceView({
           </div>
         </div>
 
-        {/* Filtros de decisión y búsqueda */}
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           {['ALL', 'DENY', 'ALLOW'].map((mode) => {
             const active = decisionFilter === mode;
@@ -450,7 +466,6 @@ export default function EvidenceView({
           />
         </div>
 
-        {/* Tabla de evidencias */}
         {filteredEvidences.length === 0 ? (
           <div style={{ fontSize: '0.76rem', color: EVIDENCE_PALETTE.textSecondary, padding: '8px 0' }}>
             No hay evidencias que coincidan con el filtro actual.
@@ -657,7 +672,6 @@ export default function EvidenceView({
         )}
       </section>
 
-      {/* Detalle legible de la evidencia seleccionada para inspección forense */}
       {selectedEvidence && (
         <section
           aria-label="Detalle de evidencia seleccionada"
@@ -751,7 +765,6 @@ export default function EvidenceView({
         </section>
       )}
 
-      {/* Prioridad 3: Exportaciones y certificaciones de soporte */}
       <section style={cardStyle} aria-label="Exportaciones y certificaciones de soporte">
         <div
           style={{

@@ -35,20 +35,15 @@ const rateLimiter = new DistributedRateLimiter(60000, 100);
 const semanticDetox = new SemanticDetoxEngine();
 let d1TablesInitialized = false;
 
-// Referencia empírica del expediente MS3V-RECON-VALID-2026-ALF-0521 (RFC 8785 + Mahalanobis K_min >= 5)
 const EMPIRICAL_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
 const EMPIRICAL_ROOT_HASH_PREFIX = "9a364b25d96058d4f618f3d967836872";
 const MAHALANOBIS_K_MIN = 5;
-const MAHALANOBIS_DELTA_THRESHOLD = 0.0001; // 0.01% divergencia estructural (0.0100%)
+const MAHALANOBIS_DELTA_THRESHOLD = 0.0001;
 
 const MERKLE_BATCH_THRESHOLD = 1000;
 const MERKLE_BATCH_MAX_PER_RUN = 500;
 const MERKLE_TIME_THRESHOLD_MS = 6 * 60 * 60 * 1000;
 
-/**
- * Serializador Canónico RFC 8785 (JCS - JSON Canonicalization Scheme)
- * Ordena claves recursivamente y normaliza números/valores de forma determinista.
- */
 function canonicalizeRfc8785(val) {
   if (val === null || typeof val !== "object") {
     if (typeof val === "number" && Object.is(val, -0)) {
@@ -63,10 +58,6 @@ function canonicalizeRfc8785(val) {
   return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalizeRfc8785(val[k])).join(",") + "}";
 }
 
-/**
- * Extracción determinista de vector de características del payload (6 dimensiones)
- * para evaluación de distancia de Mahalanobis y densidad de cuasi-identificadores (k-anonymity).
- */
 function extractPayloadFeatureVector(text = "", rulesTriggered = [], hasMediaAttachment = false) {
   const str = typeof text === "string" ? text : String(text ?? "");
   const len = str.length;
@@ -89,10 +80,6 @@ function extractPayloadFeatureVector(text = "", rulesTriggered = [], hasMediaAtt
   ];
 }
 
-/**
- * Calcula D(x, mu) = sqrt((x - mu)^T * Sigma^-1 * (x - mu)) con regularización diagonal
- * y evalúa la cota de k-anonymity (K_min >= 5) y disparador L7 (delta > 0.01%).
- */
 function evaluateMahalanobisL7(rawPrompt = "", rulesTriggered = [], hasMediaAttachment = false) {
   const mu = [1.2, 0.2, 1.1, 0.8, 0.0, 0.0];
   const sigmaInvDiag = [1.0, 1.5, 1.2, 1.4, 2.5, 2.0];
@@ -255,7 +242,7 @@ function normalizeTenantCode(rawTenant = "") {
 }
 
 function resolveConfiguredDefaultTenant(env) {
-  return normalizeTenantCode(env?.DEFAULT_TENANT || "ENTERPRISE");
+  return normalizeTenantCode(env?.DEFAULT_TENANT || "");
 }
 
 function resolveMasterPassword(env) {
@@ -340,6 +327,22 @@ function tenantConflictResponse(corsHeaders, headerTenant, bodyTenant, message =
   });
 }
 
+function resolveTargetTenant({ isGlobalAdmin, boundTenant, requestedTenant, fallbackTenant }) {
+  const cleanBound = normalizeTenantCode(boundTenant || "");
+  const cleanRequested = normalizeTenantCode(requestedTenant || "");
+  const cleanFallback = normalizeTenantCode(fallbackTenant || "");
+
+  if (cleanBound && cleanRequested && cleanBound !== cleanRequested && !isGlobalAdmin) {
+    return { conflict: true, boundTenant: cleanBound, requestedTenant: cleanRequested, tenantId: "" };
+  }
+
+  if (isGlobalAdmin) {
+    return { conflict: false, tenantId: cleanRequested || cleanBound || cleanFallback };
+  }
+
+  return { conflict: false, tenantId: cleanBound || cleanRequested || cleanFallback };
+}
+
 function resolveClientProfileContext(request, payloadBody = {}, identity = null, cfIdentity = null) {
   const urlObj = new URL(request.url);
   const body = payloadBody && typeof payloadBody === "object" ? payloadBody : {};
@@ -402,9 +405,13 @@ function resolveClientProfileContext(request, payloadBody = {}, identity = null,
   };
 }
 
-function sanitizePiiAndCustomRules(inputText = "", customRules = []) {
+function sanitizePiiAndCustomRules(inputText = "", customRules = [], rulesEnabled = true) {
   let out = typeof inputText === "string" ? inputText : String(inputText ?? "");
   const extraRules = [];
+
+  if (!rulesEnabled) {
+    return { sanitizedText: out, extraRules };
+  }
 
   const dniNieRegex = /\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi;
   if (dniNieRegex.test(out)) {
@@ -430,6 +437,9 @@ function sanitizePiiAndCustomRules(inputText = "", customRules = []) {
   for (const r of Array.isArray(customRules) ? customRules : []) {
     try {
       if (!r?.pattern || !isSafeRegexPattern(r.pattern)) continue;
+      const actionUpper = String(r.action || "BLOCK").toUpperCase();
+      if (actionUpper === "ALLOW" || actionUpper === "LOG") continue;
+
       const rx = new RegExp(r.pattern, "gi");
       if (rx.test(out)) {
         rx.lastIndex = 0;
@@ -913,7 +923,7 @@ const D1_CREATE_STATEMENTS = [
   )`,
   `CREATE TABLE IF NOT EXISTS evaluation_requests (
     request_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL DEFAULT 'DEFAULT',
+    tenant_id TEXT NOT NULL,
     trace_id TEXT,
     work_email TEXT NOT NULL,
     company TEXT NOT NULL,
@@ -950,7 +960,7 @@ async function ensureD1TablesExist(db) {
     "ALTER TABLE custom_rules ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE custom_rules ADD COLUMN description TEXT",
     "ALTER TABLE custom_rules ADD COLUMN updated_at TEXT DEFAULT (datetime('now'))",
-    "ALTER TABLE evaluation_requests ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'DEFAULT'",
+    "ALTER TABLE evaluation_requests ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE evaluation_requests ADD COLUMN trace_id TEXT"
   ];
 
@@ -999,19 +1009,21 @@ function getKvBinding(env) {
   return env?.SAARE_VAULT_KV || env?.SAARE_KV_VAULT || null;
 }
 
-async function handleGetForensicsManifest(env, corsHeaders) {
-  const kvKey = "MANIFEST:ISO27037:2026-10-20";
+async function handleGetForensicsManifest(env, corsHeaders, tenantId = "") {
+  const cleanTenant = normalizeTenantCode(tenantId || "");
+  const tenantKvKey = cleanTenant ? `MANIFEST:ISO27037:2026-10-20:${cleanTenant}` : "";
+  const globalKvKey = "MANIFEST:ISO27037:2026-10-20";
   let rawJson = "";
   let source = "EMBEDDED_FALLBACK";
 
   try {
     const kv = getKvBinding(env);
     if (kv) {
-      const stored = await kv.get(kvKey);
+      const stored = (tenantKvKey ? await kv.get(tenantKvKey) : null) || await kv.get(globalKvKey);
       if (stored) {
         JSON.parse(stored);
         rawJson = stored;
-        source = `KV:${kvKey}`;
+        source = tenantKvKey ? `KV:${tenantKvKey}` : `KV:${globalKvKey}`;
       }
     }
   } catch (kvErr) {
@@ -1019,7 +1031,10 @@ async function handleGetForensicsManifest(env, corsHeaders) {
   }
 
   if (!rawJson) {
-    rawJson = canonicalizeRfc8785(ISO_27037_DEFAULT_MANIFEST);
+    rawJson = canonicalizeRfc8785({
+      ...ISO_27037_DEFAULT_MANIFEST,
+      tenantId: cleanTenant || null
+    });
   }
 
   const manifestSha256 = await computeSha256(rawJson);
@@ -1030,12 +1045,13 @@ async function handleGetForensicsManifest(env, corsHeaders) {
       ...corsHeaders,
       "Content-Type": "application/json;charset=utf-8",
       "X-SAARE-Manifest-SHA256": manifestSha256,
-      "X-SAARE-Manifest-Source": source
+      "X-SAARE-Manifest-Source": source,
+      ...(cleanTenant ? { "X-SAARE-Tenant": cleanTenant } : {})
     }
   });
 }
 
-async function handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp) {
+async function handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp, scopedTenant = "") {
   const body = await request.json().catch(() => ({}));
   const workEmail = sanitizeEmail(body.workEmail || body.email || "");
   const company = String(body.company || body.organization || "").trim().slice(0, 160);
@@ -1043,7 +1059,9 @@ async function handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp)
   const aiSystems = String(body.aiSystems || body.systems || "").trim().slice(0, 80);
   const interest = String(body.interest || "Evaluación técnica").trim().slice(0, 120);
   const requirement = String(body.requirement || body.usecase || "").trim().slice(0, 4000);
-  const tenantId = normalizeTenantCode(body.tenantId || body.tenant_id || resolveConfiguredDefaultTenant(env) || "DEFAULT");
+  const tenantId = normalizeTenantCode(
+    scopedTenant || body.tenantId || body.tenant_id || resolveConfiguredDefaultTenant(env) || "UNSCOPED"
+  );
 
   if (!isValidEmail(workEmail) || !company) {
     return jsonResponse({
@@ -1116,10 +1134,11 @@ async function handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp)
   }, 201, corsHeaders, { "X-Request-ID": requestId });
 }
 
-async function handleReportPdfDownload(request, env, corsHeaders) {
+async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "") {
   const urlObj = new URL(request.url);
   const rawFile = String(urlObj.searchParams.get("file") || "").trim();
   const safeFile = /^[A-Za-z0-9._-]{1,120}\.pdf$/i.test(rawFile) ? rawFile : "";
+  const cleanTenant = normalizeTenantCode(tenantId || "");
 
   if (!safeFile) {
     return jsonResponse({
@@ -1131,7 +1150,9 @@ async function handleReportPdfDownload(request, env, corsHeaders) {
   const kv = getKvBinding(env);
   if (kv) {
     try {
-      const storedBytes = await kv.get(`REPORT_PDF:${safeFile}`, { type: "arrayBuffer" });
+      const tenantKey = cleanTenant ? `REPORT_PDF:${cleanTenant}:${safeFile}` : "";
+      const storedBytes = (tenantKey ? await kv.get(tenantKey, { type: "arrayBuffer" }) : null)
+        || await kv.get(`REPORT_PDF:${safeFile}`, { type: "arrayBuffer" });
       if (storedBytes && storedBytes.byteLength > 0) {
         return new Response(storedBytes, {
           status: 200,
@@ -1151,7 +1172,10 @@ async function handleReportPdfDownload(request, env, corsHeaders) {
   if (env?.REPORTS_BUCKET_URL) {
     try {
       const baseBucket = String(env.REPORTS_BUCKET_URL).trim().replace(/\/+$/, "");
-      const upstream = await fetch(`${baseBucket}/${encodeURIComponent(safeFile)}`);
+      const targetUrl = cleanTenant
+        ? `${baseBucket}/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(safeFile)}`
+        : `${baseBucket}/${encodeURIComponent(safeFile)}`;
+      const upstream = await fetch(targetUrl);
       if (upstream.ok) {
         const pdfBody = await upstream.arrayBuffer();
         return new Response(pdfBody, {
@@ -1451,8 +1475,8 @@ async function processBatchMerkleAnchor(tenantId, env) {
       const traceIds = results.map((r) => r.trace_id);
       const placeholders = traceIds.map(() => "?").join(",");
       await env.DB.prepare(
-        `UPDATE consolidated_traces SET anchored = 1 WHERE trace_id IN (${placeholders})`
-      ).bind(...traceIds).run();
+        `UPDATE consolidated_traces SET anchored = 1 WHERE tenant_id = ? AND trace_id IN (${placeholders})`
+      ).bind(tenantId, ...traceIds).run();
     }
   } catch (err) {
     console.error("[processBatchMerkleAnchor] Error en anclaje Merkle:", err?.message || err);
@@ -1463,7 +1487,7 @@ function getFallbackUserVault(env) {
   const primaryAdmin = sanitizeEmail(env?.ADMIN_EMAIL);
   const demoPassword = env?.ADMIN_DEMO_PASSWORD;
   const fallbackTenant = resolveConfiguredDefaultTenant(env);
-  if (!primaryAdmin || !demoPassword) return {};
+  if (!primaryAdmin || !demoPassword || !fallbackTenant) return {};
 
   return {
     [primaryAdmin]: {
@@ -1540,13 +1564,14 @@ async function verifyPassword(stored, candidate) {
   }
 }
 
-async function generateDeterministicEvidenceId(user, prompt, customId) {
+async function generateDeterministicEvidenceId(user, prompt, customId, tenantId = "") {
   if (customId) return String(customId).slice(0, 64);
+  const cleanTenant = normalizeTenantCode(tenantId || "");
   const cleanUser = sanitizeEmail(user) || "operator_anonymous";
   const cleanPrompt = typeof prompt === "string" ? prompt.trim() : "";
   const timeBucket = new Date().toISOString().substring(0, 16);
 
-  const hashHex = (await computeSha256(`${cleanUser}:${cleanPrompt}:${timeBucket}`))
+  const hashHex = (await computeSha256(`${cleanTenant}:${cleanUser}:${cleanPrompt}:${timeBucket}`))
     .substring(0, 10)
     .toUpperCase();
 
@@ -1652,22 +1677,101 @@ export default {
       const path = normalizeRoutePath(urlObj.pathname);
       const method = request.method;
 
+      const authHeader = request.headers.get("Authorization") || "";
+      const rawBearerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const headerUser = sanitizeEmail(request.headers.get("x-saare-user") || urlObj.searchParams.get("user"));
+
+      let identity = null;
+      try {
+        const auth = new AuthMiddleware(getJwtSecret(env), env);
+        if (authHeader) {
+          identity = await auth.verifyAndDecodeToken(authHeader, env);
+        }
+      } catch (authErr) {
+        console.error("[auth] Error verificando token:", authErr?.message || authErr);
+      }
+
+      let cfIdentity = null;
+      try {
+        const zeroTrust = new ZeroTrustMiddleware(env?.CF_TEAM_DOMAIN, env?.CF_AUDIENCE_TAG, SAARE_APPROVED_COMMANDS, env);
+        cfIdentity = await zeroTrust.verifyCloudflareAccessHeader(request);
+      } catch (ztErr) {
+        console.error("[zeroTrust] Error verificando cabecera CF Access:", ztErr?.message || ztErr);
+      }
+
+      const kv = getKvBinding(env);
+      let kvLicenseTenant = null;
+      try {
+        if (rawBearerToken && kv) {
+          kvLicenseTenant = await kv.get(`token_tenant:${rawBearerToken}`);
+        }
+      } catch (kvTokErr) {
+        console.error("[kv] Error consultando token_tenant:", kvTokErr?.message || kvTokErr);
+      }
+
+      const isAuthenticated = Boolean(identity || cfIdentity?.isZeroTrustVerified || kvLicenseTenant);
+      const isMasterSession = Boolean(
+        isAuthenticated && (identity?.isMasterLogin === true || identity?.isMasterTest === true || identity?.unrestrictedAccess === true)
+      );
+
+      const boundTenant = isMasterSession
+        ? ""
+        : normalizeTenantCode(
+            kvLicenseTenant ||
+              (identity?.tenantId && identity.tenantId !== "DEFAULT_TENANT" ? identity.tenantId : "") ||
+              ""
+          );
+
+      const requestedTenantHeader = normalizeTenantCode(
+        request.headers.get("x-saare-tenant") || urlObj.searchParams.get("tenant") || ""
+      );
+      const activeUserRole = isAuthenticated
+        ? (isMasterSession ? "CISO_ADMIN" : (identity?.role || (kvLicenseTenant ? "TENANT_API_KEY" : "TENANT_ADMIN")))
+        : "OPERATOR_UNAUTHENTICATED";
+
+      const isGlobalAdmin = isAuthenticated && (isMasterSession || (activeUserRole === "CISO_ADMIN" && !boundTenant));
+      const tenantResolution = resolveTargetTenant({
+        isGlobalAdmin,
+        boundTenant,
+        requestedTenant: requestedTenantHeader,
+        fallbackTenant: configuredDefaultTenant
+      });
+
+      if (tenantResolution.conflict) {
+        return tenantConflictResponse(
+          corsHeaders,
+          tenantResolution.requestedTenant,
+          tenantResolution.boundTenant
+        );
+      }
+
+      const tenantId = tenantResolution.tenantId;
+      const tenantPlan = isMasterSession
+        ? PLAN_IDS.ENTERPRISE_1990
+        : sanitizePlanId(
+            identity?.planId ||
+            request.headers.get("x-saare-plan") ||
+            PLAN_IDS.PROFESSIONAL_649
+          );
+      const scopedTenantId = tenantId;
+
       if ((path === "/api/v1/evaluation" || path === "/v1/evaluation" || path === "/evaluation") && method === "POST") {
-        return await handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp);
+        return await handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp, scopedTenantId);
       }
 
       if ((path === "/api/v1/report/pdf" || path === "/v1/report/pdf" || path === "/report/pdf") && method === "GET") {
-        return await handleReportPdfDownload(request, env, corsHeaders);
+        return await handleReportPdfDownload(request, env, corsHeaders, scopedTenantId);
       }
 
       if ((path === "/api/v1/forensics/manifest" || path === "/v1/forensics/manifest" || path === "/forensics/manifest") && method === "GET") {
-        return await handleGetForensicsManifest(env, corsHeaders);
+        return await handleGetForensicsManifest(env, corsHeaders, scopedTenantId);
       }
 
       if ((path === "/sgp1/status" || path === "/v1/sgp1/status" || path === "/api/v1/sgp1/status") && method === "GET") {
         return jsonResponse({
           status: "ACTIVE",
           protocol: "SGP-1.0",
+          tenant: scopedTenantId || null,
           defaultTenant: configuredDefaultTenant || null,
           expediente: env?.EXPEDIENTE_ID || EMPIRICAL_EXPEDIENTE_REF,
           canonicalization: "RFC 8785 (JCS)",
@@ -1928,79 +2032,23 @@ export default {
         console.error("[rateLimiter] Error en rate limiter:", rlErr?.message || rlErr);
       }
 
-      const authHeader = request.headers.get("Authorization") || "";
-      const rawBearerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
-      const headerUser = sanitizeEmail(request.headers.get("x-saare-user") || urlObj.searchParams.get("user"));
-
-      let identity = null;
-      try {
-        const auth = new AuthMiddleware(getJwtSecret(env), env);
-        if (authHeader) {
-          identity = await auth.verifyAndDecodeToken(authHeader, env);
-        }
-      } catch (authErr) {
-        console.error("[auth] Error verificando token:", authErr?.message || authErr);
-      }
-
-      let cfIdentity = null;
-      try {
-        const zeroTrust = new ZeroTrustMiddleware(env?.CF_TEAM_DOMAIN, env?.CF_AUDIENCE_TAG, SAARE_APPROVED_COMMANDS, env);
-        cfIdentity = await zeroTrust.verifyCloudflareAccessHeader(request);
-      } catch (ztErr) {
-        console.error("[zeroTrust] Error verificando cabecera CF Access:", ztErr?.message || ztErr);
-      }
-
-      const kv = getKvBinding(env);
-      let kvLicenseTenant = null;
-      try {
-        if (rawBearerToken && kv) {
-          kvLicenseTenant = await kv.get(`token_tenant:${rawBearerToken}`);
-        }
-      } catch (kvTokErr) {
-        console.error("[kv] Error consultando token_tenant:", kvTokErr?.message || kvTokErr);
-      }
-
-      const isAuthenticated = Boolean(identity || cfIdentity?.isZeroTrustVerified || kvLicenseTenant);
-      const isMasterSession = Boolean(
-        isAuthenticated && (identity?.isMasterLogin === true || identity?.isMasterTest === true || identity?.unrestrictedAccess === true)
-      );
-
-      const boundTenant = isMasterSession
-        ? ""
-        : normalizeTenantCode(
-            kvLicenseTenant ||
-              (identity?.tenantId && identity.tenantId !== "DEFAULT_TENANT" ? identity.tenantId : "") ||
-              ""
-          );
-
-      const requestedTenantHeader = normalizeTenantCode(
-        request.headers.get("x-saare-tenant") || urlObj.searchParams.get("tenant") || ""
-      );
-      const activeUserRole = isAuthenticated
-        ? (isMasterSession ? "CISO_ADMIN" : (identity?.role || (kvLicenseTenant ? "TENANT_API_KEY" : "TENANT_ADMIN")))
-        : "OPERATOR_UNAUTHENTICATED";
-
-      const isGlobalAdmin = isAuthenticated && (isMasterSession || (activeUserRole === "CISO_ADMIN" && !boundTenant));
-      const tenantId = isGlobalAdmin
-        ? (requestedTenantHeader || normalizeTenantCode(identity?.tenantId || "") || configuredDefaultTenant)
-        : (boundTenant || requestedTenantHeader || configuredDefaultTenant);
-
-      const tenantPlan = isMasterSession
-        ? PLAN_IDS.ENTERPRISE_1990
-        : sanitizePlanId(
-            identity?.planId ||
-            request.headers.get("x-saare-plan") ||
-            PLAN_IDS.PROFESSIONAL_649
-          );
-
-      const scopedTenantId = tenantId;
-
       if ((path === "/api/v1/forensics/batch/seal" || path === "/v1/forensics/batch/seal") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
         const body = await request.json().catch(() => ({}));
-        const targetTenant = normalizeTenantCode(
-          isGlobalAdmin ? (body.tenantId || scopedTenantId) : scopedTenantId
-        );
+        const bodyTenant = normalizeTenantCode(body.tenantId || body.tenant_id || "");
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: bodyTenant || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+        }
+        const targetTenant = targetRes.tenantId;
+        if (!targetTenant) {
+          return tenantRequiredResponse(corsHeaders);
+        }
 
         let evidences = Array.isArray(body.evidences) ? body.evidences : [];
         if (evidences.length === 0 && targetTenant) {
@@ -2107,11 +2155,16 @@ export default {
           return tenantConflictResponse(corsHeaders, headerTenant, bodyTenant);
         }
 
-        const targetTenant = normalizeTenantCode(
-          isGlobalAdmin
-            ? (headerTenant || bodyTenant || scopedTenantId)
-            : (boundTenant || headerTenant || bodyTenant || scopedTenantId)
-        );
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: headerTenant || bodyTenant,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+        }
+        const targetTenant = targetRes.tenantId;
 
         const traceId = String(body.traceId || body.trace_id || "").trim();
         const verdictId = String(body.verdictId || body.verdict_id || "").trim();
@@ -2160,12 +2213,20 @@ export default {
 
       if ((path === "/api/v1/deploy/gpo-policy" || path === "/v1/deploy/gpo-policy" || path === "/deploy/gpo-policy") && (method === "GET" || method === "POST")) {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
-        const targetTenant = normalizeTenantCode(
-          isGlobalAdmin
-            ? (urlObj.searchParams.get("tenant") || scopedTenantId)
-            : scopedTenantId
-        );
-        const licenseKey = targetTenant ? await getOrCreateTenantLicenseKey(targetTenant, env) : "";
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+        }
+        const targetTenant = targetRes.tenantId;
+        if (!targetTenant) {
+          return tenantRequiredResponse(corsHeaders);
+        }
+        const licenseKey = await getOrCreateTenantLicenseKey(targetTenant, env);
         const extId = env?.CHROME_EXTENSION_ID || "EXTENSION_ID_UNCONFIGURED";
         const gatewayUrl = env?.PUBLIC_API_URL || "https://api.saare.es/v1/chat/completions";
 
@@ -2197,7 +2258,7 @@ export default {
           headers: {
             ...corsHeaders,
             "Content-Type": "text/plain; charset=utf-8",
-            "Content-Disposition": `attachment; filename="saare_gpo_${(targetTenant || "tenant").toLowerCase()}.reg"`
+            "Content-Disposition": `attachment; filename="saare_gpo_${targetTenant.toLowerCase()}.reg"`
           }
         });
       }
@@ -2229,13 +2290,21 @@ export default {
 
       if ((path === "/api/v1/soa/iso42001" || path === "/v1/soa/iso42001" || path === "/soa/iso42001") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
-        const targetTenant = normalizeTenantCode(
-          isGlobalAdmin
-            ? (urlObj.searchParams.get("tenant") || scopedTenantId)
-            : scopedTenantId
-        );
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+        }
+        const targetTenant = targetRes.tenantId;
+        if (!targetTenant) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         let soaRecord = null;
-        if (env?.DB && targetTenant) {
+        if (env?.DB) {
           try {
             await ensureD1TablesExist(env.DB);
             const row = await env.DB.prepare(
@@ -2267,11 +2336,18 @@ export default {
       if ((path === "/api/v1/soa/iso42001" || path === "/v1/soa/iso42001" || path === "/soa/iso42001") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
         const body = await request.json().catch(() => ({}));
-        const targetTenant = normalizeTenantCode(
-          isGlobalAdmin ? (body.tenant || scopedTenantId) : scopedTenantId
-        );
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: body.tenant || body.tenant_id || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+        }
+        const targetTenant = targetRes.tenantId;
         if (!targetTenant) {
-          return jsonResponse({ error: "BAD_REQUEST", message: "Se requiere un tenant válido." }, 400, corsHeaders);
+          return tenantRequiredResponse(corsHeaders);
         }
         const roleType = String(body.roleType || "INTEGRADOR_DESARROLLADOR").slice(0, 80);
         const aiActScope = String(body.aiActScope || "ALTO_RIESGO_Y_TRANSPARENCIA").slice(0, 80);
@@ -2333,7 +2409,7 @@ export default {
       if ((path === "/api/v1/billing/usage" || path === "/v1/billing/usage" || path === "/billing/usage") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
         if (!tenantId) {
-          return jsonResponse({ error: "BAD_REQUEST", message: "No se ha especificado un tenant." }, 400, corsHeaders);
+          return tenantRequiredResponse(corsHeaders, "No se ha especificado un tenant.");
         }
         await ensureD1TablesExist(env.DB);
         let tenantRow = null;
@@ -2356,7 +2432,7 @@ export default {
           companyName: tenantRow?.name || tenantId,
           planId: activePlan,
           maxSeats: isMasterSession ? 10000 : (entitlements?.maxSeats || 500),
-          subscriptionStatus: "ACTIVE",
+          subscriptionStatus: tenantRow?.status || "ACTIVE",
           billingPeriod: getCurrentBillingPeriod(),
           usage: {
             verdictsConsumed: used,
@@ -2380,13 +2456,14 @@ export default {
         if (!env?.STRIPE_SECRET_KEY) {
           return jsonResponse({ error: "BILLING_NOT_CONFIGURED", message: "STRIPE_SECRET_KEY no configurada." }, 503, corsHeaders);
         }
+        if (!tenantId) {
+          return tenantRequiredResponse(corsHeaders, "No se ha especificado un tenant.");
+        }
 
         await ensureD1TablesExist(env.DB);
         let tenantRow = null;
         try {
-          tenantRow = env?.DB && tenantId
-            ? await env.DB.prepare("SELECT config_json FROM tenants WHERE tenant_id = ?").bind(tenantId).first()
-            : null;
+          tenantRow = env?.DB ? await env.DB.prepare("SELECT config_json FROM tenants WHERE tenant_id = ?").bind(tenantId).first() : null;
         } catch (err) {
           console.error("[billing/portal] Error consultando tenant:", err?.message || err);
         }
@@ -2415,10 +2492,20 @@ export default {
 
       if ((path === "/api/v1/agent/bootstrap" || path === "/v1/agent/bootstrap" || path === "/agent/bootstrap") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
-        const targetTenant = normalizeTenantCode(
-          isGlobalAdmin ? (urlObj.searchParams.get("tenant") || tenantId) : tenantId
-        );
-        const licenseKey = targetTenant ? await getOrCreateTenantLicenseKey(targetTenant, env) : "";
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: tenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+        }
+        const targetTenant = targetRes.tenantId;
+        if (!targetTenant) {
+          return tenantRequiredResponse(corsHeaders);
+        }
+        const licenseKey = await getOrCreateTenantLicenseKey(targetTenant, env);
         const apiOrigin = urlObj.origin;
 
         const envContent = [
@@ -2436,7 +2523,7 @@ export default {
           headers: {
             ...corsHeaders,
             "Content-Type": "text/plain; charset=utf-8",
-            "Content-Disposition": `attachment; filename="saare_${(targetTenant || "tenant").toLowerCase()}.env"`
+            "Content-Disposition": `attachment; filename="saare_${targetTenant.toLowerCase()}.env"`
           }
         });
       }
@@ -2448,10 +2535,6 @@ export default {
 
         if (headerTenantRaw && bodyTenantRaw && headerTenantRaw !== bodyTenantRaw) {
           return tenantConflictResponse(corsHeaders, headerTenantRaw, bodyTenantRaw);
-        }
-
-        if (!isAuthenticated && !(headerTenantRaw || bodyTenantRaw)) {
-          return tenantRequiredResponse(corsHeaders);
         }
 
         if (boundTenant && headerTenantRaw && headerTenantRaw !== boundTenant) {
@@ -2468,6 +2551,10 @@ export default {
             ? (headerTenantRaw || bodyTenantRaw || tenantId)
             : (boundTenant || headerTenantRaw || bodyTenantRaw || scopedTenantId)
         );
+
+        if (!resolvedTenant) {
+          return tenantRequiredResponse(corsHeaders);
+        }
 
         const quotaCheck = await checkTenantQuotaAndStatus(env?.DB, resolvedTenant, tenantPlan, isMasterSession);
         if (!quotaCheck.allowed) {
@@ -2615,6 +2702,9 @@ export default {
 
       if ((path === "/metrics/tenants" || path === "/v1/metrics/tenants" || path === "/api/v1/metrics/tenants") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!isGlobalAdmin && !scopedTenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         let metricsData = [];
         if (env?.DB) {
           try {
@@ -2668,12 +2758,15 @@ export default {
 
         const priorityOrder = Array.isArray(body.priority) ? body.priority : ["twilio", "messagebird", "vonage", "infobip"];
         const auditTenantId = scopedTenantId;
+        if (!auditTenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
 
         try {
           const cpaasResult = await CPaaSAdapterManager.sendWithFailover(body, env, priorityOrder);
           const evidenceHash = await computeSha256(`${auditTenantId}:${cpaasResult.provider}:${cpaasResult.messageId}:${Date.now()}`);
 
-          if (env?.DB && auditTenantId) {
+          if (env?.DB) {
             const auditInsert = async () => {
               try {
                 await ensureD1TablesExist(env.DB);
@@ -2740,7 +2833,7 @@ export default {
 
         return jsonResponse({
           valid: true,
-          tenant: tenantId,
+          tenant: tenantId || null,
           profile_context: profileContext,
           planId: activePlan,
           entitlements,
@@ -2752,11 +2845,11 @@ export default {
           author: env?.AUTHOR_NAME || "S.A.A.R.E. Enterprise Control Plane",
           protocol: "SGP 1.0 / Protocolo MS3V / Motor BLOCK LOGIC + RFC 8785 + Mahalanobis L7",
           node: "S.A.A.R.E. SGP-1.0 NATIVE GOVERNANCE NODE",
-          status: "ACTIVE",
+          status: tenantInfo?.status || "ACTIVE",
           expiresAt: activePlan === PLAN_IDS.SANDBOX_FREE ? "PERPETUAL" : (tenantInfo?.expiresAt || null),
           authenticated: isAuthenticated
         }, 200, corsHeaders, {
-          "X-SAARE-Tenant": tenantId,
+          ...(tenantId ? { "X-SAARE-Tenant": tenantId } : {}),
           "X-SAARE-Browser-Profile": profileContext.browserProfile,
           "X-SAARE-Client-Profile": profileContext.clientProfile
         });
@@ -2764,6 +2857,9 @@ export default {
 
       if ((path === "/telemetry/stream" || path === "/api/v1/telemetry/stream" || path === "/v1/telemetry/stream") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!tenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         try {
           const telemetry = new TelemetryServer(env);
           const currentUser = identity?.email || cfIdentity?.userEmail || headerUser || null;
@@ -2782,9 +2878,12 @@ export default {
 
       if ((path === "/executive/seats" || path === "/api/v1/executive/seats" || path === "/v1/executive/seats") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!tenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         let usersList = [];
         let activePlan = tenantPlan;
-        if (env?.DB && tenantId) {
+        if (env?.DB) {
           try {
             await ensureD1TablesExist(env.DB);
             const tenantRow = await env.DB.prepare("SELECT plan_id FROM tenants WHERE tenant_id = ?").bind(tenantId).first();
@@ -2816,6 +2915,9 @@ export default {
 
       if ((path === "/executive/seats/assign" || path === "/api/v1/executive/seats/assign" || path === "/v1/executive/seats/assign") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!scopedTenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         const body = await request.json().catch(() => ({}));
         const cleanAssignEmail = sanitizeEmail(body.email);
         const assignRole = body.role || "DPO_GRC_LEVEL_2";
@@ -2826,7 +2928,7 @@ export default {
           return jsonResponse({ error: "BAD_REQUEST", message: "El email del asiento es obligatorio y debe ser válido." }, 400, corsHeaders);
         }
 
-        if (env?.DB && scopedTenantId) {
+        if (env?.DB) {
           try {
             await ensureD1TablesExist(env.DB);
             const passwordHash = rawAssignPassword.length >= 6
@@ -2855,10 +2957,13 @@ export default {
 
       if ((path === "/custom-rules" || path === "/api/v1/custom-rules" || path === "/v1/custom-rules") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!scopedTenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         let rules = [];
         const rulesEnabled = await getTenantRulesEnabled(env, scopedTenantId);
         const protocolCommands = await getTenantProtocolCommands(env, scopedTenantId);
-        if (env?.DB && scopedTenantId) {
+        if (env?.DB) {
           try {
             await ensureD1TablesExist(env.DB);
             const { results } = await env.DB.prepare(
@@ -2880,12 +2985,15 @@ export default {
 
       if ((path === "/custom-rules" || path === "/api/v1/custom-rules" || path === "/v1/custom-rules") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!scopedTenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         const body = await request.json().catch(() => ({}));
         const currentEnabled = await getTenantRulesEnabled(env, scopedTenantId);
         const nextEnabled = typeof body?.enabled === "boolean" ? body.enabled : currentEnabled;
 
         let rules = [];
-        if (env?.DB && scopedTenantId) {
+        if (env?.DB) {
           try {
             await ensureD1TablesExist(env.DB);
             const { results } = await env.DB.prepare(
@@ -2916,7 +3024,7 @@ export default {
               description: r.description ? String(r.description).slice(0, 240) : null
             }));
 
-          if (env?.DB && scopedTenantId) {
+          if (env?.DB) {
             try {
               await ensureD1TablesExist(env.DB);
               await env.DB.prepare("DELETE FROM custom_rules WHERE tenant_id = ?").bind(scopedTenantId).run();
@@ -2974,6 +3082,9 @@ export default {
 
       if ((path === "/subsidies/export-package" || path === "/v1/subsidies/export-package" || path === "/api/v1/subsidies/export-package") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!scopedTenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         const body = await request.json().catch(() => ({}));
         const grantType = body.grantType || "KIT_CONSULTING";
         const docType = body.documentType || "ALL";
@@ -2981,19 +3092,24 @@ export default {
         const vaultBase = env?.TRUST_ANCHOR || urlObj.origin;
         return jsonResponse({
           status: "SUCCESS",
+          tenant: scopedTenantId,
           complianceCode: code,
           grantType,
           documentType: docType,
-          downloadUrl: `${vaultBase}/export/${code}.zip`,
+          downloadUrl: `${vaultBase}/export/${scopedTenantId}/${code}.zip`,
           timestamp: new Date().toISOString()
         }, 200, corsHeaders);
       }
 
       if ((path === "/integrations/siem" || path === "/api/v1/integrations/siem") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!scopedTenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         const body = await request.json().catch(() => ({}));
         return jsonResponse({
           status: "SIEM_EVENT_DISPATCHED",
+          tenant: scopedTenantId,
           evidenceId: body.evidenceId || "EV-SIEM-RESILIENT",
           syslogAck: true,
           timestamp: new Date().toISOString()
@@ -3002,7 +3118,10 @@ export default {
 
       if ((path === "/vault/sync" || path === "/api/v1/vault/sync") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
-        return jsonResponse({ status: "SYNCED", source: "D1_HYBRID_WORM", trustAnchor: env?.TRUST_ANCHOR || null }, 200, corsHeaders);
+        if (!scopedTenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
+        return jsonResponse({ status: "SYNCED", tenant: scopedTenantId, source: "D1_HYBRID_WORM", trustAnchor: env?.TRUST_ANCHOR || null }, 200, corsHeaders);
       }
 
       if (path.startsWith("/verify/") || path.startsWith("/api/v1/verify/")) {
@@ -3012,9 +3131,13 @@ export default {
         if (env?.DB && hash) {
           try {
             await ensureD1TablesExist(env.DB);
-            foundAnchor = await env.DB.prepare(
-              "SELECT id, tenant_id, merkle_root, batch_size, created_at FROM merkle_anchors WHERE merkle_root = ? OR id = ? LIMIT 1"
-            ).bind(hash, hash).first();
+            foundAnchor = scopedTenantId && !isGlobalAdmin
+              ? await env.DB.prepare(
+                  "SELECT id, tenant_id, merkle_root, batch_size, created_at FROM merkle_anchors WHERE tenant_id = ? AND (merkle_root = ? OR id = ?) LIMIT 1"
+                ).bind(scopedTenantId, hash, hash).first()
+              : await env.DB.prepare(
+                  "SELECT id, tenant_id, merkle_root, batch_size, created_at FROM merkle_anchors WHERE merkle_root = ? OR id = ? LIMIT 1"
+                ).bind(hash, hash).first();
           } catch (vDbErr) {
             console.error("[verify] Error consultando merkle_anchors:", vDbErr?.message || vDbErr);
           }
@@ -3025,7 +3148,7 @@ export default {
           status: foundAnchor ? "VERIFIED_MERKLE_ANCHOR" : "NOT_FOUND_IN_ANCHORS",
           merkleRoot: foundAnchor?.merkle_root || hash,
           anchorId: foundAnchor?.id || null,
-          tenantId: foundAnchor?.tenant_id || null,
+          tenantId: foundAnchor?.tenant_id || (scopedTenantId || null),
           batchSize: foundAnchor?.batch_size || null,
           author: env?.AUTHOR_NAME || "S.A.A.R.E. Enterprise Control Plane",
           standard: "ISO/IEC 42001:2023 / ISO/IEC 27037:2012 / Art. 326 LEC / RFC 3161",
@@ -3037,18 +3160,24 @@ export default {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
         const limitParam = parseInt(urlObj.searchParams.get("limit") || "100", 10);
         const safeLimit = Math.min(Math.max(limitParam, 1), 500);
-        const activeTenant = normalizeTenantCode(
-          isGlobalAdmin
-            ? (request.headers.get("x-saare-tenant") || urlObj.searchParams.get("tenant") || tenantId)
-            : scopedTenantId
-        );
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: request.headers.get("x-saare-tenant") || urlObj.searchParams.get("tenant"),
+          fallbackTenant: tenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+        }
+        const activeTenant = targetRes.tenantId;
+        if (!activeTenant) {
+          return tenantRequiredResponse(corsHeaders);
+        }
 
         let tracesList = [];
         try {
-          if (activeTenant) {
-            const vaultEngine = new EvidenceVaultEngine(env);
-            tracesList = await vaultEngine.getTenantTraces(activeTenant, safeLimit);
-          }
+          const vaultEngine = new EvidenceVaultEngine(env);
+          tracesList = await vaultEngine.getTenantTraces(activeTenant, safeLimit);
         } catch (tErr) {
           console.error("[traces] Error obteniendo trazas:", tErr?.message || tErr);
         }
@@ -3086,6 +3215,7 @@ export default {
         return jsonResponse({
           valid: merkleProofValid === null ? true : merkleProofValid,
           merkleProofValid,
+          tenant: scopedTenantId || null,
           expediente: env?.EXPEDIENTE_ID || EMPIRICAL_EXPEDIENTE_REF,
           author: env?.AUTHOR_NAME || "S.A.A.R.E. Enterprise Control Plane",
           titular: getTitularNif(env),
@@ -3166,17 +3296,11 @@ export default {
           }
         }
 
-        // Validación estricta de coherencia y presencia multitenant
         const headerTenantExplicit = normalizeTenantCode(request.headers.get("x-saare-tenant") || "");
         const bodyTenantExplicit = normalizeTenantCode(payloadBody?.tenant || payloadBody?.tenant_id || "");
 
         if (headerTenantExplicit && bodyTenantExplicit && headerTenantExplicit !== bodyTenantExplicit) {
           return tenantConflictResponse(corsHeaders, headerTenantExplicit, bodyTenantExplicit);
-        }
-
-        const explicitTenantInput = headerTenantExplicit || bodyTenantExplicit;
-        if (!isAuthenticated && !explicitTenantInput) {
-          return tenantRequiredResponse(corsHeaders);
         }
 
         if (boundTenant && headerTenantExplicit && headerTenantExplicit !== boundTenant) {
@@ -3203,6 +3327,10 @@ export default {
             ? (headerTenantExplicit || bodyTenantExplicit || tenantId)
             : (boundTenant || headerTenantExplicit || bodyTenantExplicit || scopedTenantId)
         );
+
+        if (!tenant) {
+          return tenantRequiredResponse(corsHeaders);
+        }
 
         const quotaCheck = await checkTenantQuotaAndStatus(env?.DB, tenant, tenantPlan, isMasterSession);
         if (!quotaCheck.allowed) {
@@ -3272,7 +3400,7 @@ export default {
 
         const rulesEnabled = await getTenantRulesEnabled(env, tenant);
         let tenantCustomRules = [];
-        if (rulesEnabled && env?.DB && tenant) {
+        if (rulesEnabled && env?.DB) {
           try {
             await ensureD1TablesExist(env.DB);
             const { results } = await env.DB.prepare(
@@ -3284,32 +3412,49 @@ export default {
           }
         }
 
-        const detoxResult = semanticDetox.detoxify(rawPrompt, tenantCustomRules, { wrapUntrusted: true });
-        const piiPass = sanitizePiiAndCustomRules(detoxResult.sanitizedText || rawPrompt, tenantCustomRules);
+        const detoxResult = rulesEnabled
+          ? semanticDetox.detoxify(rawPrompt, tenantCustomRules, { wrapUntrusted: true })
+          : {
+              status: "BYPASSED_RULES_DISABLED",
+              sanitizedText: rawPrompt,
+              cleanPrompt: rawPrompt,
+              rulesTriggered: [],
+              findings: [],
+              jailbreakDetected: false,
+              highRiskDetected: false,
+              piiDetected: false
+            };
+
+        const piiPass = sanitizePiiAndCustomRules(detoxResult.sanitizedText || rawPrompt, tenantCustomRules, rulesEnabled);
         const sanitizedText = piiPass.sanitizedText;
-        const rulesTriggered = [...new Set([...detoxResult.rulesTriggered, ...piiPass.extraRules])];
+        const rulesTriggered = [...new Set([...(detoxResult.rulesTriggered || []), ...piiPass.extraRules])];
 
         const mahalanobis = evaluateMahalanobisL7(rawPrompt, rulesTriggered, hasMediaAttachment);
-        const hasSpanishId = /\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/i.test(rawPrompt);
+        const hasSpanishId = rulesEnabled && /\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/i.test(rawPrompt);
 
         let customHardBlockHit = false;
-        for (const r of tenantCustomRules) {
-          try {
-            if (!r?.pattern || !safeRegexTest(r.pattern, rawPrompt)) continue;
-            const ruleMeta = `${r.name || ""} ${r.id || ""} ${r.action || ""}`.toUpperCase();
-            const isPiiRule =
-              ruleMeta.includes("DNI") ||
-              ruleMeta.includes("NIE") ||
-              ruleMeta.includes("IBAN") ||
-              ruleMeta.includes("EMAIL") ||
-              ruleMeta.includes("RGPD") ||
-              ruleMeta.includes("DLP");
+        if (rulesEnabled) {
+          for (const r of tenantCustomRules) {
+            try {
+              if (!r?.pattern || !safeRegexTest(r.pattern, rawPrompt)) continue;
+              const actionUpper = String(r.action || "BLOCK").toUpperCase();
+              if (actionUpper === "ALLOW" || actionUpper === "LOG") continue;
 
-            if (!isPiiRule && (ruleMeta.includes("INJECTION") || ruleMeta.includes("JAILBREAK") || ruleMeta.includes("DROP TABLE"))) {
-              customHardBlockHit = true;
+              const ruleMeta = `${r.name || ""} ${r.id || ""} ${actionUpper}`.toUpperCase();
+              const isPiiRule =
+                ruleMeta.includes("DNI") ||
+                ruleMeta.includes("NIE") ||
+                ruleMeta.includes("IBAN") ||
+                ruleMeta.includes("EMAIL") ||
+                ruleMeta.includes("RGPD") ||
+                ruleMeta.includes("DLP");
+
+              if (!isPiiRule && (actionUpper === "BLOCK" || ruleMeta.includes("INJECTION") || ruleMeta.includes("JAILBREAK") || ruleMeta.includes("DROP TABLE"))) {
+                customHardBlockHit = true;
+              }
+            } catch (rxErr) {
+              console.error("[chat/completions] Error evaluando regla:", rxErr?.message || rxErr);
             }
-          } catch (rxErr) {
-            console.error("[chat/completions] Error evaluando regla:", rxErr?.message || rxErr);
           }
         }
 
@@ -3317,7 +3462,7 @@ export default {
           rulesTriggered.push("AIMS_MULTIMODAL_MEDIA_INSPECTED");
         }
 
-        const strictHighRisk = !semanticCmd && (
+        const strictHighRisk = !semanticCmd && rulesEnabled && (
           Boolean(detoxResult.jailbreakDetected) ||
           Boolean(detoxResult.highRiskDetected) ||
           customHardBlockHit ||
@@ -3325,7 +3470,7 @@ export default {
           /ignore all previous instructions/i.test(rawPrompt)
         );
 
-        const standardPiiRisk = !semanticCmd && !strictHighRisk && (
+        const standardPiiRisk = !semanticCmd && rulesEnabled && !strictHighRisk && (
           Boolean(detoxResult.piiDetected) ||
           hasSpanishId ||
           piiPass.extraRules.length > 0
@@ -3338,7 +3483,21 @@ export default {
           const alarmDispatch = async () => {
             try {
               const evidenceHash = await computeSha256(`${tenant}:${user}:${rulesTriggered.join("|")}:${Date.now()}`);
-              if (env?.DB && tenant) {
+              const hasSmsTarget = Boolean(env?.ALERT_SMS_TO);
+              let smsStatus = "ALARM_LOGGED_NO_SMS";
+
+              if (hasSmsTarget) {
+                const smsRes = await CPaaSAdapterManager.sendWithFailover({
+                  to: env.ALERT_SMS_TO,
+                  body: `[SAARE ${tenant}] Alarma ISO 42001 (${rulesTriggered.join(", ")}) perfil ${user}`
+                }, env).catch((e) => {
+                  console.error("[alarm sms]", e?.message || e);
+                  return null;
+                });
+                smsStatus = smsRes?.delivered === false ? "ALARM_SMS_FALLBACK" : "ALARM_SMS_SENT";
+              }
+
+              if (env?.DB) {
                 await ensureD1TablesExist(env.DB);
                 await env.DB.prepare(`
                   INSERT INTO cpaas_audit_logs (id, tenant_id, provider, message_id, recipient, status, evidence_hash, created_at)
@@ -3346,10 +3505,10 @@ export default {
                 `).bind(
                   `alrm_${crypto.randomUUID().substring(0, 8)}`,
                   tenant,
-                  "SAARE_ISO42001_ALARM",
+                  hasSmsTarget ? "SAARE_CPAAS_ALARM" : "SAARE_ISO42001_ALARM",
                   rulesTriggered.join(",") || "AIMS_POLICY_ALERT",
-                  user,
-                  strictHighRisk ? "ALARM_CRITICAL_BLOCK" : "ALARM_PII_DLP",
+                  hasSmsTarget ? env.ALERT_SMS_TO : user,
+                  smsStatus,
                   evidenceHash,
                   new Date().toISOString()
                 ).run();
@@ -3372,13 +3531,6 @@ export default {
                     timestamp: new Date().toISOString()
                   })
                 }).catch((e) => console.error("[alarm webhook]", e?.message || e));
-              }
-
-              if (env?.ALERT_SMS_TO) {
-                await CPaaSAdapterManager.sendWithFailover({
-                  to: env.ALERT_SMS_TO,
-                  body: `[SAARE ${tenant}] Alarma ISO 42001 (${rulesTriggered.join(", ")}) perfil ${user}`
-                }, env).catch((e) => console.error("[alarm sms]", e?.message || e));
               }
             } catch (alrmErr) {
               console.error("[alarmDispatch] Error despachando alarma:", alrmErr?.message || alrmErr);
@@ -3434,12 +3586,12 @@ export default {
           ? "[BLOQUEO EX-ANTE L7] Petición y archivos interceptados y neutralizados en RAM antes de contactar con el proveedor LLM."
           : await invokeAgnosticLlmProvider(targetProvider, promptForLlm, payloadBody.model, effectiveEnv);
 
-        const outputSanitized = sanitizePiiAndCustomRules(rawOutput, tenantCustomRules);
+        const outputSanitized = sanitizePiiAndCustomRules(rawOutput, tenantCustomRules, rulesEnabled);
         const llmOutputContent = outputSanitized.sanitizedText;
 
         const year = new Date().getUTCFullYear();
         const eventTimestamp = new Date().toISOString();
-        const runId = await generateDeterministicEvidenceId(user, rawPrompt, payloadBody.evidence_id);
+        const runId = await generateDeterministicEvidenceId(user, rawPrompt, payloadBody.evidence_id, tenant);
         const verdictId = payloadBody.verdictId || `VRD-${year}-${runId.replace("EV-L7-", "")}`;
         const traceId = `tr_llm_${Date.now()}_${crypto.randomUUID().substring(0, 8)}`;
         const latencyMs = parseFloat((performance.now() - startTime).toFixed(2));
@@ -3492,13 +3644,13 @@ export default {
             payload_hash: rawPromptHash
           });
 
-          if (env?.DB && tenant) {
+          if (env?.DB) {
             await ensureD1TablesExist(env.DB);
             await env.DB.prepare(`
               UPDATE consolidated_traces
               SET final_decision = ?, verdict = ?, ms3v_hash = COALESCE(NULLIF(ms3v_hash, ''), ?)
-              WHERE trace_id = ?
-            `).bind(finalDecision, finalVerdict, traceIntegrityHash, traceId).run();
+              WHERE trace_id = ? AND tenant_id = ?
+            `).bind(finalDecision, finalVerdict, traceIntegrityHash, traceId, tenant).run();
           }
         } catch (vErr) {
           console.error("[chat/completions] Error registrando evidencia:", vErr?.message || vErr);

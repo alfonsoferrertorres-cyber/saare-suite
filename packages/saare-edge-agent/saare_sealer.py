@@ -27,7 +27,7 @@ def compute_merkle_root_hex(log_entries):
     return current_level[0].hex()
 
 
-def generate_saare_seal(log_entries, secret_key_hex=None):
+def generate_saare_seal(log_entries, secret_key_hex=None, dossier_id=None, audit_order=None):
     print("[*] Ejecutando motor criptografico nativo S.A.A.R.E. MS3V...")
 
     env_secret = os.environ.get("SAARE_HMAC_SECRET_KEY", "").strip()
@@ -36,7 +36,11 @@ def generate_saare_seal(log_entries, secret_key_hex=None):
         key_source = "EXPLICIT_ARGUMENT"
         key_id = hashlib.sha256(secret_bytes).hexdigest()[:16]
     elif env_secret:
-        secret_bytes = bytes.fromhex(env_secret) if len(env_secret) == 64 and all(c in "0123456789abcdefABCDEF" for c in env_secret) else env_secret.encode("utf-8")
+        secret_bytes = (
+            bytes.fromhex(env_secret)
+            if len(env_secret) == 64 and all(c in "0123456789abcdefABCDEF" for c in env_secret)
+            else env_secret.encode("utf-8")
+        )
         key_source = "ENV:SAARE_HMAC_SECRET_KEY"
         key_id = hashlib.sha256(secret_bytes).hexdigest()[:16]
     else:
@@ -48,12 +52,25 @@ def generate_saare_seal(log_entries, secret_key_hex=None):
     signature_hex = hmac.new(
         secret_bytes,
         bytes.fromhex(root_merkle),
-        hashlib.sha256
+        hashlib.sha256,
     ).hexdigest()
 
+    resolved_dossier = (
+        str(dossier_id).strip()
+        if dossier_id
+        else os.environ.get("SAARE_DOSSIER_ID", "SAARE-AUDIT-DOSSIER").strip()
+    )
+    resolved_order = (
+        str(audit_order).strip()
+        if audit_order
+        else os.environ.get("SAARE_AUDIT_ORDER", "SAARE-AUDIT-ORDER").strip()
+    )
+    tenant_context = os.environ.get("SAARE_TENANT_ID", "DEFAULT_TENANT").strip()
+
     seal_certificate = {
-        "expediente": "MS3V-RECON-VALID-2026-ALF-0521",
-        "orden_auditoria": "IA-2026-VAL-AUD-8842-XF",
+        "tenant_id": tenant_context,
+        "expediente": resolved_dossier,
+        "orden_auditoria": resolved_order,
         "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "estado": "INTEGRO_VERIFICABLE",
         "algoritmo_firma": "HMAC-SHA256",
@@ -66,8 +83,8 @@ def generate_saare_seal(log_entries, secret_key_hex=None):
         "conformidad_normativa": [
             "ISO/IEC 42001:2023",
             "EU AI Act Art. 12/15",
-            "Arts. 281 y 326 LEC"
-        ]
+            "Arts. 281 y 326 LEC",
+        ],
     }
 
     return seal_certificate
@@ -88,7 +105,7 @@ def verify_saare_seal(seal_certificate, secret_key_hex_or_str):
     computed_sig = hmac.new(
         secret_bytes,
         bytes.fromhex(root_merkle),
-        hashlib.sha256
+        hashlib.sha256,
     ).hexdigest()
     return hmac.compare_digest(computed_sig.lower(), expected_sig.lower())
 
@@ -96,11 +113,11 @@ def verify_saare_seal(seal_certificate, secret_key_hex_or_str):
 if __name__ == "__main__":
     sample_telemetry = [
         "EVENT: L7_PEP_VALIDATE_PASS - Schema Check OK",
-        "EVENT: ZERO_RETENTION_PURGE - Payload wiped from RAM in 1.16ms"
+        "EVENT: ZERO_RETENTION_PURGE - Payload wiped from RAM in 1.16ms",
     ]
 
     certificado = generate_saare_seal(sample_telemetry)
-    output_dir = "10_EVIDENCIAS"
+    output_dir = os.environ.get("SAARE_EVIDENCE_DIR", "10_EVIDENCIAS")
     output_path = os.path.join(output_dir, "certificado_integridad_saare.json")
     os.makedirs(output_dir, exist_ok=True)
 

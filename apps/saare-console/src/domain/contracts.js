@@ -1,8 +1,5 @@
 // saare-console/src/domain/contracts.js
 
-/**
- * Rutas canónicas de S.A.A.R.E. Console
- */
 export const CONSOLE_ROUTES = Object.freeze({
   OVERVIEW: {
     id: 'overview',
@@ -49,9 +46,6 @@ export function resolveRouteByPath(pathname = '') {
   return match || CONSOLE_ROUTES.OVERVIEW;
 }
 
-/**
- * Gramática común de estados en toda la consola
- */
 export const EXECUTION_STATUS = Object.freeze({
   VERIFIED: 'VERIFIED',
   PENDING: 'PENDING',
@@ -59,10 +53,6 @@ export const EXECUTION_STATUS = Object.freeze({
   NOT_RUN: 'NOT_RUN'
 });
 
-/**
- * Ciclo de vida real de una evidencia criptográfica
- * Nunca mezcla contingencia local con TSA externo confirmado.
- */
 export const EVIDENCE_LIFECYCLE = Object.freeze({
   CREATED: 'CREATED',
   HASHED: 'HASHED',
@@ -85,18 +75,12 @@ export const EVIDENCE_LIFECYCLE_LABELS = Object.freeze({
   [EVIDENCE_LIFECYCLE.FAILED]: 'Error de integridad'
 });
 
-/**
- * Ciclo de vida documental GRC (plantilla != certificación externa)
- */
 export const DOCUMENT_LIFECYCLE = Object.freeze({
   DRAFT: 'BORRADOR',
   REVIEWED: 'REVISADO',
   APPROVED: 'APROBADO'
 });
 
-/**
- * Severidad de hallazgos / riesgos GRC y L7
- */
 export const RISK_SEVERITIES = Object.freeze({
   CRITICAL: 'CRITICAL',
   HIGH: 'HIGH',
@@ -104,9 +88,6 @@ export const RISK_SEVERITIES = Object.freeze({
   LOW: 'LOW'
 });
 
-/**
- * Veredictos de evaluación L7
- */
 export const L7_VERDICTS = Object.freeze({
   ALLOW: 'ALLOW',
   DENY: 'DENY',
@@ -114,9 +95,6 @@ export const L7_VERDICTS = Object.freeze({
   REVIEW: 'REVIEW'
 });
 
-/**
- * Roles RBAC y alias compatibles con sesiones existentes
- */
 export const ROLES = Object.freeze({
   PLATFORM_ADMIN: 'PLATFORM_ADMIN',
   TENANT_ADMIN: 'TENANT_ADMIN',
@@ -148,9 +126,6 @@ export function normalizeRole(rawRole = '') {
   return ROLE_ALIASES[key] || ROLES.READ_ONLY;
 }
 
-/**
- * Catálogo de acciones protegidas en la consola
- */
 export const CONSOLE_ACTIONS = Object.freeze({
   VIEW_OVERVIEW: 'VIEW_OVERVIEW',
   EVALUATE_SIMULATION: 'EVALUATE_SIMULATION',
@@ -234,9 +209,6 @@ export function canPerformAction(rawRole, action) {
   return allowed ? allowed.has(action) : false;
 }
 
-/**
- * Helpers internos de normalización
- */
 function pickFirstString(...values) {
   for (const val of values) {
     if (typeof val === 'string' && val.trim()) {
@@ -244,6 +216,16 @@ function pickFirstString(...values) {
     }
   }
   return '';
+}
+
+function deterministicFallbackId(seed = '') {
+  const clean = String(seed || 'trace');
+  let hash = 2166136261;
+  for (let i = 0; i < clean.length; i += 1) {
+    hash ^= clean.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `tr_${(hash >>> 0).toString(36)}`;
 }
 
 function normalizeVerdictCode(rawVerdict = '', blocked = false, sanitized = false) {
@@ -268,9 +250,6 @@ function normalizeSeverityCode(rawSeverity = '') {
   return RISK_SEVERITIES.LOW;
 }
 
-/**
- * Contrato normalizado para estado del nodo / runtime
- */
 export function normalizeNodeStatus(raw = {}, fallbackTenant = '') {
   const statusRaw = String(raw.status || '').trim().toUpperCase();
   const isHealthy =
@@ -293,9 +272,6 @@ export function normalizeNodeStatus(raw = {}, fallbackTenant = '') {
   };
 }
 
-/**
- * Contrato normalizado para cada registro/traza de la bóveda D1
- */
 export function normalizeTraceRecord(raw = {}, fallbackTenant = '') {
   const evidenceId = pickFirstString(
     raw.evidenceId,
@@ -332,17 +308,20 @@ export function normalizeTraceRecord(raw = {}, fallbackTenant = '') {
     raw.signatureVerified === true || raw.merkleVerified === true
       ? EXECUTION_STATUS.VERIFIED
       : raw.signatureVerified === false
-      ? EXECUTION_STATUS.FAILED
-      : EXECUTION_STATUS.NOT_RUN;
+        ? EXECUTION_STATUS.FAILED
+        : EXECUTION_STATUS.NOT_RUN;
+
+  const ts = pickFirstString(raw.timestamp, raw.created_at, raw.createdAt);
+  const promptPreview = pickFirstString(raw.prompt, raw.instruction, raw.promptPreview, '—');
 
   return {
-    id: evidenceId || `tr_${Math.random().toString(36).slice(2, 10)}`,
+    id: evidenceId || deterministicFallbackId(`${fallbackTenant}|${ts}|${hash}|${promptPreview}`),
     evidenceId,
     traceId: pickFirstString(raw.traceId, raw.trace_id, evidenceId),
     tenantId: pickFirstString(raw.tenantId, raw.tenant_id, raw.tenant, fallbackTenant),
     user: pickFirstString(raw.user, raw.actor, raw.user_email),
-    timestamp: pickFirstString(raw.timestamp, raw.created_at, raw.createdAt),
-    promptPreview: pickFirstString(raw.prompt, raw.instruction, raw.promptPreview, '—'),
+    timestamp: ts,
+    promptPreview,
     verdict: normalizeVerdictCode(
       raw.verdict || raw.decision,
       Boolean(raw.blocked),
@@ -362,11 +341,13 @@ export function normalizeTraceRecord(raw = {}, fallbackTenant = '') {
   };
 }
 
-/**
- * Contrato normalizado para hallazgos de cumplimiento / riesgo
- */
 export function normalizeComplianceFinding(raw = {}, index = 0) {
-  const id = pickFirstString(raw.id, raw.findingId, raw.code, `FND-${String(index + 1).padStart(3, '0')}`);
+  const id = pickFirstString(
+    raw.id,
+    raw.findingId,
+    raw.code,
+    `FND-${String(index + 1).padStart(3, '0')}`
+  );
   return {
     id,
     title: pickFirstString(raw.title, raw.control, raw.summary, 'Hallazgo de control'),
@@ -379,9 +360,6 @@ export function normalizeComplianceFinding(raw = {}, index = 0) {
   };
 }
 
-/**
- * Contrato normalizado para resumen de gobernanza y cumplimiento GRC
- */
 export function normalizeGovernanceSummary(raw = {}, fallbackTenant = '') {
   const controlsEffective = Number(raw.controlsEffective ?? raw.compliantControls ?? 0) || 0;
   const controlsWithIssues = Number(raw.controlsWithIssues ?? raw.partialControls ?? 0) || 0;
@@ -393,8 +371,8 @@ export function normalizeGovernanceSummary(raw = {}, fallbackTenant = '') {
     raw.complianceScore !== undefined && raw.complianceScore !== null
       ? Number(raw.complianceScore) || 0
       : totalControls > 0
-      ? Number(((controlsEffective / totalControls) * 100).toFixed(1))
-      : 0;
+        ? Number(((controlsEffective / totalControls) * 100).toFixed(1))
+        : 0;
 
   const findings = Array.isArray(raw.findings)
     ? raw.findings.map((item, idx) => normalizeComplianceFinding(item, idx))
@@ -418,9 +396,6 @@ export function normalizeGovernanceSummary(raw = {}, fallbackTenant = '') {
   };
 }
 
-/**
- * Contrato normalizado para evaluación ex-ante / inferencia L7
- */
 export function normalizeVerdictResponse(raw = {}, options = {}) {
   const isSimulation = Boolean(options.simulation);
   const enforcement = raw.enforcement && typeof raw.enforcement === 'object' ? raw.enforcement : {};
@@ -476,16 +451,13 @@ export function normalizeVerdictResponse(raw = {}, options = {}) {
     rulesApplied: Array.isArray(raw.rulesApplied)
       ? raw.rulesApplied
       : Array.isArray(enforcement.rulesApplied)
-      ? enforcement.rulesApplied
-      : [],
+        ? enforcement.rulesApplied
+        : [],
     error: pickFirstString(raw.error, isTransportOrAuthFailure ? raw.message : ''),
     message: pickFirstString(raw.message, raw.error)
   };
 }
 
-/**
- * Contrato normalizado para sellado de lotes Merkle + RFC 3161
- */
 export function normalizeBatchSealResponse(raw = {}, fallbackTenant = '') {
   const batchId = pickFirstString(raw.batchId, raw.batch_id);
   const merkleRoot = pickFirstString(raw.merkleRoot, raw.merkle_root, raw.root);
@@ -524,15 +496,13 @@ export function normalizeBatchSealResponse(raw = {}, fallbackTenant = '') {
     tsaTokenRef: pickFirstString(raw.tsaTokenRef, raw.tsaReference, raw.rfc3161Token),
     custodyQuorum: pickFirstString(raw.custodyQuorum, raw.custodyMode, '2-DE-3'),
     sealedAt: pickFirstString(raw.sealedAt, raw.timestamp, new Date().toISOString()),
-    error: ok ? '' : pickFirstString(raw.error, raw.message, 'No se pudo completar el sellado del lote.'),
+    error: ok
+      ? ''
+      : pickFirstString(raw.error, raw.message, 'No se pudo completar el sellado del lote.'),
     raw
   };
 }
 
-/**
- * Contrato normalizado para verificación de firma Ed25519 / inclusión Merkle
- * Nunca declara VERIFIED sin confirmación explícita del backend.
- */
 export function normalizeSignatureVerifyResponse(raw = {}, targetHash = '') {
   const confirmed =
     raw.verified === true ||

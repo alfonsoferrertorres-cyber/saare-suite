@@ -1,34 +1,34 @@
 // saare-console/src/utils/subsidies.js
 
-export const GRANT_TYPES = {
+export const GRANT_TYPES = Object.freeze({
   KIT_CONSULTING: 'KIT_CONSULTING',
   KIT_DIGITAL: 'KIT_DIGITAL',
   CDTI_NEOTEC: 'CDTI_NEOTEC',
   INCIBE_CIBER: 'INCIBE_CIBER',
   GENERAL_SUBSIDY: 'GENERAL_SUBSIDY'
-};
+});
 
-export const DEFAULT_GRANT_METADATA = {
+export const DEFAULT_GRANT_METADATA = Object.freeze({
   grantType: GRANT_TYPES.KIT_CONSULTING,
   dossierId: '',
   complianceStatus: 'PENDING',
   dnshCompliant: true,
   filesIncluded: [],
   generatedAt: new Date().toISOString()
-};
+});
 
 export function validateGrantMetadata(metadata) {
   if (!metadata || typeof metadata !== 'object') return false;
   return Boolean(
     metadata.grantType &&
-    typeof metadata.dossierId === 'string' &&
-    metadata.dossierId.trim() !== ''
+      typeof metadata.dossierId === 'string' &&
+      metadata.dossierId.trim() !== ''
   );
 }
 
 export function generateDnshStatement(tenantId = '', options = {}) {
   return {
-    tenantId: tenantId || '',
+    tenantId: String(tenantId || '').trim(),
     timestamp: new Date().toISOString(),
     dnshPrinciple: options.dnshPrinciple || 'COMPLIANT_NO_SIGNIFICANT_HARM',
     architecture: options.architecture || '',

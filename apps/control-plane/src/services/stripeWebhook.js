@@ -3,14 +3,12 @@ import { computeSha256 } from "./keyManager.js";
 import { sanitizePlanId, getPlanEntitlements } from "../packages/entitlements.js";
 
 function normalizeTenantId(rawId) {
-  if (!rawId || typeof rawId !== "string") return "DEFAULT_TENANT";
-  return (
-    rawId
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_-]/g, "_")
-      .slice(0, 32) || "DEFAULT_TENANT"
-  );
+  if (!rawId || typeof rawId !== "string") return "";
+  return rawId
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "_")
+    .slice(0, 32);
 }
 
 async function hashPasswordPbkdf2(password) {
@@ -142,27 +140,40 @@ async function markEventProcessed(db, kv, eventId, eventType, tenantId = null) {
   }
 }
 
-async function resolveExistingTenantId(db, kv, { metaTenantId, stripeCustomerId, fallbackCompany }) {
-  if (metaTenantId) {
-    return normalizeTenantId(metaTenantId);
+async function resolveExistingTenantId(db, kv, { metaTenantId, stripeCustomerId, adminEmail, fallbackCompany }) {
+  const normalizedMeta = normalizeTenantId(metaTenantId);
+  if (normalizedMeta) {
+    return normalizedMeta;
   }
   if (stripeCustomerId && kv) {
     const mapped = await kv.get(`stripe_cust:${stripeCustomerId}`);
-    if (mapped) return normalizeTenantId(mapped);
+    const normalizedMapped = normalizeTenantId(mapped);
+    if (normalizedMapped) return normalizedMapped;
   }
   if (stripeCustomerId && db) {
     const rows = await db
-      .prepare("SELECT tenant_id, config_json FROM tenants LIMIT 200")
+      .prepare("SELECT tenant_id, config_json FROM tenants LIMIT 500")
       .all()
       .catch(() => ({ results: [] }));
     for (const r of rows?.results || []) {
       try {
         const cfg = r.config_json ? JSON.parse(r.config_json) : {};
         if (cfg.stripeCustomerId === stripeCustomerId) {
-          return normalizeTenantId(r.tenant_id);
+          const found = normalizeTenantId(r.tenant_id);
+          if (found) return found;
         }
       } catch {}
     }
+  }
+  if (adminEmail && db) {
+    const cleanEmail = String(adminEmail).trim().toLowerCase();
+    const userRow = await db
+      .prepare("SELECT company FROM users WHERE email = ? LIMIT 1")
+      .bind(cleanEmail)
+      .first()
+      .catch(() => null);
+    const existingByUser = normalizeTenantId(userRow?.company);
+    if (existingByUser) return existingByUser;
   }
   const cleanCompany = String(fallbackCompany || "TENANT_PRO")
     .toUpperCase()
@@ -185,6 +196,9 @@ export async function provisionTenantFromBilling({
   const monthlyQuota = entitlements.monthlyVerdicts;
   const maxSeats = entitlements.maxSeats;
   const cleanTenant = normalizeTenantId(tenantId);
+  if (!cleanTenant) {
+    throw new Error("[StripeWebhook] tenantId inválido para aprovisionamiento.");
+  }
   const cleanEmail = String(adminEmail || "").trim().toLowerCase();
 
   const kv = env?.SAARE_KV_VAULT || env?.SAARE_VAULT_KV || null;
@@ -210,7 +224,7 @@ export async function provisionTenantFromBilling({
           plan_id = excluded.plan_id,
           status = 'ACTIVE',
           quota = excluded.quota,
-          expires_at = excluded.expires_at,
+          expires_at = datetime('now', '+35 days'),
           config_json = excluded.config_json
       `).bind(
         cleanTenant,
@@ -329,6 +343,7 @@ export async function handleStripeWebhook(request, env) {
     const tenantId = await resolveExistingTenantId(env?.DB, kv, {
       metaTenantId: meta.tenantId,
       stripeCustomerId: obj.customer,
+      adminEmail: email,
       fallbackCompany: company
     });
     const planId = meta.planId || "PROFESSIONAL_649";
@@ -356,9 +371,11 @@ export async function handleStripeWebhook(request, env) {
   if (event.type === "invoice.payment_failed") {
     const obj = event.data?.object || {};
     const meta = obj.metadata || obj.subscription_details?.metadata || {};
+    const email = obj.customer_details?.email || obj.customer_email || meta.adminEmail;
     const targetTenant = await resolveExistingTenantId(env?.DB, kv, {
       metaTenantId: meta.tenantId,
       stripeCustomerId: obj.customer,
+      adminEmail: email,
       fallbackCompany: null
     }).catch(() => null);
 
@@ -376,9 +393,11 @@ export async function handleStripeWebhook(request, env) {
 
   if (event.type === "customer.subscription.deleted") {
     const sub = event.data?.object || {};
+    const email = sub.customer_details?.email || sub.customer_email || sub.metadata?.adminEmail;
     const targetTenant = await resolveExistingTenantId(env?.DB, kv, {
       metaTenantId: sub.metadata?.tenantId,
       stripeCustomerId: sub.customer,
+      adminEmail: email,
       fallbackCompany: null
     }).catch(() => null);
 

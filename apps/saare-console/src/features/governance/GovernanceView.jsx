@@ -1,7 +1,7 @@
 // saare-console/src/features/governance/GovernanceView.jsx
 import React, { useState, useMemo } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
-import { apiService, saareFetch } from '../../services/apiService';
+import { apiService, saareFetch, sanitizeTenantCode } from '../../services/apiService';
 import {
   CONSOLE_ACTIONS,
   DOCUMENT_LIFECYCLE,
@@ -170,7 +170,7 @@ export default function GovernanceView({
   const activeRuleForm = externalRuleForm || localRuleForm;
   const updateRuleForm = externalSetRuleForm || setLocalRuleForm;
 
-  const cleanTenant = String(tenantId || '').trim();
+  const cleanTenant = sanitizeTenantCode(tenantId || '');
   const tenantLabel = cleanTenant || 'Sin asignar';
   const fileTenantSlug = cleanTenant || 'CONTEXTO';
   const canManageRules = can(CONSOLE_ACTIONS.TOGGLE_TENANT_RULES);
@@ -489,9 +489,7 @@ export default function GovernanceView({
             flexWrap: 'wrap'
           }}
         >
-          <span style={labelStyle}>
-            Políticas DLP y reglas personalizadas ({rulesList.length})
-          </span>
+          <span style={labelStyle}>Políticas DLP y reglas personalizadas ({rulesList.length})</span>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {typeof onToggleTenantRules === 'function' && (
@@ -565,7 +563,7 @@ export default function GovernanceView({
               type="text"
               value={activeRuleForm.pattern || ''}
               onChange={(e) => updateRuleForm({ ...activeRuleForm, pattern: e.target.value })}
-              placeholder="Expresión regular (ej: \\b\\d{8}[A-Z]\\b)"
+              placeholder="Expresión regular (ej: \b\d{8}[A-Z]\b)"
               style={{
                 padding: '7px 10px',
                 borderRadius: '6px',
@@ -598,9 +596,9 @@ export default function GovernanceView({
 
         {rulesList.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {rulesList.map((rule) => (
+            {rulesList.map((rule, idx) => (
               <div
-                key={rule.id || rule.name}
+                key={rule.id || `${rule.name}-${idx}`}
                 style={{
                   padding: '8px 12px',
                   borderRadius: '6px',

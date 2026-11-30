@@ -3,16 +3,67 @@
 (function () {
   console.log("[S.A.A.R.E. L7 Proxy] Agente de Inspección Resiliente Activo.");
 
+  const TEXT_ATTACHMENT_EXTENSIONS = new Set([
+    ".txt", ".md", ".csv", ".json", ".xml", ".html", ".htm", ".js", ".ts",
+    ".jsx", ".tsx", ".py", ".sql", ".yaml", ".yml", ".log", ".ini", ".cfg"
+  ]);
+  const MAX_ATTACHMENT_BYTES = 512 * 1024;
+
   let isProcessing = false;
   let bypassNextAction = false;
   let lastSubmittedSignature = "";
   let lastSubmittedAt = 0;
+  let pendingAttachmentText = "";
+  let pendingAttachmentName = "";
 
   function isExtensionContextValid() {
     try {
       return typeof chrome !== "undefined" && !!chrome.runtime && !!chrome.runtime.id;
     } catch (e) {
       return false;
+    }
+  }
+
+  function hasTextExtension(fileName) {
+    const lower = String(fileName || "").toLowerCase();
+    for (const ext of TEXT_ATTACHMENT_EXTENSIONS) {
+      if (lower.endsWith(ext)) return true;
+    }
+    return false;
+  }
+
+  async function readFileTextInMemory(file) {
+    if (!file || typeof file.text !== "function") return "";
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      return `[ADJUNTADO: ${file.name} (${file.size} bytes) - Omitido lectura completa por tamaño]`;
+    }
+    const mime = String(file.type || "").toLowerCase();
+    if (mime.startsWith("text/") || mime.includes("json") || mime.includes("xml") || mime.includes("javascript") || hasTextExtension(file.name)) {
+      return await file.text();
+    }
+    return `[ADJUNTADO_BINARIO: ${file.name} (${mime || "application/octet-stream"}, ${file.size} bytes)]`;
+  }
+
+  async function handleFileChange(event) {
+    const input = event?.target;
+    if (!input || input.tagName?.toLowerCase() !== "input" || input.type !== "file") return;
+    const files = Array.from(input.files || []);
+    if (files.length === 0) return;
+
+    try {
+      const chunks = [];
+      const names = [];
+      for (const file of files) {
+        names.push(file.name);
+        const extracted = await readFileTextInMemory(file);
+        if (extracted) {
+          chunks.push(`--- Archivo: ${file.name} ---\n${extracted}`);
+        }
+      }
+      pendingAttachmentName = names.join(", ");
+      pendingAttachmentText = chunks.join("\n\n");
+    } catch (err) {
+      console.warn("[S.A.A.R.E.] No se pudo leer el adjunto en memoria:", err);
     }
   }
 
@@ -51,10 +102,12 @@
     return { alarm, rules, controls, severity, evidenceId, detail };
   }
 
-  async function inspectWithControlPlane(rawPrompt, userAction = "DEFAULT_POLICY") {
+  async function inspectWithControlPlane(rawPrompt, userAction = "DEFAULT_POLICY", attachmentPayload = "") {
     return await chrome.runtime.sendMessage({
       action: "INSPECT_PROMPT_EX_ANTE",
       payload: rawPrompt,
+      attachment_content: attachmentPayload || undefined,
+      attachment_name: pendingAttachmentName || undefined,
       userAction,
       origin: window.location.hostname
     });
@@ -69,6 +122,7 @@
       'div[contenteditable="true"][role="textbox"]',
       'div[contenteditable="true"]',
       'textarea#prompt-textarea',
+      'textarea[name="q"]',
       'textarea'
     ];
     for (const sel of selectors) {
@@ -83,7 +137,7 @@
   function isSendButtonTarget(target) {
     if (!target || typeof target.closest !== "function") return false;
     const btn = target.closest(
-      'button[aria-label*="Send"], button[aria-label*="Enviar"], button[data-testid="send-button"], button[type="submit"], div[role="button"][aria-label*="Send"], div[role="button"][aria-label*="Enviar"], button.send-button'
+      'button[aria-label*="Send"], button[aria-label*="Enviar"], button[aria-label*="Search"], button[aria-label*="Buscar"], button[data-testid="send-button"], button[type="submit"], div[role="button"][aria-label*="Send"], div[role="button"][aria-label*="Enviar"], button.send-button'
     );
     if (!btn) return false;
     if (btn.hasAttribute("disabled") || btn.getAttribute("aria-disabled") === "true") {
@@ -95,10 +149,11 @@
   async function evaluateAndProcess(event, inputEl) {
     const rawPrompt = getInputValue(inputEl);
     const trimmedPrompt = rawPrompt ? rawPrompt.trim() : "";
-    if (!trimmedPrompt) return;
+    if (!trimmedPrompt && !pendingAttachmentText.trim()) return;
 
+    const effectivePrompt = trimmedPrompt || `[ADJUNTO: ${pendingAttachmentName || "archivo"}]`;
     const now = Date.now();
-    if (trimmedPrompt === lastSubmittedSignature && (now - lastSubmittedAt) < 2500) {
+    if (effectivePrompt === lastSubmittedSignature && (now - lastSubmittedAt) < 2500) {
       return;
     }
 
@@ -113,11 +168,12 @@
     try {
       if (!isExtensionContextValid()) {
         console.warn("[S.A.A.R.E.] Contexto de extensión invalidado. Passthrough activado.");
-        markAndSubmit(inputEl, trimmedPrompt);
+        markAndSubmit(inputEl, effectivePrompt);
         return;
       }
 
-      let response = await inspectWithControlPlane(rawPrompt, "DEFAULT_POLICY");
+      const activeAttachment = pendingAttachmentText;
+      let response = await inspectWithControlPlane(rawPrompt, "DEFAULT_POLICY", activeAttachment);
 
       if (response && response.success && response.verdict) {
         let verdictData = response.verdict;
@@ -151,7 +207,7 @@
               return;
             }
 
-            const retryResponse = await inspectWithControlPlane(rawPrompt, "SANITIZE_AND_SEND");
+            const retryResponse = await inspectWithControlPlane(rawPrompt, "SANITIZE_AND_SEND", activeAttachment);
             if (!retryResponse || !retryResponse.success || !retryResponse.verdict || retryResponse.verdict.decision === "DENY") {
               alert("[S.A.A.R.E. SECURITY BLOCK]\nEl envío sanitizado no fue autorizado por el Control Plane.");
               return;
@@ -176,11 +232,14 @@
           ? sanitizedPrompt
           : rawPrompt;
 
-        if (finalText !== rawPrompt) {
+        if (finalText !== rawPrompt && rawPrompt) {
           setInputValue(inputEl, finalText);
         }
 
-        const sigToMark = finalText.trim() || trimmedPrompt;
+        pendingAttachmentText = "";
+        pendingAttachmentName = "";
+
+        const sigToMark = (finalText || "").trim() || effectivePrompt;
         setTimeout(() => {
           markAndSubmit(inputEl, sigToMark);
         }, 60);
@@ -192,7 +251,7 @@
           return;
         }
         console.warn("[S.A.A.R.E.] Sin respuesta válida del Service Worker. Fail-Open activado.");
-        markAndSubmit(inputEl, trimmedPrompt);
+        markAndSubmit(inputEl, effectivePrompt);
       }
     } catch (err) {
       console.error("[S.A.A.R.E. Proxy Error]:", err);
@@ -288,7 +347,7 @@
   function dispatchOriginalSubmit(el) {
     const container = el.closest("form") || el.closest("div[class*='relative']") || document;
     const sendButton = container.querySelector(
-      'button[aria-label*="Send"], button[aria-label*="Enviar"], button[data-testid="send-button"], button[type="submit"], div[role="button"][aria-label*="Send"], div[role="button"][aria-label*="Enviar"]'
+      'button[aria-label*="Send"], button[aria-label*="Enviar"], button[aria-label*="Search"], button[aria-label*="Buscar"], button[data-testid="send-button"], button[type="submit"], div[role="button"][aria-label*="Send"], div[role="button"][aria-label*="Enviar"]'
     );
 
     if (sendButton && !sendButton.hasAttribute("disabled") && sendButton.getAttribute("aria-disabled") !== "true") {
@@ -312,11 +371,13 @@
     document.removeEventListener("keydown", handleKeyDown, true);
     window.removeEventListener("click", handleClick, true);
     document.removeEventListener("click", handleClick, true);
+    document.removeEventListener("change", handleFileChange, true);
 
     window.addEventListener("keydown", handleKeyDown, true);
     document.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("click", handleClick, true);
     document.addEventListener("click", handleClick, true);
+    document.addEventListener("change", handleFileChange, true);
   }
 
   attachListeners();

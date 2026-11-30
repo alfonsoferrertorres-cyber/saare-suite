@@ -133,29 +133,32 @@ export class AuthMiddleware {
               if (meta.status) resolvedStatus = meta.status;
             }
           }
-        } catch {}
-      }
-
-      if (!resolvedTenant && runtimeEnv?.DB) {
-        try {
-          const row = await runtimeEnv.DB.prepare(
-            "SELECT tenant_id, plan_id, status FROM tenants WHERE tenant_id = ? LIMIT 1"
-          )
-            .bind("DEMO_ENTERPRISE")
-            .first();
-          if (row?.tenant_id) {
-            resolvedTenant = normalizeTenantKey(row.tenant_id);
-            resolvedPlan = row.plan_id || resolvedPlan;
-            resolvedStatus = row.status || resolvedStatus;
-          }
-        } catch {}
+        } catch (err) {
+          throw new Error(`[AUTH_ERROR] Error verificando API Key en KV: ${err.message}`);
+        }
       }
 
       if (!resolvedTenant) {
         throw new Error("[AUTH_ERROR] API Key no reconocida o no vinculada a un tenant");
       }
 
-      if (resolvedStatus !== "ACTIVE") {
+      if (runtimeEnv?.DB) {
+        try {
+          const row = await runtimeEnv.DB.prepare(
+            "SELECT tenant_id, plan_id, status FROM tenants WHERE tenant_id = ? LIMIT 1"
+          )
+            .bind(resolvedTenant)
+            .first();
+          if (row) {
+            resolvedPlan = row.plan_id || resolvedPlan;
+            resolvedStatus = row.status || resolvedStatus;
+          }
+        } catch {
+          // Si la tabla aún no existe, se mantiene la metadata resuelta en KV
+        }
+      }
+
+      if (String(resolvedStatus).toUpperCase() !== "ACTIVE") {
         throw new Error(`[AUTH_ERROR] Tenant en estado ${resolvedStatus}`);
       }
 

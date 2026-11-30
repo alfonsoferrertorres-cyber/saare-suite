@@ -1,14 +1,12 @@
 // control-plane/telemetryServer.js — Servidor SSE Telemetry Stream S.A.A.R.E. (SGP 1.0 / V12.2 Producción)
 
 function normalizeTenantId(rawTenant) {
-  if (!rawTenant || typeof rawTenant !== "string") return "DEMO_ENTERPRISE";
-  return (
-    rawTenant
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_-]/g, "_")
-      .slice(0, 32) || "DEMO_ENTERPRISE"
-  );
+  if (!rawTenant || typeof rawTenant !== "string") return "";
+  return rawTenant
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "_")
+    .slice(0, 32);
 }
 
 export class TelemetryServer {
@@ -17,11 +15,22 @@ export class TelemetryServer {
   }
 
   async handleStream(request, tenantId, currentUser, activeUserRole, ctx) {
+    const cleanTenantId = normalizeTenantId(tenantId);
+    if (!cleanTenantId) {
+      return {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          error: "TENANT_REQUIRED",
+          message: "Se requiere un tenant válido para abrir el stream SSE."
+        })
+      };
+    }
+
     const { readable, writable } = new TransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
 
-    const cleanTenantId = normalizeTenantId(tenantId);
     const isAdminRole = ["CISO_ADMIN", "CISO_SECOPS_LEVEL_3", "SUPER_ADMIN"].includes(
       String(activeUserRole || "").toUpperCase()
     );
@@ -96,7 +105,7 @@ export class TelemetryServer {
                   decision: isDeny ? "DENY" : "ALLOW",
                   verdict: isDeny ? "RECHAZADO" : "PERMITIDO",
                   user: row.user || currentUser,
-                  tenant: normalizeTenantId(row.tenant || cleanTenantId),
+                  tenant: normalizeTenantId(row.tenant || cleanTenantId) || cleanTenantId,
                   prompt: row.prompt || row.responseOutput || "(Payload L7 verificado en RAM)",
                   sanitizedPayload: row.responseOutput || row.prompt || "",
                   latency: parsedPayload.latency || 0.84,
@@ -127,7 +136,7 @@ export class TelemetryServer {
                   const isDeny = item.decision === "DENY" || item.verdict === "RECHAZADO";
                   return {
                     ...item,
-                    tenant: normalizeTenantId(item.tenant || cleanTenantId),
+                    tenant: normalizeTenantId(item.tenant || cleanTenantId) || cleanTenantId,
                     decision: isDeny ? "DENY" : "ALLOW",
                     verdict: isDeny ? "RECHAZADO" : "PERMITIDO"
                   };
@@ -160,7 +169,7 @@ export class TelemetryServer {
 
         let keepAliveCounter = 0;
 
-        for (let i = 0; i < 300; i++) {
+        for (let i = 0; i < 120; i++) {
           if (request?.signal?.aborted) break;
           await new Promise((r) => setTimeout(r, 2000));
           if (request?.signal?.aborted) break;
@@ -171,17 +180,14 @@ export class TelemetryServer {
             keepAliveCounter = 0;
           }
 
-          const telemetryEvent = {
+          const heartbeatEvent = {
+            type: "HEARTBEAT",
             timestamp: new Date().toISOString(),
             tenant: cleanTenantId,
-            p50_ms: parseFloat((0.2 + Math.random() * 0.1).toFixed(2)),
-            p95_ms: parseFloat((0.7 + Math.random() * 0.2).toFixed(2)),
-            p99_ms: parseFloat((1.0 + Math.random() * 0.3).toFixed(2)),
-            rps: Math.floor(450 + Math.random() * 50),
             status: "RUNTIME_ACTIVE"
           };
 
-          if (!(await safeWrite(`data: ${JSON.stringify(telemetryEvent)}\n\n`))) break;
+          if (!(await safeWrite(`data: ${JSON.stringify(heartbeatEvent)}\n\n`))) break;
         }
       } finally {
         try {

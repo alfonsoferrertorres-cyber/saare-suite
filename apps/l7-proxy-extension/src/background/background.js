@@ -7,6 +7,7 @@ async function resolveEffectiveConfig() {
   try {
     managed = await chrome.storage.managed.get([
       "TenantId",
+      "OperatorEmail",
       "BrowserProfile",
       "ClientProfile",
       "LicenseKey",
@@ -31,7 +32,7 @@ async function resolveEffectiveConfig() {
     clientProfile: (managed.ClientProfile || local.clientProfile || "Perfil_Auditoria_L7").trim(),
     apiKey: (managed.LicenseKey || local.apiKey || "").trim(),
     gateway: (managed.ProxyGateway || local.apiUrl || DEFAULT_GATEWAY).trim().replace(/\/+$/, ""),
-    userEmail: (local.userEmail || "operador_l7@saare.local").trim().toLowerCase(),
+    userEmail: (local.userEmail || managed.OperatorEmail || "operador_l7@saare.local").trim().toLowerCase(),
     trustAnchor: (managed.TrustAnchor || "https://vault.saare.es").trim(),
     failClosed: managed.FailClosed !== undefined
       ? Boolean(managed.FailClosed)
@@ -42,9 +43,32 @@ async function resolveEffectiveConfig() {
   };
 }
 
+function buildInspectionBody(rawPrompt, attachmentContent, attachmentName, config, originHost, userAction) {
+  const cleanAttachment = typeof attachmentContent === "string" ? attachmentContent.trim() : "";
+  const combinedContent = cleanAttachment
+    ? (rawPrompt ? `${rawPrompt}\n\n${cleanAttachment}` : cleanAttachment)
+    : rawPrompt;
+
+  return JSON.stringify({
+    prompt: rawPrompt,
+    attachment_content: cleanAttachment || undefined,
+    attachment_name: attachmentName || undefined,
+    messages: [{ role: "user", content: combinedContent }],
+    tenant_id: config.tenantId,
+    browserProfile: config.browserProfile,
+    clientProfile: config.clientProfile,
+    user: config.userEmail,
+    source: originHost,
+    userAction,
+    mode: "EX_ANTE_INSPECTION_ONLY"
+  });
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.action === "INSPECT_PROMPT_EX_ANTE" || msg?.action === "EVALUATE_EX_ANTE") {
     const rawPrompt = msg.payload || msg.prompt || "";
+    const attachmentContent = msg.attachment_content || "";
+    const attachmentName = msg.attachment_name || "";
     const userAction = msg.userAction || "DEFAULT_POLICY";
     const originHost = msg.origin || (sender?.tab?.url ? new URL(sender.tab.url).hostname : "browser-l7");
 
@@ -86,17 +110,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const res = await fetch(config.gateway, {
           method: "POST",
           headers,
-          body: JSON.stringify({
-            prompt: rawPrompt,
-            messages: [{ role: "user", content: rawPrompt }],
-            tenant_id: config.tenantId,
-            browserProfile: config.browserProfile,
-            clientProfile: config.clientProfile,
-            user: config.userEmail,
-            source: originHost,
-            userAction,
-            mode: "EX_ANTE_INSPECTION_ONLY"
-          })
+          body: buildInspectionBody(rawPrompt, attachmentContent, attachmentName, config, originHost, userAction)
         });
 
         let data = {};

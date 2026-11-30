@@ -45,7 +45,7 @@ export default function GovernanceToolbar({
   } = useConsole();
 
   const [status, setStatus] = useState('');
-  const [statusTone, setStatusTone] = useState('info'); // 'info' | 'success' | 'error'
+  const [statusTone, setStatusTone] = useState('info');
   const [localRulesEnabled, setLocalRulesEnabled] = useState(Boolean(rulesEnabled));
   const [busyAction, setBusyAction] = useState('');
   const [showSecondaryDocs, setShowSecondaryDocs] = useState(() =>
@@ -79,8 +79,9 @@ export default function GovernanceToolbar({
         ''
     ).trim();
 
-  const tenantLabel = resolveActiveTenant() || 'Sin asignar';
-  const fileSlug = resolveActiveTenant() || 'CONTEXTO';
+  const activeTenantStr = resolveActiveTenant();
+  const tenantLabel = activeTenantStr || 'Sin asignar';
+  const fileSlug = activeTenantStr || 'CONTEXTO';
 
   const setLog = (msg, tone = 'info') => {
     setStatus(msg);
@@ -293,14 +294,15 @@ export default function GovernanceToolbar({
           tenant: activeTenant,
           limit: 100
         });
+        const list = Array.isArray(traces) ? traces : [];
         downloadJsonFile(`custodia_${fileSlug}_${Date.now()}.json`, {
           tenantId: activeTenant || null,
           targetHash: targetHash || null,
           documentState: DOCUMENT_LIFECYCLE.REVIEWED,
           exportedAt: new Date().toISOString(),
-          traces
+          traces: list
         });
-        return `Cadena de custodia exportada (${traces.length} trazas).`;
+        return `Cadena de custodia exportada (${list.length} trazas).`;
       }
     });
   };
@@ -424,15 +426,16 @@ export default function GovernanceToolbar({
           apiService.getNodeStatus(activeTenant),
           apiService.getTelemetryTraces({ tenant: activeTenant, limit: 50 })
         ]);
+        const list = Array.isArray(traces) ? traces : [];
         downloadJsonFile(`informe_oficial_${fileSlug}.json`, {
           tenantId: activeTenant || null,
           generatedAt: new Date().toISOString(),
           documentState: DOCUMENT_LIFECYCLE.REVIEWED,
           nodeStatus,
-          tracesCount: traces.length,
-          traces
+          tracesCount: list.length,
+          traces: list
         });
-        return `Informe oficial [${DOCUMENT_LIFECYCLE.REVIEWED}] exportado (${traces.length} registros).`;
+        return `Informe oficial [${DOCUMENT_LIFECYCLE.REVIEWED}] exportado (${list.length} registros).`;
       }
     });
   };
@@ -582,7 +585,10 @@ export default function GovernanceToolbar({
         </h3>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-            Tenant: <strong className="saare-mono" style={{ color: '#e2e8f0' }}>{tenantLabel}</strong>
+            Tenant:{' '}
+            <strong className="saare-mono" style={{ color: '#e2e8f0' }}>
+              {tenantLabel}
+            </strong>
           </span>
           <button
             type="button"
@@ -606,9 +612,7 @@ export default function GovernanceToolbar({
         </div>
       </div>
 
-      {/* Núcleo operativo B2B: Protección activa L7, Custodia y Credenciales */}
       <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'stretch' }}>
-        {/* Dominio 1: Operación y Políticas L7 */}
         <div style={groupBox}>
           <span style={groupLabel}>Protección Activa y Políticas L7</span>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -646,7 +650,6 @@ export default function GovernanceToolbar({
           </div>
         </div>
 
-        {/* Dominio 2: Evidencias y Custodia */}
         <div style={groupBox}>
           <span style={groupLabel}>Integridad y Cadena de Custodia</span>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -680,7 +683,6 @@ export default function GovernanceToolbar({
           </div>
         </div>
 
-        {/* Dominio 3: Credenciales */}
         <div style={groupBox}>
           <span style={groupLabel}>Credenciales de Auditoría</span>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -703,7 +705,6 @@ export default function GovernanceToolbar({
         </div>
       </div>
 
-      {/* Módulo complementario plegable: GRC, Informes Oficiales, Actas y Subvenciones */}
       {showSecondaryDocs && (
         <div
           style={{

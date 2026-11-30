@@ -5,9 +5,13 @@
       "type": "string",
       "title": "Identificador de Inquilino S.A.A.R.E."
     },
+    "OperatorEmail": {
+      "type": "string",
+      "title": "Correo del Operador / Rango RBAC"
+    },
     "BrowserProfile": {
       "type": "string",
-      "title": "Perfil de Navegador (ej. Chrome_Perfil_Cliente_01)"
+      "title": "Perfil de Navegador (ej. Perfil_Cliente_01)"
     },
     "ClientProfile": {
       "type": "string",

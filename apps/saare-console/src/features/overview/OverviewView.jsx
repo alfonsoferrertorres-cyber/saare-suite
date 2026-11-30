@@ -1,7 +1,7 @@
 // saare-console/src/features/overview/OverviewView.jsx
 import React, { useState, useEffect, useCallback } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
-import { apiService } from '../../services/apiService';
+import { apiService, sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS, EXECUTION_STATUS } from '../../domain/contracts';
 
 const OVERVIEW_PALETTE = {
@@ -17,7 +17,13 @@ const OVERVIEW_PALETTE = {
   textMuted: '#5C646B',
   border: '#B5B7B9',
   charcoal: '#1A1D20',
-  slate: '#4A5258'
+  slate: '#4A5258',
+  allowBg: '#DCE3DF',
+  allowText: '#1F3A2D',
+  allowBorder: '#7C9487',
+  denyBg: '#E7D8D6',
+  denyText: '#5C231E',
+  denyBorder: '#B88984'
 };
 
 export default function OverviewView({
@@ -43,6 +49,8 @@ export default function OverviewView({
     can
   } = useConsole();
 
+  const cleanTenant = sanitizeTenantCode(tenantId || '');
+
   const [kpis, setKpis] = useState({
     totalInterceptions: 0,
     allowedActions: 0,
@@ -51,30 +59,52 @@ export default function OverviewView({
   });
   const [loadingKpis, setLoadingKpis] = useState(false);
 
+  const getScopedEvidences = useCallback(() => {
+    const list = Array.isArray(evidences) ? evidences : [];
+    if (!cleanTenant) return [];
+    return list.filter((item) => {
+      const itemTenant = sanitizeTenantCode(item?.tenant || item?.tenant_id || '');
+      return !itemTenant || itemTenant === cleanTenant;
+    });
+  }, [evidences, cleanTenant]);
+
   const loadOverviewMetrics = useCallback(async () => {
+    const matchingEvidences = getScopedEvidences();
+    const fallbackTotal = matchingEvidences.length;
+    const fallbackDenied = matchingEvidences.filter(
+      (t) => t?.verdict === 'DENY' || t?.verdict === 'RECHAZADO' || t?.decision === 'DENY'
+    ).length;
+    const fallbackAllowed = Math.max(0, fallbackTotal - fallbackDenied);
+    const fallbackPending = matchingEvidences.filter(
+      (t) => !t?.batchId && t?.tsaStatus !== 'TSA_VERIFIED' && Number(t?.anchored || 0) === 0
+    ).length;
+
+    if (!cleanTenant) {
+      setKpis({
+        totalInterceptions: 0,
+        allowedActions: 0,
+        deniedActions: 0,
+        pendingConsolidation: 0
+      });
+      return;
+    }
+
     setLoadingKpis(true);
     try {
       const [kpiRes, traces] = await Promise.all([
         typeof apiService.getKpis === 'function'
-          ? apiService.getKpis({ tenant: tenantId || undefined })
+          ? apiService.getKpis(undefined, undefined, cleanTenant)
           : Promise.resolve(null),
         typeof apiService.getTelemetryTraces === 'function'
-          ? apiService.getTelemetryTraces({ tenant: tenantId || undefined, limit: 50 })
+          ? apiService.getTelemetryTraces({ tenant: cleanTenant, limit: 100 })
           : Promise.resolve([])
       ]);
 
       const remoteList = Array.isArray(traces)
-        ? traces
-        : Array.isArray(traces?.traces)
-        ? traces.traces
-        : Array.isArray(traces?.evidences)
-        ? traces.evidences
-        : [];
-
-      const matchingEvidences = Array.isArray(evidences)
-        ? tenantId
-          ? evidences.filter((item) => !item?.tenant || item.tenant === tenantId)
-          : evidences
+        ? traces.filter((item) => {
+            const itemTenant = sanitizeTenantCode(item?.tenant || item?.tenant_id || cleanTenant);
+            return !itemTenant || itemTenant === cleanTenant;
+          })
         : [];
 
       const sourceTraces = remoteList.length > 0 ? remoteList : matchingEvidences;
@@ -83,38 +113,42 @@ export default function OverviewView({
         (t) => !t?.batchId && t?.tsaStatus !== 'TSA_VERIFIED' && Number(t?.anchored || 0) === 0
       ).length;
 
-      const fallbackTotal = sourceTraces.length;
-      const fallbackDenied = sourceTraces.filter(
+      const srcTotal = sourceTraces.length;
+      const srcDenied = sourceTraces.filter(
         (t) => t?.verdict === 'DENY' || t?.verdict === 'RECHAZADO' || t?.decision === 'DENY'
       ).length;
-      const fallbackAllowed = Math.max(0, fallbackTotal - fallbackDenied);
+      const srcAllowed = Math.max(0, srcTotal - srcDenied);
+
+      const resolvedTotal =
+        kpiRes && !kpiRes.unauthorized && Number.isFinite(Number(kpiRes.totalInterceptions))
+          ? Math.max(Number(kpiRes.totalInterceptions), srcTotal)
+          : srcTotal;
+      const resolvedDenied =
+        kpiRes && !kpiRes.unauthorized && Number.isFinite(Number(kpiRes.deniedActions))
+          ? Math.max(Number(kpiRes.deniedActions), srcDenied)
+          : srcDenied;
+      const resolvedAllowed =
+        kpiRes && !kpiRes.unauthorized && Number.isFinite(Number(kpiRes.allowedActions))
+          ? Math.max(Number(kpiRes.allowedActions), srcAllowed)
+          : Math.max(0, resolvedTotal - resolvedDenied);
 
       setKpis({
-        totalInterceptions: Number(kpiRes?.totalInterceptions ?? fallbackTotal),
-        allowedActions: Number(kpiRes?.allowedActions ?? fallbackAllowed),
-        deniedActions: Number(kpiRes?.deniedActions ?? fallbackDenied),
-        pendingConsolidation: Number(kpiRes?.pendingConsolidation ?? pendingCount)
+        totalInterceptions: resolvedTotal,
+        allowedActions: resolvedAllowed,
+        deniedActions: resolvedDenied,
+        pendingConsolidation: pendingCount
       });
     } catch {
-      const matchingEvidences = Array.isArray(evidences)
-        ? tenantId
-          ? evidences.filter((item) => !item?.tenant || item.tenant === tenantId)
-          : evidences
-        : [];
-      const fallbackTotal = matchingEvidences.length;
-      const fallbackDenied = matchingEvidences.filter(
-        (t) => t?.verdict === 'DENY' || t?.verdict === 'RECHAZADO' || t?.decision === 'DENY'
-      ).length;
       setKpis({
         totalInterceptions: fallbackTotal,
-        allowedActions: Math.max(0, fallbackTotal - fallbackDenied),
+        allowedActions: fallbackAllowed,
         deniedActions: fallbackDenied,
-        pendingConsolidation: 0
+        pendingConsolidation: fallbackPending
       });
     } finally {
       setLoadingKpis(false);
     }
-  }, [tenantId, evidences]);
+  }, [cleanTenant, getScopedEvidences]);
 
   useEffect(() => {
     loadOverviewMetrics();
@@ -122,8 +156,8 @@ export default function OverviewView({
 
   const handleRefreshAll = async () => {
     const tasks = [refreshNodeStatus(), loadOverviewMetrics()];
-    if (typeof onSyncVault === 'function' && tenantId) {
-      tasks.push(onSyncVault(tenantId));
+    if (typeof onSyncVault === 'function' && cleanTenant) {
+      tasks.push(onSyncVault(cleanTenant));
     }
     await Promise.all(tasks);
   };
@@ -139,8 +173,8 @@ export default function OverviewView({
     verificationStatus === EXECUTION_STATUS.VERIFIED
       ? 'VERIFIED'
       : verificationStatus === EXECUTION_STATUS.FAILED
-      ? 'FAILED'
-      : 'NOT_RUN';
+        ? 'FAILED'
+        : 'NOT_RUN';
 
   const blockRate =
     kpis.totalInterceptions > 0
@@ -180,7 +214,6 @@ export default function OverviewView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
-      {/* Cabecera primaria: estado del nodo, Fail-Closed y acciones nucleares */}
       <section
         style={{
           background: OVERVIEW_PALETTE.cardBg,
@@ -204,9 +237,11 @@ export default function OverviewView({
                 padding: '2px 8px',
                 borderRadius: '999px',
                 whiteSpace: 'nowrap',
-                background: isRuntimeOk ? '#DCE3DF' : '#E7D8D6',
-                color: isRuntimeOk ? '#1F3A2D' : '#5C231E',
-                border: `1px solid ${isRuntimeOk ? '#7C9487' : '#B88984'}`
+                background: isRuntimeOk ? OVERVIEW_PALETTE.allowBg : OVERVIEW_PALETTE.denyBg,
+                color: isRuntimeOk ? OVERVIEW_PALETTE.allowText : OVERVIEW_PALETTE.denyText,
+                border: `1px solid ${
+                  isRuntimeOk ? OVERVIEW_PALETTE.allowBorder : OVERVIEW_PALETTE.denyBorder
+                }`
               }}
             >
               {nodeStatus?.status || 'NO_DISPONIBLE'}
@@ -233,8 +268,11 @@ export default function OverviewView({
               wordBreak: 'break-word'
             }}
           >
-            Tenant: <strong style={{ color: OVERVIEW_PALETTE.textPrimary }}>{tenantId || 'Sin tenant vinculado'}</strong> ·
-            Ruta: <strong style={{ color: OVERVIEW_PALETTE.textPrimary }}>{routeMode}</strong>
+            Tenant:{' '}
+            <strong style={{ color: OVERVIEW_PALETTE.textPrimary }}>
+              {cleanTenant || 'Sin tenant vinculado'}
+            </strong>{' '}
+            · Ruta: <strong style={{ color: OVERVIEW_PALETTE.textPrimary }}>{routeMode}</strong>
             {billingInfo?.planId ? ` · Plan: ${billingInfo.planId}` : ''}
           </div>
         </div>
@@ -249,7 +287,9 @@ export default function OverviewView({
               borderRadius: '6px',
               background: canEvaluateL7 ? OVERVIEW_PALETTE.primaryBtnBg : OVERVIEW_PALETTE.mutedBg,
               color: canEvaluateL7 ? OVERVIEW_PALETTE.primaryBtnText : OVERVIEW_PALETTE.textMuted,
-              border: `1px solid ${canEvaluateL7 ? OVERVIEW_PALETTE.charcoal : OVERVIEW_PALETTE.border}`,
+              border: `1px solid ${
+                canEvaluateL7 ? OVERVIEW_PALETTE.charcoal : OVERVIEW_PALETTE.border
+              }`,
               fontSize: '0.75rem',
               fontWeight: '800',
               cursor: canEvaluateL7 ? 'pointer' : 'not-allowed',
@@ -278,7 +318,7 @@ export default function OverviewView({
             Verificar evidencias
           </button>
 
-          {!tenantId && typeof onOpenAuthModal === 'function' && (
+          {!cleanTenant && typeof onOpenAuthModal === 'function' && (
             <button
               type="button"
               onClick={() => onOpenAuthModal('TOKEN')}
@@ -313,7 +353,6 @@ export default function OverviewView({
         </div>
       </section>
 
-      {/* Indicadores clave de inspección, bloqueo y consolidación */}
       <section
         aria-label="Indicadores operativos"
         style={{
@@ -341,7 +380,7 @@ export default function OverviewView({
             className="saare-mono"
             style={{
               fontSize: '1.15rem',
-              color: isRuntimeOk ? '#1F3A2D' : '#5C231E'
+              color: isRuntimeOk ? OVERVIEW_PALETTE.allowText : OVERVIEW_PALETTE.denyText
             }}
           >
             {nodeStatus?.status || 'NO_DISPONIBLE'}
@@ -372,10 +411,10 @@ export default function OverviewView({
               fontSize: '1.15rem',
               color:
                 verificationStatus === EXECUTION_STATUS.VERIFIED
-                  ? '#1F3A2D'
+                  ? OVERVIEW_PALETTE.allowText
                   : verificationStatus === EXECUTION_STATUS.FAILED
-                  ? '#5C231E'
-                  : OVERVIEW_PALETTE.textSecondary
+                    ? OVERVIEW_PALETTE.denyText
+                    : OVERVIEW_PALETTE.textSecondary
             }}
           >
             {verificationLabel}
@@ -396,7 +435,6 @@ export default function OverviewView({
         </div>
       </section>
 
-      {/* Actividad reciente observable */}
       <section style={cardStyle}>
         <div
           style={{
@@ -437,7 +475,9 @@ export default function OverviewView({
                     borderRadius: '6px',
                     background: OVERVIEW_PALETTE.insetBg,
                     border: `1px solid ${OVERVIEW_PALETTE.border}`,
-                    borderLeft: `3px solid ${failed ? '#9E3B33' : OVERVIEW_PALETTE.slate}`,
+                    borderLeft: `3px solid ${
+                      failed ? OVERVIEW_PALETTE.denyBorder : OVERVIEW_PALETTE.slate
+                    }`,
                     fontSize: '0.75rem'
                   }}
                 >
@@ -458,7 +498,7 @@ export default function OverviewView({
                   <span
                     className="saare-mono"
                     style={{
-                      color: failed ? '#5C231E' : OVERVIEW_PALETTE.textSecondary,
+                      color: failed ? OVERVIEW_PALETTE.denyText : OVERVIEW_PALETTE.textSecondary,
                       whiteSpace: 'nowrap',
                       fontSize: '0.72rem'
                     }}
@@ -472,7 +512,6 @@ export default function OverviewView({
         )}
       </section>
 
-      {/* Acciones secundarias: vista ejecutiva y gestión de suscripción */}
       {(typeof onOpenExecutiveView === 'function' ||
         typeof onStartStripeUpgrade === 'function' ||
         (typeof onOpenStripePortal === 'function' && billingInfo?.planId)) && (

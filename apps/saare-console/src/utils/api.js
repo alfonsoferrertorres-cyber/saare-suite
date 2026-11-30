@@ -116,10 +116,7 @@ export const saareFetchJson = async (endpoint, options = {}) => {
 
   if (!response.ok) {
     const status = response.status || 500;
-    const message =
-      data?.message ||
-      data?.error ||
-      `Error HTTP ${status} en ${endpoint}`;
+    const message = data?.message || data?.error || `Error HTTP ${status} en ${endpoint}`;
     const err = new Error(message);
     err.status = status;
     err.data = data;

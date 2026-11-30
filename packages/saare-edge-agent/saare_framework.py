@@ -3,9 +3,7 @@
 ================================================================================
 S.A.A.R.E. NATIVE EDGE AGENT L7 (SIDECAR STATELESS EN RAM + PUENTE D1)
 ================================================================================
-Titular de los Derechos de Autor: Alfonso Ferrer Torres
-Expediente de Patente Asociado: OEPM P202630603
-Sello Temporal de Referencia: Safe Creative ID 2602284720315-765AHG
+Arquitectura multitenant parametrizable por entorno y cabecera/payload.
 ================================================================================
 """
 
@@ -17,6 +15,7 @@ import hashlib
 import argparse
 import urllib.request
 from pathlib import Path
+from typing import Any, List, Optional
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from core_ms3v import MotorSeguridadCriptografica
@@ -42,12 +41,30 @@ def cargar_entorno_local() -> None:
             print(f"[WARN] No se pudo leer {env_path.name}: {exc}", file=sys.stderr)
 
 
+def cargar_reglas_formato_entorno() -> Optional[List[Any]]:
+    """Carga reglas de preservación de formato opcionales desde SAARE_FORMAT_RULES_JSON."""
+    raw_rules = os.getenv("SAARE_FORMAT_RULES_JSON", "").strip()
+    if not raw_rules:
+        return None
+    try:
+        parsed = json.loads(raw_rules)
+        if isinstance(parsed, list):
+            return parsed
+    except Exception as exc:
+        print(
+            f"[WARN] SAARE_FORMAT_RULES_JSON inválido ({exc}), usando reglas por defecto.",
+            file=sys.stderr,
+        )
+    return None
+
+
 cargar_entorno_local()
 
 CONTROL_PLANE_URL = os.getenv("SAARE_CONTROL_PLANE_URL", "https://api.saare.es/api/v1/ingest-trace")
 TENANT_ID = os.getenv("SAARE_TENANT_ID", "DEMO_ENTERPRISE")
 LICENSE_KEY = os.getenv("SAARE_LICENSE_KEY", "")
 STRICT_MODE = os.getenv("SAARE_STRICT_DETOX", "false").lower() == "true"
+ENV_FORMAT_RULES = cargar_reglas_formato_entorno()
 
 ALLOWED_ORIGINS = {
     "https://console.saare.es",
@@ -57,11 +74,14 @@ ALLOWED_ORIGINS = {
 }
 
 core_crypto = MotorSeguridadCriptografica(
-    id_patente="OEPM P202630603",
-    id_custodia="Safe Creative ID 2602284720315-765AHG",
-    autor="Alfonso Ferrer Torres",
+    id_patente=os.getenv("SAARE_PATENT_ID", "SAARE-PATENT-REF"),
+    id_custodia=os.getenv("SAARE_CUSTODY_ID", "SAARE-CUSTODY-REF"),
+    autor=os.getenv("SAARE_AUTHOR", "S.A.A.R.E. System"),
 )
-detox_engine = SemanticDetoxEngine(strict_block_on_threat=STRICT_MODE)
+detox_engine = SemanticDetoxEngine(
+    strict_block_on_threat=STRICT_MODE,
+    format_rules=ENV_FORMAT_RULES,
+)
 
 
 def calcular_hash_ram(contenido: str) -> str:
@@ -77,21 +97,24 @@ def sincronizar_traza_d1(
     latency_ms: float,
     tenant_override: str = "",
 ) -> bool:
-    """Reporta la evidencia criptográfica al Control Plane de Cloudflare para persistencia en D1."""
-    target_tenant = tenant_override.strip() or TENANT_ID
-    payload = json.dumps({
-        "tenant_id": target_tenant,
-        "evidence_hash": evidence_hash,
-        "verdict": verdict,
-        "scenario_id": scenario or "SEMANTIC_DETOX_L7",
-        "detox_status": status,
-        "latency_ms": round(latency_ms, 3),
-        "source": "SAARE_NATIVE_SIDECAR",
-    }).encode("utf-8")
+    """Reporta la evidencia criptográfica al Control Plane para persistencia multitenant en D1."""
+    target_tenant = str(tenant_override or "").strip() or TENANT_ID
+    payload = json.dumps(
+        {
+            "tenant_id": target_tenant,
+            "evidence_hash": evidence_hash,
+            "verdict": verdict,
+            "scenario_id": scenario or "SEMANTIC_DETOX_L7",
+            "detox_status": status,
+            "latency_ms": round(latency_ms, 3),
+            "source": "SAARE_NATIVE_SIDECAR",
+        }
+    ).encode("utf-8")
 
     headers = {
         "Content-Type": "application/json",
         "X-SAARE-Agent-Version": "1.0.0-native",
+        "X-Tenant-Id": target_tenant,
     }
     if LICENSE_KEY:
         headers["Authorization"] = f"Bearer {LICENSE_KEY}"
@@ -105,9 +128,26 @@ def sincronizar_traza_d1(
         return False
 
 
-def inspeccionar_flujo(raw_prompt: str, scenario: str = "EU_AI_ACT_L7", tenant_override: str = "") -> dict:
+def _componer_carga_inspeccion(raw_prompt: str, attachment_text: str = "") -> str:
+    """Combina prompt y contenido textual de adjunto en memoria sin escribir en disco."""
+    prompt_part = str(raw_prompt or "")
+    extra_part = str(attachment_text or "").strip()
+    if not extra_part:
+        return prompt_part
+    if not prompt_part.strip():
+        return f"<attachment_payload>\n{extra_part}\n</attachment_payload>"
+    return f"{prompt_part}\n\n<attachment_payload>\n{extra_part}\n</attachment_payload>"
+
+
+def inspeccionar_flujo(
+    raw_prompt: str,
+    scenario: str = "EU_AI_ACT_L7",
+    tenant_override: str = "",
+    format_rules: Optional[List[Any]] = None,
+    attachment_text: str = "",
+) -> dict:
     """Pipeline completo: Desintoxicación -> Hashing SHA-256 -> Registro D1."""
-    active_tenant = tenant_override.strip() or TENANT_ID
+    active_tenant = str(tenant_override or "").strip() or TENANT_ID
 
     if scenario == "HEALTH" or raw_prompt == "PING_HEALTH_CHECK":
         return {
@@ -118,9 +158,13 @@ def inspeccionar_flujo(raw_prompt: str, scenario: str = "EU_AI_ACT_L7", tenant_o
             "patente": core_crypto.id_patente,
         }
 
+    combined_input = _componer_carga_inspeccion(raw_prompt, attachment_text=attachment_text)
+
     t0 = time.perf_counter()
-    detox_res = detox_engine.detoxify(raw_prompt)
-    evidence_hash = calcular_hash_ram(f"{active_tenant}:{detox_res['clean_prompt']}:{detox_res['verdict']}")
+    detox_res = detox_engine.detoxify(combined_input, custom_format_rules=format_rules)
+    evidence_hash = calcular_hash_ram(
+        f"{active_tenant}:{detox_res['clean_prompt']}:{detox_res['verdict']}"
+    )
     latency_ms = (time.perf_counter() - t0) * 1000
 
     synced = sincronizar_traza_d1(
@@ -139,6 +183,9 @@ def inspeccionar_flujo(raw_prompt: str, scenario: str = "EU_AI_ACT_L7", tenant_o
         "detox_status": detox_res["status"],
         "threat_detected": detox_res["threat_detected"],
         "threat_count": detox_res["threat_count"],
+        "injection_detected": detox_res.get("injection_detected", False),
+        "format_redacted_count": detox_res.get("format_redacted_count", 0),
+        "attachment_inspected": bool(str(attachment_text or "").strip()),
         "evidence_hash": evidence_hash,
         "d1_vault_synced": synced,
         "latency_ms": round(latency_ms, 3),
@@ -155,7 +202,10 @@ class SaareSidecarHandler(BaseHTTPRequestHandler):
         else:
             self.send_header("Access-Control-Allow-Origin", "https://console.saare.es")
         self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-SAARE-Tenant")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Content-Type, Authorization, X-SAARE-Tenant, X-Tenant-Id",
+        )
         self.send_header("Access-Control-Expose-Headers", "X-SAARE-Evidence-Hash")
 
     def _send_json(self, status_code: int, data: dict, extra_headers: dict | None = None) -> None:
@@ -177,13 +227,16 @@ class SaareSidecarHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/health":
-            self._send_json(200, {
-                "status": "HEALTHY",
-                "service": "saare-native-sidecar-l7",
-                "tenant_id": TENANT_ID,
-                "strict_detox": STRICT_MODE,
-                "control_plane": CONTROL_PLANE_URL,
-            })
+            self._send_json(
+                200,
+                {
+                    "status": "HEALTHY",
+                    "service": "saare-native-sidecar-l7",
+                    "tenant_id": TENANT_ID,
+                    "strict_detox": STRICT_MODE,
+                    "control_plane": CONTROL_PLANE_URL,
+                },
+            )
             return
         self._send_json(404, {"error": "Endpoint no encontrado"})
 
@@ -192,7 +245,11 @@ class SaareSidecarHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": "Endpoint no encontrado"})
             return
 
-        content_length = int(self.headers.get("Content-Length", 0))
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            content_length = 0
+
         if content_length <= 0:
             self._send_json(400, {"error": "Cuerpo de petición vacío"})
             return
@@ -205,12 +262,31 @@ class SaareSidecarHandler(BaseHTTPRequestHandler):
                 raise ValueError("El payload JSON debe ser un objeto")
             raw_prompt = str(data.get("prompt", ""))
             scenario = str(data.get("scenario", "EU_AI_ACT_L7"))
-            tenant_override = str(data.get("tenant_id") or self.headers.get("X-SAARE-Tenant") or "")
+            tenant_override = str(
+                data.get("tenant_id")
+                or self.headers.get("X-SAARE-Tenant")
+                or self.headers.get("X-Tenant-Id")
+                or ""
+            )
+            format_rules = (
+                data.get("format_rules") if isinstance(data.get("format_rules"), list) else None
+            )
+            attachment_text = str(
+                data.get("attachment_content")
+                or data.get("file_text")
+                or ""
+            )
         except Exception:
             self._send_json(400, {"error": "JSON inválido"})
             return
 
-        resultado = inspeccionar_flujo(raw_prompt, scenario, tenant_override)
+        resultado = inspeccionar_flujo(
+            raw_prompt,
+            scenario,
+            tenant_override,
+            format_rules=format_rules,
+            attachment_text=attachment_text,
+        )
         http_code = 403 if resultado.get("verdict") == "DENY" else 200
         extra = {}
         if "evidence_hash" in resultado:
@@ -224,18 +300,28 @@ class SaareSidecarHandler(BaseHTTPRequestHandler):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="S.A.A.R.E. Native Edge Agent L7")
-    parser.add_argument("--audit", type=str, help="Ruta de archivo local para auditoría de integridad SHA-256")
-    parser.add_argument("--port", type=int, default=8080, help="Puerto local del interceptor REST (defecto: 8080)")
+    parser.add_argument(
+        "--audit", type=str, help="Ruta de archivo local para auditoría de integridad SHA-256"
+    )
+    parser.add_argument(
+        "--port", type=int, default=8080, help="Puerto local del interceptor REST (defecto: 8080)"
+    )
     args = parser.parse_args()
 
     if args.audit:
         file_hash = core_crypto.calcular_hash_binario(args.audit)
-        print(json.dumps({
-            "file": args.audit,
-            "sha256": file_hash,
-            "patente": core_crypto.id_patente,
-            "custodia": core_crypto.id_custodia,
-        }, indent=2, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "file": args.audit,
+                    "sha256": file_hash,
+                    "patente": core_crypto.id_patente,
+                    "custodia": core_crypto.id_custodia,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
         sys.exit(0)
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), SaareSidecarHandler)

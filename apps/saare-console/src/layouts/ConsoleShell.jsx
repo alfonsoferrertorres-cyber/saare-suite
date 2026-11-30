@@ -16,7 +16,13 @@ const SHELL_PALETTE = {
   border: '#B5B7B9',
   borderSubtle: '#C8CCD1',
   charcoal: '#1A1D20',
-  slate: '#4A5258'
+  slate: '#4A5258',
+  allowBg: '#DCE3DF',
+  allowText: '#1F3A2D',
+  allowBorder: '#7C9487',
+  denyBg: '#E7D8D6',
+  denyText: '#5C231E',
+  denyBorder: '#B88984'
 };
 
 const ROLE_LABELS = {
@@ -73,13 +79,20 @@ export default function ConsoleShell({
 
   const handleApplyTenant = (e) => {
     e.preventDefault();
-    selectTenant(manualTenantInput);
+    const clean = String(manualTenantInput || '').trim();
+    setManualTenantInput(clean);
+    selectTenant(clean);
   };
 
   const handleSelectDropdownTenant = (e) => {
-    const val = e.target.value;
+    const val = String(e.target.value || '').trim();
     setManualTenantInput(val);
     selectTenant(val);
+  };
+
+  const handleNavigate = (route) => {
+    setMobileNavOpen(false);
+    navigateTo(route);
   };
 
   const handleSwitchRouteMode = async (nextMode) => {
@@ -111,7 +124,6 @@ export default function ConsoleShell({
         fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
       }}
     >
-      {/* Cabecera compacta superior */}
       <header
         style={{
           position: 'sticky',
@@ -131,6 +143,7 @@ export default function ConsoleShell({
           <button
             type="button"
             aria-label="Alternar menú de navegación"
+            aria-expanded={Boolean(mobileNavOpen)}
             onClick={() => setMobileNavOpen((prev) => !prev)}
             style={{
               padding: '6px 10px',
@@ -166,9 +179,11 @@ export default function ConsoleShell({
                   padding: '2px 8px',
                   borderRadius: '999px',
                   whiteSpace: 'nowrap',
-                  background: isRuntimeOk ? '#DCE3DF' : '#E7D8D6',
-                  color: isRuntimeOk ? '#1F3A2D' : '#5C231E',
-                  border: `1px solid ${isRuntimeOk ? '#7C9487' : '#B88984'}`
+                  background: isRuntimeOk ? SHELL_PALETTE.allowBg : SHELL_PALETTE.denyBg,
+                  color: isRuntimeOk ? SHELL_PALETTE.allowText : SHELL_PALETTE.denyText,
+                  border: `1px solid ${
+                    isRuntimeOk ? SHELL_PALETTE.allowBorder : SHELL_PALETTE.denyBorder
+                  }`
                 }}
               >
                 {nodeStatus?.status || 'NO_DISPONIBLE'}
@@ -197,7 +212,6 @@ export default function ConsoleShell({
           </div>
         </div>
 
-        {/* Contexto de Tenant y Ruta */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           {Array.isArray(availableTenants) && availableTenants.length > 0 ? (
             <select
@@ -222,7 +236,10 @@ export default function ConsoleShell({
               ))}
             </select>
           ) : (
-            <form onSubmit={handleApplyTenant} style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <form
+              onSubmit={handleApplyTenant}
+              style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}
+            >
               <input
                 type="text"
                 aria-label="Tenant activo"
@@ -258,7 +275,6 @@ export default function ConsoleShell({
             </form>
           )}
 
-          {/* Selector de ruta CLOUD_EDGE / LOCAL_SIDECAR */}
           <div
             role="group"
             aria-label="Modo de ruta"
@@ -280,8 +296,10 @@ export default function ConsoleShell({
                 cursor: routeBusy ? 'wait' : 'pointer',
                 border: 'none',
                 whiteSpace: 'nowrap',
-                background: routeMode === 'CLOUD_EDGE' ? SHELL_PALETTE.activeBg : SHELL_PALETTE.insetBg,
-                color: routeMode === 'CLOUD_EDGE' ? SHELL_PALETTE.activeText : SHELL_PALETTE.textSecondary
+                background:
+                  routeMode === 'CLOUD_EDGE' ? SHELL_PALETTE.activeBg : SHELL_PALETTE.insetBg,
+                color:
+                  routeMode === 'CLOUD_EDGE' ? SHELL_PALETTE.activeText : SHELL_PALETTE.textSecondary
               }}
             >
               Cloud Edge
@@ -300,7 +318,10 @@ export default function ConsoleShell({
                 whiteSpace: 'nowrap',
                 background:
                   routeMode === 'LOCAL_SIDECAR' ? SHELL_PALETTE.activeBg : SHELL_PALETTE.insetBg,
-                color: routeMode === 'LOCAL_SIDECAR' ? SHELL_PALETTE.activeText : SHELL_PALETTE.textSecondary
+                color:
+                  routeMode === 'LOCAL_SIDECAR'
+                    ? SHELL_PALETTE.activeText
+                    : SHELL_PALETTE.textSecondary
               }}
             >
               Local Sidecar
@@ -335,9 +356,9 @@ export default function ConsoleShell({
               style={{
                 padding: '6px 10px',
                 borderRadius: '6px',
-                background: '#E7D8D6',
-                color: '#5C231E',
-                border: '1px solid #B88984',
+                background: SHELL_PALETTE.denyBg,
+                color: SHELL_PALETTE.denyText,
+                border: `1px solid ${SHELL_PALETTE.denyBorder}`,
                 fontSize: '0.72rem',
                 fontWeight: '700',
                 cursor: 'pointer',
@@ -352,19 +373,20 @@ export default function ConsoleShell({
 
       {routeError && (
         <div
+          role="alert"
           style={{
-            background: '#E7D8D6',
-            color: '#5C231E',
+            background: SHELL_PALETTE.denyBg,
+            color: SHELL_PALETTE.denyText,
             padding: '8px 16px',
             fontSize: '0.75rem',
-            borderBottom: '1px solid #B88984'
+            fontWeight: '600',
+            borderBottom: `1px solid ${SHELL_PALETTE.denyBorder}`
           }}
         >
           Aviso de ruta: {routeError}
         </div>
       )}
 
-      {/* Menú desplegable en vista estrecha / móvil */}
       {mobileNavOpen && (
         <nav
           aria-label="Navegación móvil"
@@ -383,7 +405,7 @@ export default function ConsoleShell({
               <button
                 key={r.id}
                 type="button"
-                onClick={() => navigateTo(r)}
+                onClick={() => handleNavigate(r)}
                 style={{
                   textAlign: 'left',
                   padding: '9px 12px',
@@ -403,7 +425,6 @@ export default function ConsoleShell({
         </nav>
       )}
 
-      {/* Cuerpo principal: Sidebar + Zona de trabajo + Panel contextual */}
       <div
         style={{
           flex: 1,
@@ -413,7 +434,6 @@ export default function ConsoleShell({
           minWidth: 0
         }}
       >
-        {/* Navegación lateral (escritorio) */}
         <aside
           aria-label="Navegación principal"
           style={{
@@ -448,7 +468,7 @@ export default function ConsoleShell({
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => navigateTo(r)}
+                  onClick={() => handleNavigate(r)}
                   style={{
                     textAlign: 'left',
                     padding: '9px 10px',
@@ -496,8 +516,8 @@ export default function ConsoleShell({
                   fontWeight: '700',
                   padding: '1px 6px',
                   borderRadius: '999px',
-                  background: sessionSummary?.isConfigured ? '#DCE3DF' : '#ECE4CF',
-                  color: sessionSummary?.isConfigured ? '#1F3A2D' : '#574313',
+                  background: sessionSummary?.isConfigured ? SHELL_PALETTE.allowBg : '#ECE4CF',
+                  color: sessionSummary?.isConfigured ? SHELL_PALETTE.allowText : '#574313',
                   border: `1px solid ${sessionSummary?.isConfigured ? '#8CA397' : '#C7B27B'}`
                 }}
               >
@@ -505,7 +525,8 @@ export default function ConsoleShell({
               </span>
             </div>
             <div title={role || 'READ_ONLY'}>
-              <strong style={{ color: SHELL_PALETTE.textPrimary }}>Rol:</strong> {formatRoleLabel(role)}
+              <strong style={{ color: SHELL_PALETTE.textPrimary }}>Rol:</strong>{' '}
+              {formatRoleLabel(role)}
             </div>
             <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
               <strong style={{ color: SHELL_PALETTE.textPrimary }}>Usuario:</strong>{' '}
@@ -518,7 +539,6 @@ export default function ConsoleShell({
           </div>
         </aside>
 
-        {/* Zona central de trabajo */}
         <main
           style={{
             flex: '1 1 540px',
@@ -552,7 +572,13 @@ export default function ConsoleShell({
                 {activeRoute?.label}
               </h1>
               {activeRoute?.description && (
-                <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: SHELL_PALETTE.textSecondary }}>
+                <p
+                  style={{
+                    margin: '4px 0 0',
+                    fontSize: '0.78rem',
+                    color: SHELL_PALETTE.textSecondary
+                  }}
+                >
                   {activeRoute.description}
                 </p>
               )}
@@ -570,7 +596,6 @@ export default function ConsoleShell({
 
           <div style={{ minWidth: 0 }}>{children}</div>
 
-          {/* Actividad reciente en rutas secundarias */}
           {showShellActivityLog && (
             <section
               aria-label="Actividad reciente"
@@ -635,7 +660,9 @@ export default function ConsoleShell({
                         padding: '6px 10px',
                         borderRadius: '6px',
                         background: SHELL_PALETTE.insetBg,
-                        borderLeft: `3px solid ${isFailed ? '#9E3B33' : SHELL_PALETTE.slate}`
+                        borderLeft: `3px solid ${
+                          isFailed ? SHELL_PALETTE.denyBorder : SHELL_PALETTE.slate
+                        }`
                       }}
                     >
                       <span style={{ color: SHELL_PALETTE.textPrimary }}>{item.summary}</span>
@@ -643,7 +670,8 @@ export default function ConsoleShell({
                         style={{
                           color: SHELL_PALETTE.textSecondary,
                           whiteSpace: 'nowrap',
-                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
+                          fontFamily:
+                            'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
                         }}
                       >
                         [{item.status}]{item.traceId ? ` · trace: ${item.traceId}` : ''}
@@ -656,7 +684,6 @@ export default function ConsoleShell({
           )}
         </main>
 
-        {/* Panel lateral contextual opcional */}
         {detailPanel && (
           <aside
             aria-label="Detalle contextual"

@@ -1,19 +1,19 @@
 // saare-console/src/utils/telemetry.js
 
-export const TELEMETRY_DECISIONS = {
+export const TELEMETRY_DECISIONS = Object.freeze({
   ALLOW: 'ALLOW',
   DENY: 'DENY',
   SANITIZED: 'SANITIZED',
   FLAGGED: 'FLAGGED'
-};
+});
 
-export const TELEMETRY_CATEGORIES = {
+export const TELEMETRY_CATEGORIES = Object.freeze({
   PRIVACIDAD: 'PRIVACIDAD',
   CIBERSEGURIDAD: 'CIBERSEGURIDAD',
   WORKFLOWS: 'WORKFLOWS',
   FINANCIERO: 'FINANCIERO',
   TRAZABILIDAD: 'TRAZABILIDAD'
-};
+});
 
 export function parseTelemetryTrace(rawTrace) {
   if (!rawTrace || typeof rawTrace !== 'object') return null;
@@ -25,19 +25,20 @@ export function parseTelemetryTrace(rawTrace) {
 
   const rawDecision = String(rawTrace.decision || rawTrace.verdict || '').toUpperCase();
   const isDeny =
-    rawDecision === 'DENY' ||
-    rawDecision === 'RECHAZADO' ||
-    rawDecision === 'REJECTED';
+    rawDecision === 'DENY' || rawDecision === 'RECHAZADO' || rawDecision === 'REJECTED';
   const isSanitized =
     rawDecision === 'SANITIZED' ||
     Boolean(rawTrace.sanitizedInRam || rawTrace.enforcement?.sanitizedInRam);
 
   let prompt = rawTrace.prompt || rawTrace.promptInput || rawTrace.rawPrompt || '';
-  let response = rawTrace.responseOutput || rawTrace.llmResponse || rawTrace.sanitizedPrompt || '';
+  let response =
+    rawTrace.responseOutput || rawTrace.llmResponse || rawTrace.sanitizedPrompt || '';
 
   try {
     if (typeof prompt === 'string' && prompt.includes('%')) prompt = decodeURIComponent(prompt);
-    if (typeof response === 'string' && response.includes('%')) response = decodeURIComponent(response);
+    if (typeof response === 'string' && response.includes('%')) {
+      response = decodeURIComponent(response);
+    }
   } catch {
     // Conservar cadenas originales si falla la decodificación URI
   }
@@ -64,21 +65,27 @@ export function parseTelemetryTrace(rawTrace) {
 
   return {
     id,
-    time: !isNaN(Date.parse(timestamp))
+    time: !Number.isNaN(Date.parse(timestamp))
       ? new Date(timestamp).toLocaleTimeString()
       : new Date().toLocaleTimeString(),
     rawTimestamp: timestamp,
-    cat: rawTrace.cat || rawTrace.category || (isDeny ? 'PII_DETECTED' : 'AUDITORIA_CONFORME'),
+    cat:
+      rawTrace.cat ||
+      rawTrace.category ||
+      (isDeny ? 'PII_DETECTED' : 'AUDITORIA_CONFORME'),
     sub: rawTrace.sub || rawTrace.norma || '',
     prompt: String(prompt),
     responseOutput: String(response),
     verdict: finalVerdict,
     decision: finalDecision,
     anchored: rawTrace.anchored !== undefined ? Number(rawTrace.anchored) : 0,
-    type: rawTrace.type || (isDeny ? TELEMETRY_CATEGORIES.PRIVACIDAD : TELEMETRY_CATEGORIES.WORKFLOWS),
+    type:
+      rawTrace.type ||
+      (isDeny ? TELEMETRY_CATEGORIES.PRIVACIDAD : TELEMETRY_CATEGORIES.WORKFLOWS),
     user: rawTrace.user || rawTrace.user_id || rawTrace.operator || '',
     tenant: rawTrace.tenant || rawTrace.tenant_id || '',
-    merkleRoot: rawTrace.merkle_root || rawTrace.merkleRoot || rawTrace.proofBundle?.payloadHash || null,
+    merkleRoot:
+      rawTrace.merkle_root || rawTrace.merkleRoot || rawTrace.proofBundle?.payloadHash || null,
     node: rawTrace.node || '',
     latency: Number.isFinite(parsedLatency) ? parsedLatency : 0,
     rawJson: rawTrace
@@ -105,7 +112,7 @@ export function calculateTelemetryMetrics(traces = []) {
   const sanitizedCount = validTraces.filter(
     (t) => t.decision === TELEMETRY_DECISIONS.SANITIZED || t.verdict === 'SANITIZADO'
   ).length;
-  const allowCount = total - denyCount;
+  const allowCount = Math.max(0, total - denyCount);
   const blockRate = total > 0 ? ((denyCount / total) * 100).toFixed(1) : '0.0';
 
   const totalLatency = validTraces.reduce((sum, t) => sum + (Number(t.latency) || 0), 0);

@@ -1,6 +1,8 @@
 // control-plane/src/services/tenantManager.js — S.A.A.R.E. Enterprise SGP 1.0 (D1 + KV + Fail-Closed Billing)
 import { PLAN_IDS, sanitizePlanId, getPlanEntitlements, checkQuota } from "../packages/entitlements.js";
 
+const CACHE_TTL_MS = 15000;
+
 export class TenantManager {
   constructor(env) {
     this.env = env;
@@ -12,14 +14,35 @@ export class TenantManager {
   }
 
   _normalizeId(tenantId) {
-    if (!tenantId) return "SANDBOX_PUBLIC";
-    return (
-      String(tenantId)
-        .trim()
-        .toUpperCase()
-        .replace(/[^A-Z0-9_-]/g, "_")
-        .slice(0, 32) || "SANDBOX_PUBLIC"
-    );
+    if (!tenantId || typeof tenantId !== "string") return "";
+    return tenantId
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, "_")
+      .slice(0, 32);
+  }
+
+  _getCached(cleanId) {
+    const entry = this.cache.get(cleanId);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+      this.cache.delete(cleanId);
+      return null;
+    }
+    return entry.value;
+  }
+
+  _setCached(cleanId, value) {
+    if (this.cache.size >= 200 && !this.cache.has(cleanId)) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.cache.delete(oldestKey);
+      }
+    }
+    this.cache.set(cleanId, {
+      value,
+      expiresAt: Date.now() + CACHE_TTL_MS
+    });
   }
 
   _isSandboxTenant(cleanId, planId) {
@@ -29,6 +52,7 @@ export class TenantManager {
     return (
       planId === PLAN_IDS.SANDBOX_FREE ||
       cleanId === "SANDBOX" ||
+      cleanId === "SANDBOX_PUBLIC" ||
       cleanId.startsWith("SANDBOX_") ||
       cleanId.startsWith("SBX_") ||
       cleanId.startsWith("DEMO_")
@@ -42,6 +66,16 @@ export class TenantManager {
     );
     const entitlements = getPlanEntitlements(planId);
     const isSandbox = this._isSandboxTenant(cleanId, planId);
+
+    const rawScenarios = Array.isArray(safeCfg.activeScenarios)
+      ? safeCfg.activeScenarios
+      : Array.isArray(safeCfg.scenarios)
+      ? safeCfg.scenarios
+      : ["*"];
+
+    const activeScenarios = rawScenarios
+      .map((s) => String(s || "").trim())
+      .filter(Boolean);
 
     return {
       tenantId: cleanId,
@@ -61,11 +95,7 @@ export class TenantManager {
       vaultUri: `kv://saare-vault/tenants/${cleanId}_vault.jsonld`,
       quota: safeCfg.quota ?? entitlements.monthlyVerdicts,
       maxSeats: safeCfg.maxSeats ?? entitlements.maxSeats,
-      activeScenarios: Array.isArray(safeCfg.activeScenarios)
-        ? safeCfg.activeScenarios
-        : Array.isArray(safeCfg.scenarios)
-        ? safeCfg.scenarios
-        : ["*"]
+      activeScenarios: activeScenarios.length > 0 ? activeScenarios : ["*"]
     };
   }
 
@@ -78,7 +108,7 @@ export class TenantManager {
       )
         .bind(cleanId, period)
         .first();
-      return Number(row?.verdict_count || 0);
+      return row ? Number(row.verdict_count || 0) : null;
     } catch {
       return null;
     }
@@ -86,9 +116,12 @@ export class TenantManager {
 
   async registerTenant(tenantId, name, config = {}) {
     const cleanId = this._normalizeId(tenantId);
-    const tenantData = this._buildTenantObject(cleanId, name, config);
+    if (!cleanId) {
+      throw new Error("[TenantManager] tenantId inválido o vacío.");
+    }
 
-    this.cache.set(cleanId, tenantData);
+    const tenantData = this._buildTenantObject(cleanId, name, config);
+    this._setCached(cleanId, tenantData);
 
     if (this.env?.DB) {
       try {
@@ -139,9 +172,19 @@ export class TenantManager {
 
   async getTenant(tenantId) {
     const cleanId = this._normalizeId(tenantId);
+    if (!cleanId) {
+      return {
+        tenantId: "",
+        tenant_id: "",
+        status: "UNPROVISIONED",
+        planId: "NONE",
+        activeScenarios: []
+      };
+    }
 
-    if (this.cache.has(cleanId)) {
-      return this.cache.get(cleanId);
+    const cached = this._getCached(cleanId);
+    if (cached) {
+      return cached;
     }
 
     if (this.env?.DB) {
@@ -169,7 +212,7 @@ export class TenantManager {
             expiresAt: row.expires_at,
             createdAt: row.created_at
           });
-          this.cache.set(cleanId, normalized);
+          this._setCached(cleanId, normalized);
           return normalized;
         }
       } catch (e) {
@@ -187,7 +230,7 @@ export class TenantManager {
             storedTenant.name,
             storedTenant
           );
-          this.cache.set(cleanId, normalized);
+          this._setCached(cleanId, normalized);
           return normalized;
         }
       } catch (e) {
@@ -205,7 +248,7 @@ export class TenantManager {
         quota: sandboxEnt.monthlyVerdicts,
         maxSeats: sandboxEnt.maxSeats
       });
-      this.cache.set(cleanId, sandboxTenant);
+      this._setCached(cleanId, sandboxTenant);
       return sandboxTenant;
     }
 
@@ -222,11 +265,11 @@ export class TenantManager {
     try {
       const tenant = await this.getTenant(tenantId);
 
-      if (tenant.status === "UNPROVISIONED") {
+      if (!tenant.tenantId || tenant.status === "UNPROVISIONED") {
         return {
           allowed: false,
           code: "TENANT_UNPROVISIONED",
-          reason: `El Tenant ${tenant.tenantId} no está aprovisionado. Complete la suscripción en saare.es.`
+          reason: `El Tenant ${tenant.tenantId || "(vacío)"} no está aprovisionado. Complete la suscripción en saare.es.`
         };
       }
 
@@ -262,15 +305,16 @@ export class TenantManager {
         }
       }
 
+      const cleanScenario = String(scenarioId || "").trim();
       const scenarios = tenant.activeScenarios || [];
-      const hasDirectAccess = !scenarioId || scenarios.includes(scenarioId);
+      const hasDirectAccess = !cleanScenario || scenarios.includes(cleanScenario);
       const hasGlobalAccess = scenarios.includes("*");
 
       if (!hasDirectAccess && !hasGlobalAccess) {
         return {
           allowed: false,
           code: "SCENARIO_NOT_ALLOWED",
-          reason: `Escenario ${scenarioId} no habilitado por contrato para el Tenant ${tenant.tenantId}.`
+          reason: `Escenario ${cleanScenario} no habilitado por contrato para el Tenant ${tenant.tenantId}.`
         };
       }
 

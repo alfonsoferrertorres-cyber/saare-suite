@@ -112,6 +112,18 @@ document.addEventListener("DOMContentLoaded", async () => {
       browserProfileInput.value,
       clientProfileInput.value
     );
+
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== "local") return;
+      if (changes.lastDetoxStatus?.newValue) {
+        renderDetoxAndAlarm(
+          changes.lastDetoxStatus.newValue,
+          tenantInput.value,
+          browserProfileInput.value,
+          clientProfileInput.value
+        );
+      }
+    });
   } catch (err) {
     console.error("[S.A.A.R.E. Popup Error]:", err);
   }

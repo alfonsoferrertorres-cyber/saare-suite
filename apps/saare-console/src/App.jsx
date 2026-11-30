@@ -1,5 +1,5 @@
-// saare-console/src/App.jsx
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+// saare-console/src/App.jsx — Orquestador de consola multitenant y flujo GRC/Cumplimiento S.A.A.R.E.
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { ConsoleProvider, useConsole } from './context/ConsoleContext';
 import ConsoleShell from './layouts/ConsoleShell';
 import OverviewView from './features/overview/OverviewView';
@@ -15,9 +15,8 @@ import ReportExportModal from './components/ReportExportModal';
 import FriaWizardModal from './components/FriaReportModal';
 import SoaIso42001CompilerButton from './components/SoaIso42001CompilerButton';
 import { SAARE_CONFIG } from './config/saareState';
-import apiService from './services/apiService';
+import apiService, { sanitizeTenantCode } from './services/apiService';
 
-// Estilo minimalista corporativo gris suave articulado en torno a CR-4043-1
 const CR_PALETTE = {
   cr4043: '#B5B7B9',
   cr4043Soft: '#4A5258',
@@ -112,13 +111,18 @@ const ISO_42001_PRESET_RULES = [
   }
 ];
 
-const normalizeTenantId = (id = '') => {
-  return String(id || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '_')
-    .slice(0, 32);
-};
+const SESSION_STORAGE_KEYS = [
+  'saare_token',
+  'saare_auth_token',
+  'saare_api_key',
+  'saare_plan_id',
+  'saare_tenant_domain',
+  'saare_tenant',
+  'saare_user_email',
+  'saare_user_role',
+  'saare_session',
+  'saare_consent_accepted'
+];
 
 const readStorageItem = (key = '') => {
   if (!key || typeof window === 'undefined') return '';
@@ -145,7 +149,7 @@ const writeStorageItem = (key = '', value = '') => {
 };
 
 const getRulesEnabledStorageKey = (tenant = '') => {
-  const clean = normalizeTenantId(tenant);
+  const clean = sanitizeTenantCode(tenant);
   return `saare_rules_enabled_${clean || 'default'}`;
 };
 
@@ -157,7 +161,7 @@ const readStoredRulesEnabled = (tenant = '') => {
 };
 
 const getProtocolCommandsStorageKey = (tenant = '') => {
-  const clean = normalizeTenantId(tenant);
+  const clean = sanitizeTenantCode(tenant);
   return `saare_protocol_cmds_${clean || 'default'}`;
 };
 
@@ -206,10 +210,8 @@ const redactSensitiveText = (value = '') => {
 
 const isValidTenantId = (id = '') => {
   const raw = String(id || '').trim();
-  if (!raw || raw.length < 2) return false;
-  if (raw.includes('@')) return false;
-  const normalized = normalizeTenantId(raw);
-  return normalized.length >= 2;
+  if (!raw || raw.length < 2 || raw.includes('@')) return false;
+  return sanitizeTenantCode(raw).length >= 2;
 };
 
 const triggerBlobDownload = (content, filename, mimeType = 'application/json;charset=utf-8') => {
@@ -267,7 +269,7 @@ function SaareConsoleInner() {
 
   const queryParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
-  const urlTenant = queryParams.get('tenant') ? normalizeTenantId(queryParams.get('tenant')) : null;
+  const urlTenant = queryParams.get('tenant') ? sanitizeTenantCode(queryParams.get('tenant')) : null;
   const urlRole = queryParams.get('role') ? queryParams.get('role').trim() : null;
   const checkoutStatus = queryParams.get('checkout');
 
@@ -280,7 +282,7 @@ function SaareConsoleInner() {
     const current =
       urlTenant ||
       tenantId ||
-      normalizeTenantId(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
+      sanitizeTenantCode(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
     if (current && isValidTenantId(current)) {
       initial.push({ id: current, name: current });
     }
@@ -294,6 +296,7 @@ function SaareConsoleInner() {
   const [isFetchingVault, setIsFetchingVault] = useState(false);
   const [isFetchingMetrics, setIsFetchingMetrics] = useState(false);
   const [metricsError, setMetricsError] = useState('');
+  const [soaCompiledHash, setSoaCompiledHash] = useState('');
 
   const [billingInfo, setBillingInfo] = useState(null);
   const [isBillingLoading, setIsBillingLoading] = useState(false);
@@ -336,7 +339,7 @@ function SaareConsoleInner() {
     const candidate =
       urlTenant ||
       tenantId ||
-      normalizeTenantId(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
+      sanitizeTenantCode(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
     return readStoredProtocolCommands(isValidTenantId(candidate) ? candidate : '');
   });
 
@@ -345,7 +348,7 @@ function SaareConsoleInner() {
     const candidate =
       urlTenant ||
       tenantId ||
-      normalizeTenantId(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
+      sanitizeTenantCode(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
     return readStoredRulesEnabled(isValidTenantId(candidate) ? candidate : '');
   });
   const [ruleForm, setRuleForm] = useState({ name: '', pattern: '' });
@@ -372,7 +375,7 @@ function SaareConsoleInner() {
       writeStorageItem('saare_auth_token', '');
       setAuthToken('');
       triggerGovernance(
-        `Sesión no autorizada o caducada (HTTP 401) en ${contextLabel}. Vuelve a cargar el token o iniciar sesión.`
+        `Sesión no autorizada o caducada (HTTP 401) en ${contextLabel}. Actualiza el token o inicia sesión.`
       );
     },
     [triggerGovernance]
@@ -435,7 +438,7 @@ function SaareConsoleInner() {
   const persistSessionData = useCallback(
     ({ token, tenant, email, role: nextRole, planId, apiKey, companyName }) => {
       const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
-      const cleanTenant = normalizeTenantId(tenant);
+      const cleanTenant = sanitizeTenantCode(tenant);
       const cleanEmail = String(email || '').trim().toLowerCase();
       const cleanRole = String(nextRole || '').trim();
 
@@ -484,9 +487,34 @@ function SaareConsoleInner() {
     [selectTenant, setUserEmail, setRole]
   );
 
+  const fetchSoaStatus = useCallback(
+    async (overrideTenant = null, overrideToken = null) => {
+      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
+      const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
+      if (!targetTenant) {
+        setSoaCompiledHash('');
+        return;
+      }
+      try {
+        const headers = { 'x-saare-tenant': targetTenant };
+        if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
+        const res = await fetch(getApiEndpoint('/api/v1/soa/iso42001'), { headers });
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          setSoaCompiledHash(String(data?.soa?.compiledHash || '').trim());
+        } else {
+          setSoaCompiledHash('');
+        }
+      } catch {
+        setSoaCompiledHash('');
+      }
+    },
+    [tenantId, authToken]
+  );
+
   const fetchBillingUsage = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
-      const targetTenant = normalizeTenantId(overrideTenant || tenantId);
+      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       if (!targetTenant) {
         setBillingInfo(null);
@@ -516,7 +544,7 @@ function SaareConsoleInner() {
 
   const fetchCustomRules = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
-      const targetTenant = normalizeTenantId(overrideTenant || tenantId);
+      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       if (!targetTenant) {
         setCustomRules([]);
@@ -578,7 +606,7 @@ function SaareConsoleInner() {
           })
         });
       } catch {
-        // Mantiene el estado local aunque la sincronización remota falle
+        // Mantiene el estado local aunque falle la sincronización remota
       }
     },
     [tenantId, authToken, tenantRulesEnabled, customRules]
@@ -709,15 +737,14 @@ function SaareConsoleInner() {
 
       const data = res.ok ? await res.json().catch(() => null) : null;
       setCustomRules(Array.isArray(data?.rules) ? data.rules : finalRules);
-
-      if (res.ok) {
-        triggerGovernance(`Gobernanza ISO 42001 aplicada y sincronizada para [${tenantId}].`);
-      } else {
-        triggerGovernance(`Gobernanza ISO 42001 cargada en sesión para [${tenantId}].`);
-      }
+      triggerGovernance(
+        res.ok
+          ? `Base DLP/AIMS ISO 42001 sincronizada para [${tenantId}].`
+          : `Base DLP/AIMS ISO 42001 cargada en sesión para [${tenantId}].`
+      );
     } catch {
       setCustomRules(finalRules);
-      triggerGovernance('Gobernanza ISO 42001 cargada en modo local.');
+      triggerGovernance('Base DLP/AIMS ISO 42001 cargada en modo local.');
     } finally {
       setIsRulesLoading(false);
     }
@@ -853,7 +880,7 @@ function SaareConsoleInner() {
           type: isDeny ? 'PRIVACIDAD' : 'WORKFLOWS',
           user: item.user || '',
           tenant: isValidTenantId(item.tenant_id || item.tenant)
-            ? normalizeTenantId(item.tenant_id || item.tenant)
+            ? sanitizeTenantCode(item.tenant_id || item.tenant)
             : activeTenantId,
           merkleRoot: item.ms3v_hash || item.merkle_root || item.merkleRoot || '',
           hash: item.ms3v_hash || item.merkle_root || item.merkleRoot || '',
@@ -865,7 +892,7 @@ function SaareConsoleInner() {
 
   const fetchTenantMetrics = useCallback(
     async (overrideTenant = null, overrideToken = null, overrideRole = null) => {
-      const targetTenant = normalizeTenantId(overrideTenant || tenantId);
+      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       const activeRole = overrideRole || role;
       if (!targetTenant) {
@@ -903,7 +930,7 @@ function SaareConsoleInner() {
         const isGlobalAdmin = activeRole === 'PLATFORM_ADMIN' && Boolean(activeTok);
         const cleanRows = rawRows
           .filter((row) => isValidTenantId(row?.tenant_id))
-          .map((row) => ({ ...row, tenant_id: normalizeTenantId(row.tenant_id) }))
+          .map((row) => ({ ...row, tenant_id: sanitizeTenantCode(row.tenant_id) }))
           .filter((row) => isGlobalAdmin || row.tenant_id === targetTenant);
 
         setTenantMetrics(cleanRows);
@@ -918,7 +945,7 @@ function SaareConsoleInner() {
 
   const fetchTelemetryDirectFromVault = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
-      const targetTenant = normalizeTenantId(overrideTenant || tenantId);
+      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       if (!targetTenant) {
         setEvidences([]);
@@ -926,6 +953,7 @@ function SaareConsoleInner() {
         setBillingInfo(null);
         setForensicBatch(null);
         setInclusionStatusByEvidence({});
+        setSoaCompiledHash('');
         return;
       }
 
@@ -950,7 +978,8 @@ function SaareConsoleInner() {
 
         await Promise.all([
           fetchTenantMetrics(targetTenant, activeTok, role),
-          fetchBillingUsage(targetTenant, activeTok)
+          fetchBillingUsage(targetTenant, activeTok),
+          fetchSoaStatus(targetTenant, activeTok)
         ]);
       } catch {
         setEvidences([]);
@@ -968,6 +997,7 @@ function SaareConsoleInner() {
       mapEvidences,
       fetchTenantMetrics,
       fetchBillingUsage,
+      fetchSoaStatus,
       triggerGovernance
     ]
   );
@@ -1084,7 +1114,8 @@ function SaareConsoleInner() {
         latestBatchId: forensicBatch?.batchId || null,
         tsaStatus: forensicBatch?.timestampSeal?.status || 'PENDING_BATCH_SEAL',
         tsaReference: forensicBatch?.timestampSeal?.tsaReference || null,
-        custody2of3: Boolean(forensicBatch?.custody2of3)
+        custody2of3: Boolean(forensicBatch?.custody2of3),
+        soaCompiledHash: soaCompiledHash || null
       },
       telemetrySummary: {
         totalInspections: inspections,
@@ -1187,7 +1218,7 @@ function SaareConsoleInner() {
     triggerGovernance(
       `Certificado de Soberanía D1 emitido para [${tenantId}] (SHA-256: ${certificateSha256.slice(0, 12)}...).`
     );
-  }, [tenantId, evidences, forensicBatch, billingInfo, userEmail, triggerGovernance]);
+  }, [tenantId, evidences, forensicBatch, billingInfo, userEmail, soaCompiledHash, triggerGovernance]);
 
   const handleVerifyEvidenceInclusion = useCallback(
     async (ev) => {
@@ -1243,7 +1274,7 @@ function SaareConsoleInner() {
   );
 
   const handleTenantChange = (rawTenant) => {
-    const newTenant = normalizeTenantId(rawTenant);
+    const newTenant = sanitizeTenantCode(rawTenant);
     selectTenant(newTenant);
     setTenantRulesEnabled(readStoredRulesEnabled(newTenant));
     setProtocolCommandsEnabled(readStoredProtocolCommands(newTenant));
@@ -1255,6 +1286,7 @@ function SaareConsoleInner() {
     setForensicBatch(null);
     setInclusionStatusByEvidence({});
     setSelectedEvidenceDetail(null);
+    setSoaCompiledHash('');
 
     if (newTenant) {
       writeStorageItem('saare_tenant_domain', newTenant);
@@ -1271,18 +1303,7 @@ function SaareConsoleInner() {
   };
 
   const handleLogout = () => {
-    [
-      'saare_token',
-      'saare_auth_token',
-      'saare_api_key',
-      'saare_plan_id',
-      'saare_tenant_domain',
-      'saare_tenant',
-      'saare_user_email',
-      'saare_user_role',
-      'saare_session',
-      'saare_consent_accepted'
-    ].forEach((k) => {
+    SESSION_STORAGE_KEYS.forEach((k) => {
       writeStorageItem(k, '');
     });
 
@@ -1302,6 +1323,7 @@ function SaareConsoleInner() {
     setTestResult(null);
     setProtocolOutput(null);
     setSelectedEvidenceDetail(null);
+    setSoaCompiledHash('');
     setSecondaryMode('');
     triggerGovernance('Sesión cerrada. Consola restablecida.');
   };
@@ -1337,7 +1359,7 @@ function SaareConsoleInner() {
     try {
       if (authTab === 'TOKEN') {
         const cleanToken = String(authForm.token || '').replace(/^Bearer\s+/i, '').trim();
-        const targetTenant = normalizeTenantId(authForm.tenantId || tenantId || '');
+        const targetTenant = sanitizeTenantCode(authForm.tenantId || tenantId || '');
 
         if (!cleanToken) {
           throw new Error('Introduce un Token Bearer o API Key válido.');
@@ -1361,7 +1383,7 @@ function SaareConsoleInner() {
         return;
       }
 
-      const targetTenant = normalizeTenantId(authForm.tenantId || tenantId || '');
+      const targetTenant = sanitizeTenantCode(authForm.tenantId || tenantId || '');
       const endpoint =
         authTab === 'SANDBOX'
           ? getApiEndpoint('/api/v1/sandbox/provision')
@@ -1396,7 +1418,7 @@ function SaareConsoleInner() {
         throw new Error(data?.message || data?.error || 'No se pudo completar la autenticación.');
       }
 
-      const newTenant = normalizeTenantId(
+      const newTenant = sanitizeTenantCode(
         data.user?.tenantId || data.user?.tenantName || authForm.tenantId || ''
       );
       const newEmail = data.user?.email || authForm.email;
@@ -1578,6 +1600,7 @@ function SaareConsoleInner() {
       generatedAt: new Date().toISOString(),
       tenantId: tenantId || 'UNASSIGNED',
       planId: billingInfo?.planId || readStorageItem('saare_plan_id') || 'N/A',
+      soaCompiledHash: soaCompiledHash || null,
       metrics: {
         totalInspections: inspections,
         allowedCount: allowed,
@@ -1620,6 +1643,7 @@ function SaareConsoleInner() {
     evidences,
     tenantId,
     billingInfo,
+    soaCompiledHash,
     forensicBatch,
     tenantRulesEnabled,
     customRules,
@@ -1691,6 +1715,7 @@ function SaareConsoleInner() {
             'ISO 27001',
             'ISO 42001',
             'ISO 27037',
+            'CCN-STIC 863',
             'Art. 326 LEC'
           ],
           generatedAt: new Date().toISOString()
@@ -1943,10 +1968,13 @@ function SaareConsoleInner() {
 
   const activeInspectedTrace = selectedEvidenceDetail || evidences[0] || null;
 
-  const totalInspecciones = evidences.length;
-  const totalDeny = evidences.filter((e) => e.decision === 'DENY').length;
-  const tasaBloqueo =
-    totalInspecciones > 0 ? ((totalDeny / totalInspecciones) * 100).toFixed(1) : '0.0';
+  const { totalInspecciones, totalDeny, tasaBloqueo } = useMemo(() => {
+    const total = evidences.length;
+    const denied = evidences.filter((e) => e.decision === 'DENY').length;
+    const rate = total > 0 ? ((denied / total) * 100).toFixed(1) : '0.0';
+    return { totalInspecciones: total, totalDeny: denied, tasaBloqueo: rate };
+  }, [evidences]);
+
   const resolvedApiKey = billingInfo?.credentials?.licenseKey || readStorageItem('saare_api_key') || '';
   const isUnconfiguredClient = !authToken && !tenantId;
 
@@ -2169,6 +2197,7 @@ function SaareConsoleInner() {
       forensicBatch,
       isSealingBatch,
       inclusionStatusByEvidence,
+      soaCompiledHash,
       evidences,
       tenantMetrics,
       customRules,
@@ -2251,11 +2280,12 @@ function SaareConsoleInner() {
           tenantId={tenantId}
           authToken={authToken}
           userEmail={userEmail}
-          onCompiled={(hash) =>
+          onCompiled={(hash) => {
+            setSoaCompiledHash(String(hash || '').trim());
             triggerGovernance(
-              `SoA ISO 42001 compilada (${hash.slice(0, 12)}...) para [${tenantId || 'TENANT'}].`
-            )
-          }
+              `SoA ISO 42001 compilada (${String(hash || '').slice(0, 12)}...) para [${tenantId || 'TENANT'}].`
+            );
+          }}
         />
       )
     };

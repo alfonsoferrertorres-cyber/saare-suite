@@ -1,3 +1,4 @@
+// saare-console/src/Login.jsx — Acceso y aprovisionamiento de sesión multitenant
 import React, { useState } from 'react';
 import { api, API_HOST } from './utils/api';
 import { SAARE_CONFIG } from './config/saareState';
@@ -36,28 +37,39 @@ const parseJsonSafely = async (response) => {
   }
 };
 
+const normalizeTenant = (value = '') =>
+  String(value || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .slice(0, 32);
+
 export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
-  const [authMode, setAuthMode] = useState('SANDBOX');
+  const [authMode, setAuthMode] = useState('LOGIN');
   const [email, setEmail] = useState(() => getDualStorage('saare_user_email') || '');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
-  const [tenant, setTenant] = useState(() => getDualStorage('saare_tenant_domain') || '');
+  const [tenant, setTenant] = useState(
+    () => getDualStorage('saare_tenant_domain') || getDualStorage('saare_tenant') || ''
+  );
   const [role, setRole] = useState(() => getDualStorage('saare_user_role') || 'CISO_ADMIN');
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const persistSession = ({ token, userEmail, userRole, tenantDomain, planId, apiKey }) => {
     const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
+    const cleanTenant = normalizeTenant(tenantDomain);
+
     if (cleanToken) {
       setDualStorage('saare_token', cleanToken);
       setDualStorage('saare_auth_token', cleanToken);
     }
     if (userEmail) setDualStorage('saare_user_email', userEmail);
     if (userRole) setDualStorage('saare_user_role', userRole);
-    if (tenantDomain) {
-      setDualStorage('saare_tenant_domain', tenantDomain);
-      setDualStorage('saare_tenant', tenantDomain);
+    if (cleanTenant) {
+      setDualStorage('saare_tenant_domain', cleanTenant);
+      setDualStorage('saare_tenant', cleanTenant);
     }
     if (planId) setDualStorage('saare_plan_id', planId);
     if (apiKey) setDualStorage('saare_api_key', apiKey);
@@ -67,12 +79,12 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
   const handleActivationSubmit = async (e) => {
     e.preventDefault();
     if (!acceptedTerms) {
-      setErrorMsg('Debe aceptar los términos de operación para continuar.');
+      setErrorMsg('Debe aceptar los términos operativos del tenant para continuar.');
       return;
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanTenant = tenant.trim();
+    const cleanTenant = normalizeTenant(tenant);
 
     if (!cleanEmail || !password) {
       setErrorMsg('Introduzca su correo corporativo y contraseña.');
@@ -81,7 +93,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
 
     if (authMode === 'SANDBOX') {
       if (!cleanTenant) {
-        setErrorMsg('Indique el nombre de la empresa u organismo.');
+        setErrorMsg('Indique el identificador o nombre del tenant para aprovisionar el entorno.');
         return;
       }
       if (password.trim().length < 6) {
@@ -105,6 +117,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
           body: JSON.stringify({
             email: cleanEmail,
             companyName: cleanTenant,
+            tenantId: cleanTenant,
             name: fullName.trim() || cleanEmail.split('@')[0],
             password: password.trim()
           })
@@ -112,10 +125,12 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
 
         const data = await parseJsonSafely(res);
         if (!res.ok || !data.success || !data.token) {
-          throw new Error(data.message || data.error || `Error ${res.status} al aprovisionar el entorno.`);
+          throw new Error(
+            data.message || data.error || `Error ${res.status} al aprovisionar el entorno.`
+          );
         }
 
-        const provisionedTenant = data.user?.tenantId || cleanTenant;
+        const provisionedTenant = normalizeTenant(data.user?.tenantId || cleanTenant);
         const provisionedRole = data.user?.role || 'CISO_ADMIN';
 
         persistSession({
@@ -133,6 +148,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
           email: cleanEmail,
           role: provisionedRole,
           tenantName: provisionedTenant,
+          tenantId: provisionedTenant,
           apiKey: data.user?.apiKey,
           plan: data.user?.planId || selectedPlan,
           maxSeats: data.maxSeats
@@ -147,7 +163,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
       }
 
       const verifiedEmail = authResponse?.user?.email || cleanEmail;
-      const verifiedTenant = authResponse?.user?.tenantId || cleanTenant;
+      const verifiedTenant = normalizeTenant(authResponse?.user?.tenantId || cleanTenant);
       const verifiedRole = authResponse?.user?.role || role;
       const verifiedPlan = authResponse?.user?.planId || selectedPlan;
 
@@ -166,6 +182,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
         email: verifiedEmail,
         role: verifiedRole,
         tenantName: verifiedTenant,
+        tenantId: verifiedTenant,
         apiKey: authResponse?.user?.apiKey,
         plan: verifiedPlan
       });
@@ -187,24 +204,12 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
           <h1 className="text-base font-black text-[#1a1d20] tracking-wider uppercase">
             Sistema de Alineamiento, Auditoría y Resiliencia Estructural
           </h1>
-          <p className="text-[11px] text-[#4a5258] font-mono mt-1">S.A.A.R.E. CONSOLE GRC</p>
+          <p className="text-[11px] text-[#4a5258] font-mono mt-1">
+            S.A.A.R.E. CONSOLE GRC &amp; COMPLIANCE
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2 p-1 bg-[#e4e2dc] border border-[#c8ccd1] rounded-xl">
-          <button
-            type="button"
-            onClick={() => {
-              setAuthMode('SANDBOX');
-              setErrorMsg('');
-            }}
-            className={`py-2.5 px-3 rounded-lg text-xs font-mono font-bold uppercase transition cursor-pointer ${
-              authMode === 'SANDBOX'
-                ? 'bg-[#4a5258] text-[#f6f6f5] border border-[#1a1d20]'
-                : 'text-[#4a5258] hover:text-[#1a1d20]'
-            }`}
-          >
-            Alta Sandbox
-          </button>
           <button
             type="button"
             onClick={() => {
@@ -219,16 +224,32 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
           >
             Acceso Operador
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMode('SANDBOX');
+              setErrorMsg('');
+            }}
+            className={`py-2.5 px-3 rounded-lg text-xs font-mono font-bold uppercase transition cursor-pointer ${
+              authMode === 'SANDBOX'
+                ? 'bg-[#4a5258] text-[#f6f6f5] border border-[#1a1d20]'
+                : 'text-[#4a5258] hover:text-[#1a1d20]'
+            }`}
+          >
+            Alta Sandbox
+          </button>
         </div>
 
-        <div className="text-center space-y-2">
+        <div className="text-center space-y-1.5">
           <h2 className="text-base font-extrabold uppercase text-[#1a1d20] tracking-wide">
             {authMode === 'SANDBOX'
               ? 'ALTA DE ENTORNO SANDBOX MULTITENANT'
               : 'ACCESO A NODO MULTITENANT Y BÓVEDA D1'}
           </h2>
           <p className="text-xs text-[#4a5258] leading-relaxed max-w-md mx-auto">
-            Configura tu sesión aislada por tenant para operar en la consola GRC.
+            {authMode === 'SANDBOX'
+              ? 'Crea un entorno aislado para probar políticas DLP, SoA/FRIA y sellado forense.'
+              : 'Inicia sesión con aislamiento estricto por tenant y trazabilidad de auditoría.'}
           </p>
         </div>
 
@@ -286,14 +307,14 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-mono font-bold text-[#4a5258] uppercase mb-1">
-                EMPRESA / TENANT:
+                TENANT / ORGANIZACIÓN:
               </label>
               <input
                 type="text"
                 required={authMode === 'SANDBOX'}
                 value={tenant}
                 onChange={(e) => setTenant(e.target.value)}
-                placeholder="Identificador de tenant"
+                placeholder={authMode === 'SANDBOX' ? 'Ej. ORG_CLIENT_01' : 'Opcional si va en el perfil'}
                 className="w-full bg-white border border-[#b5b7b9] rounded-lg px-3 py-2.5 text-xs font-mono text-[#1a1d20] placeholder:text-[#6c737c] focus:outline-none focus:border-[#4a5258]"
               />
             </div>
@@ -317,7 +338,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
             </div>
           </div>
 
-          <div className="flex items-start gap-2 pt-2">
+          <div className="flex items-start gap-2 pt-1">
             <input
               type="checkbox"
               id="terms"
@@ -333,7 +354,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
             <button
               type="button"
               onClick={

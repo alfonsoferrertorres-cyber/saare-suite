@@ -22,7 +22,9 @@
     "https://claude.ai/*",
     "https://*.claude.ai/*",
     "https://aistudio.google.com/*",
-    "https://gemini.google.com/*"
+    "https://gemini.google.com/*",
+    "https://www.google.com/*",
+    "https://www.google.es/*"
   ],
   "storage": {
     "managed_schema": "schema.json"
@@ -39,7 +41,9 @@
         "https://claude.ai/*",
         "https://*.claude.ai/*",
         "https://aistudio.google.com/*",
-        "https://gemini.google.com/*"
+        "https://gemini.google.com/*",
+        "https://www.google.com/search*",
+        "https://www.google.es/search*"
       ],
       "js": ["contentScript.js"],
       "run_at": "document_idle"

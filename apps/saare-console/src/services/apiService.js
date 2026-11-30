@@ -1,4 +1,4 @@
-// saare-console/src/services/apiService.js
+// saare-console/src/services/apiService.js — Cliente API multitenant para S.A.A.R.E. Control Plane
 import { SAARE_CONFIG } from '../config/saareState';
 import {
   EXECUTION_STATUS,
@@ -10,7 +10,7 @@ import {
 } from '../domain/contracts';
 
 const DEFAULT_LOCAL_SIDECAR_URL = 'http://127.0.0.1:8080/api/v1/validate';
-const ROUTE_MODE_KEY = 'SAARE_ROUTE_MODE'; // 'CLOUD_EDGE' | 'LOCAL_SIDECAR'
+const ROUTE_MODE_KEY = 'SAARE_ROUTE_MODE';
 
 const TOKEN_KEYS = ['saare_auth_token', 'saare_token'];
 const TENANT_KEYS = ['saare_tenant_domain', 'saare_tenant'];
@@ -53,7 +53,7 @@ const writeStorageKeys = (keys = [], value = '') => {
   }
 };
 
-function sanitizeTenantCode(rawTenant = '') {
+export function sanitizeTenantCode(rawTenant = '') {
   return String(rawTenant || '')
     .trim()
     .toUpperCase()
@@ -94,7 +94,7 @@ function normalizeControlPlaneEndpoint(endpoint = '') {
   return `/api/v1${cleanEndpoint}`;
 }
 
-function getAuthContext() {
+export function getAuthContext() {
   const token = readStorage(TOKEN_KEYS).replace(/^Bearer\s+/i, '').trim();
   const tenant = sanitizeTenantCode(readStorage(TENANT_KEYS));
   const user = readStorage(USER_KEYS).trim();
@@ -156,8 +156,7 @@ export async function saareFetch(endpoint, options = {}) {
     options.overrideRole !== undefined ? options.overrideRole : role
   ).trim();
 
-  const isFormData =
-    typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
 
   const baseHeaders = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
@@ -196,6 +195,9 @@ export const apiService = {
     writeStorageKeys(TENANT_KEYS, '');
     writeStorageKeys(USER_KEYS, '');
     writeStorageKeys(ROLE_KEYS, '');
+    writeStorage('saare_api_key', '');
+    writeStorage('saare_plan_id', '');
+    writeStorage('saare_consent_accepted', '');
   },
 
   async login(email, password, tenantId = '') {
@@ -304,27 +306,30 @@ export const apiService = {
     const activeTenant = sanitizeTenantCode(
       overrideTenant !== undefined ? overrideTenant : tenant
     );
+    if (!activeTenant) return null;
+
     const params = new URLSearchParams();
     if (startDate) params.set('startDate', startDate);
     if (endDate) params.set('endDate', endDate);
-    if (activeTenant) params.set('tenant', activeTenant);
-    const query = params.toString() ? `?${params.toString()}` : '';
+    params.set('tenant', activeTenant);
 
     try {
-      const res = await saareFetch(`/metrics/tenants${query}`, {
+      const res = await saareFetch(`/metrics/tenants?${params.toString()}`, {
         method: 'GET',
         overrideTenant: activeTenant
       });
       if (res && res.status === 401) {
-        console.warn('[SAARE API] Sesión no autorizada (401) en /metrics/tenants.');
         return { unauthorized: true, status: 401 };
       }
       if (res && res.ok) {
         const data = await res.json().catch(() => ({}));
         const rows = Array.isArray(data?.data) ? data.data : [];
-        const total = rows.reduce((acc, r) => acc + Number(r.total_prompts ?? 0), 0);
-        const denied = rows.reduce((acc, r) => acc + Number(r.bloqueados_pii ?? 0), 0);
-        const allowed = rows.reduce((acc, r) => acc + Number(r.aprobados ?? 0), 0);
+        const scopedRows = rows.filter(
+          (r) => sanitizeTenantCode(r?.tenant_id) === activeTenant
+        );
+        const total = scopedRows.reduce((acc, r) => acc + Number(r.total_prompts ?? 0), 0);
+        const denied = scopedRows.reduce((acc, r) => acc + Number(r.bloqueados_pii ?? 0), 0);
+        const allowed = scopedRows.reduce((acc, r) => acc + Number(r.aprobados ?? 0), 0);
 
         return {
           totalInterceptions: total,
@@ -333,7 +338,7 @@ export const apiService = {
           reviewActions: 0,
           averageLatencyMs: 0,
           activeSellersCount: 0,
-          activeTenantsCount: rows.length
+          activeTenantsCount: scopedRows.length
         };
       }
     } catch (e) {
@@ -353,12 +358,16 @@ export const apiService = {
       const activeTenant = sanitizeTenantCode(
         params.tenant !== undefined ? params.tenant : tenant
       );
+      if (!activeTenant) return [];
+
       const activeUser = String(
         params.user !== undefined ? params.user : user
       ).trim();
 
-      const searchParams = new URLSearchParams({ limit: String(safeLimit) });
-      if (activeTenant) searchParams.set('tenant', activeTenant);
+      const searchParams = new URLSearchParams({
+        limit: String(safeLimit),
+        tenant: activeTenant
+      });
       if (activeUser) searchParams.set('user', activeUser);
 
       const res = await saareFetch(`/traces?${searchParams.toString()}`, {
@@ -370,7 +379,6 @@ export const apiService = {
       });
 
       if (res && res.status === 401) {
-        console.warn('[SAARE API] Sesión no autorizada (401) en /traces.');
         return [];
       }
       if (res && res.ok) {
@@ -378,11 +386,12 @@ export const apiService = {
         const list = Array.isArray(data)
           ? data
           : data.traces || data.evidences || data.runs || [];
-        return list.map((item) => normalizeTraceRecord(item, activeTenant));
-      }
-      if (res && res.status === 429) {
-        console.warn('[SAARE API] Rate limit alcanzado.');
-        return [];
+        return list
+          .filter((item) => {
+            const itemTenant = sanitizeTenantCode(item?.tenant_id || item?.tenant || activeTenant);
+            return !itemTenant || itemTenant === activeTenant;
+          })
+          .map((item) => normalizeTraceRecord(item, activeTenant));
       }
     } catch (e) {
       console.warn('[SAARE API] Error al recuperar trazas de telemetría:', e);

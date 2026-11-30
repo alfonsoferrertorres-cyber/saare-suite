@@ -1,7 +1,7 @@
 // saare-console/src/features/administration/AdministrationView.jsx
 import React, { useState, useEffect } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
-import { apiService, saareFetch } from '../../services/apiService';
+import { apiService, saareFetch, sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS, EXECUTION_STATUS } from '../../domain/contracts';
 
 const ADMIN_PALETTE = {
@@ -56,13 +56,13 @@ export default function AdministrationView({
   const [manifestBusy, setManifestBusy] = useState(false);
   const [licenseSummary, setLicenseSummary] = useState(null);
   const [statusMessage, setStatusMessage] = useState('');
-  const [statusTone, setStatusTone] = useState('info'); // 'info' | 'success' | 'error'
+  const [statusTone, setStatusTone] = useState('info');
 
   useEffect(() => {
     setTenantDraft(tenantId || '');
   }, [tenantId]);
 
-  const activeTenant = String(tenantId || '').trim();
+  const activeTenant = sanitizeTenantCode(tenantId || '');
   const tenantLabel = activeTenant || 'Sin asignar';
 
   const setFeedback = (msg, tone = 'info') => {
@@ -84,7 +84,10 @@ export default function AdministrationView({
       return;
     }
 
-    const next = String(tenantDraft || '').trim();
+    const next = sanitizeTenantCode(tenantDraft || '');
+    setTenantDraft(next);
+    setLicenseSummary(null);
+
     if (typeof onTenantChange === 'function') {
       onTenantChange(next);
     } else {
@@ -130,7 +133,7 @@ export default function AdministrationView({
       }
 
       const summary = {
-        tenant: data.tenant || tenantLabel,
+        tenant: sanitizeTenantCode(data.tenant || activeTenant) || tenantLabel,
         role: data.role || role,
         plan: data.plan || data.tier || billingInfo?.planId || 'NO_ESPECIFICADO',
         keyRef: maskCredentialRef(data.keyId || data.key_id || data.tokenId || data.id),
@@ -232,9 +235,7 @@ export default function AdministrationView({
 
       if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         const fileSlug = activeTenant || 'CONTEXTO';
-        const contentToSave = parsedData
-          ? JSON.stringify(parsedData, null, 2)
-          : rawText;
+        const contentToSave = parsedData ? JSON.stringify(parsedData, null, 2) : rawText;
         const blob = new Blob([contentToSave], {
           type: 'application/json;charset=utf-8'
         });
@@ -345,7 +346,6 @@ export default function AdministrationView({
         </div>
       )}
 
-      {/* 1. Multi-tenant y sesión */}
       <section style={sectionStyle}>
         <div
           style={{
@@ -378,11 +378,7 @@ export default function AdministrationView({
               </button>
             )}
             {typeof onOpenSeatsModal === 'function' && (
-              <button
-                type="button"
-                onClick={onOpenSeatsModal}
-                style={buttonSecondaryStyle}
-              >
+              <button type="button" onClick={onOpenSeatsModal} style={buttonSecondaryStyle}>
                 Gestionar asientos
               </button>
             )}
@@ -398,7 +394,8 @@ export default function AdministrationView({
           · Rol: <strong style={{ color: ADMIN_PALETTE.textPrimary }}>{role}</strong>
           {billingInfo?.planId ? (
             <>
-              {' '}· Plan:{' '}
+              {' '}
+              · Plan:{' '}
               <strong style={{ color: ADMIN_PALETTE.textPrimary }}>{billingInfo.planId}</strong>
             </>
           ) : null}
@@ -444,7 +441,6 @@ export default function AdministrationView({
         </form>
       </section>
 
-      {/* 2. Credenciales, licencia y auditoría */}
       <section style={sectionStyle}>
         <div
           style={{
@@ -458,11 +454,7 @@ export default function AdministrationView({
           <span style={labelStyle}>2. Credenciales, licencia y auditoría</span>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {typeof onGenerateAuditToken === 'function' && (
-              <button
-                type="button"
-                onClick={onGenerateAuditToken}
-                style={buttonSecondaryStyle}
-              >
+              <button type="button" onClick={onGenerateAuditToken} style={buttonSecondaryStyle}>
                 Generar token de auditoría
               </button>
             )}
@@ -473,14 +465,22 @@ export default function AdministrationView({
               style={{
                 padding: '8px 14px',
                 borderRadius: '6px',
-                background: canManageCredentials ? ADMIN_PALETTE.primaryBtnBg : ADMIN_PALETTE.mutedBg,
-                color: canManageCredentials ? ADMIN_PALETTE.primaryBtnText : ADMIN_PALETTE.textMuted,
+                background: canManageCredentials
+                  ? ADMIN_PALETTE.primaryBtnBg
+                  : ADMIN_PALETTE.mutedBg,
+                color: canManageCredentials
+                  ? ADMIN_PALETTE.primaryBtnText
+                  : ADMIN_PALETTE.textMuted,
                 border: `1px solid ${
                   canManageCredentials ? ADMIN_PALETTE.charcoal : ADMIN_PALETTE.border
                 }`,
                 fontSize: '0.75rem',
                 fontWeight: '800',
-                cursor: licenseBusy ? 'wait' : canManageCredentials ? 'pointer' : 'not-allowed',
+                cursor: licenseBusy
+                  ? 'wait'
+                  : canManageCredentials
+                    ? 'pointer'
+                    : 'not-allowed',
                 whiteSpace: 'nowrap'
               }}
             >
@@ -511,8 +511,9 @@ export default function AdministrationView({
             }}
           >
             <div>
-              Tenant: <strong style={{ color: ADMIN_PALETTE.textPrimary }}>{licenseSummary.tenant}</strong>{' '}
-              · Rol: <strong style={{ color: ADMIN_PALETTE.textPrimary }}>{licenseSummary.role}</strong>{' '}
+              Tenant:{' '}
+              <strong style={{ color: ADMIN_PALETTE.textPrimary }}>{licenseSummary.tenant}</strong> ·
+              Rol: <strong style={{ color: ADMIN_PALETTE.textPrimary }}>{licenseSummary.role}</strong>{' '}
               · Plan: <strong style={{ color: ADMIN_PALETTE.textPrimary }}>{licenseSummary.plan}</strong>
             </div>
             <div>
@@ -525,7 +526,6 @@ export default function AdministrationView({
         )}
       </section>
 
-      {/* 3. Despliegue de agentes y paquetes estándar */}
       <section style={sectionStyle}>
         <div
           style={{
@@ -607,7 +607,6 @@ export default function AdministrationView({
         </div>
       </section>
 
-      {/* 4. Certificados, manifiestos forenses y exportación */}
       <section style={sectionStyle}>
         <span style={labelStyle}>4. Certificados, manifiestos forenses y exportación</span>
 
@@ -622,7 +621,9 @@ export default function AdministrationView({
                 borderRadius: '6px',
                 background: canExportCustody ? ADMIN_PALETTE.primaryBtnBg : ADMIN_PALETTE.mutedBg,
                 color: canExportCustody ? ADMIN_PALETTE.primaryBtnText : ADMIN_PALETTE.textMuted,
-                border: `1px solid ${canExportCustody ? ADMIN_PALETTE.charcoal : ADMIN_PALETTE.border}`,
+                border: `1px solid ${
+                  canExportCustody ? ADMIN_PALETTE.charcoal : ADMIN_PALETTE.border
+                }`,
                 fontSize: '0.75rem',
                 fontWeight: '800',
                 cursor: canExportCustody ? 'pointer' : 'not-allowed',
