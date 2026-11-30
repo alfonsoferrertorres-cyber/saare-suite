@@ -16,8 +16,8 @@ routes = [
 
 [env.production.vars]
 ENVIRONMENT = "production"
-AUTHOR_NAME = "GABINETE MS3V · INGENIERÍA Y AUDITORÍA S.A.A.R.E. S.L."
-EXPEDIENTE_ID = "MS3V-SGP1.0-MASTER-2026"
+AUTHOR_NAME = ""
+EXPEDIENTE_ID = ""
 SGP_SPEC_VERSION = "SGP 1.0"
 WORKER_NAME = "saare-control-plane-prod"
 TRUST_ANCHOR = "https://vault.saare.es"

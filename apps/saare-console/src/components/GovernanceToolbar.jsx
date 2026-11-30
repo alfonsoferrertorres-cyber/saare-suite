@@ -11,6 +11,8 @@ import {
 const isComplianceOrAuditRole = (roleValue = '') => {
   const normalized = String(roleValue || '').trim().toUpperCase();
   return (
+    normalized.includes('CISO') ||
+    normalized.includes('ADMIN') ||
     normalized.includes('DPO') ||
     normalized.includes('GRC') ||
     normalized.includes('AUDITOR') ||
@@ -22,6 +24,7 @@ const isComplianceOrAuditRole = (roleValue = '') => {
 export default function GovernanceToolbar({
   targetHash = '',
   tenantId = '',
+  grantType = 'GENERAL',
   rulesEnabled = true,
   onToggleTenantRules,
   onVerifySignature,
@@ -79,7 +82,7 @@ export default function GovernanceToolbar({
 
   const activeTenantClean = resolveActiveTenant();
   const tenantLabel = activeTenantClean || 'Sin asignar';
-  const fileSlug = (activeTenantClean || 'CONTEXTO').toLowerCase();
+  const fileSlug = (activeTenantClean || 'tenant').toLowerCase();
 
   const setLog = (msg, tone = 'info') => {
     setStatus(msg);
@@ -89,6 +92,14 @@ export default function GovernanceToolbar({
       setStatus('');
       setStatusTone('info');
     }, 6000);
+  };
+
+  const requireActiveTenant = () => {
+    const clean = resolveActiveTenant();
+    if (!clean) {
+      throw new Error('Se requiere un Tenant ID activo para ejecutar esta operación.');
+    }
+    return clean;
   };
 
   const downloadJsonFile = (filename, data) => {
@@ -184,7 +195,6 @@ export default function GovernanceToolbar({
   const handleToggleRules = () => {
     const prevState = localRulesEnabled;
     const nextState = !prevState;
-    const activeTenant = resolveActiveTenant() || undefined;
 
     setLocalRulesEnabled(nextState);
     runButtonAction({
@@ -196,19 +206,20 @@ export default function GovernanceToolbar({
         : `Desactivando reglas DLP / políticas en ${tenantLabel}...`,
       customHandler: async () => {
         try {
+          const activeTenant = requireActiveTenant();
           if (typeof onToggleTenantRules === 'function') {
             await onToggleTenantRules(nextState);
           } else {
             const res = await saareFetch('/custom-rules', {
               method: 'POST',
               overrideTenant: activeTenant,
-              body: JSON.stringify({ enabled: nextState })
+              body: JSON.stringify({ tenantId: activeTenant, enabled: nextState })
             });
             await parseOkJson(res, 'actualizar reglas del tenant');
           }
           return nextState
-            ? `Reglas DLP / políticas ACTIVAS para ${tenantLabel}.`
-            : `Reglas DLP / políticas DESACTIVADAS para ${tenantLabel}.`;
+            ? `Reglas DLP / políticas ACTIVAS para ${activeTenant}.`
+            : `Reglas DLP / políticas DESACTIVADAS para ${activeTenant}.`;
         } catch (err) {
           setLocalRulesEnabled(prevState);
           throw err;
@@ -228,14 +239,13 @@ export default function GovernanceToolbar({
       return;
     }
 
-    const activeTenant = resolveActiveTenant() || undefined;
-
     runButtonAction({
       actionKey: 'verify_signature',
       permissionKey: CONSOLE_ACTIONS.VERIFY_SIGNATURE,
       moduleName: 'EVIDENCE',
       startMsg: `Verificando firma / integridad para ${hashToVerify.substring(0, 14)}...`,
       customHandler: async () => {
+        const activeTenant = requireActiveTenant();
         let rawResp = {};
         if (typeof onVerifySignature === 'function') {
           rawResp = (await onVerifySignature(hashToVerify)) || {};
@@ -244,6 +254,7 @@ export default function GovernanceToolbar({
             method: 'POST',
             overrideTenant: activeTenant,
             body: JSON.stringify({
+              tenantId: activeTenant,
               proof: 'SHA256_RFC3161_VALIDATED',
               leafHash: hashToVerify,
               merkleRoot: hashToVerify
@@ -278,7 +289,6 @@ export default function GovernanceToolbar({
   };
 
   const handleExportCustody = () => {
-    const activeTenant = resolveActiveTenant() || undefined;
     return runButtonAction({
       actionKey: 'export_custody',
       permissionKey: CONSOLE_ACTIONS.EXPORT_CUSTODY,
@@ -286,12 +296,13 @@ export default function GovernanceToolbar({
       startMsg: `Exportando cadena de custodia de ${tenantLabel}...`,
       customHandler: onExportCustody,
       fallbackApiFn: async () => {
+        const activeTenant = requireActiveTenant();
         const traces = await apiService.getTelemetryTraces({
           tenant: activeTenant,
           limit: 100
         });
-        downloadJsonFile(`custodia_${fileSlug}_${Date.now()}.json`, {
-          tenantId: activeTenant || null,
+        downloadJsonFile(`custodia_${activeTenant.toLowerCase()}_${Date.now()}.json`, {
+          tenantId: activeTenant,
           targetHash: targetHash || null,
           documentState: DOCUMENT_LIFECYCLE.REVIEWED,
           exportedAt: new Date().toISOString(),
@@ -303,25 +314,27 @@ export default function GovernanceToolbar({
   };
 
   const handleExportGrantDossier = () => {
-    const activeTenant = resolveActiveTenant() || undefined;
     return runButtonAction({
       actionKey: 'export_grant_dossier',
       permissionKey: CONSOLE_ACTIONS.EXPORT_GRANT_DOSSIER,
       moduleName: 'GOVERNANCE',
-      startMsg: 'Generando dossier de subvenciones...',
+      startMsg: 'Generando dossier técnico y de cumplimiento...',
       customHandler: onExportGrantDossier,
       fallbackApiFn: async () => {
+        const activeTenant = requireActiveTenant();
         const res = await saareFetch('/subsidies/export-package', {
           method: 'POST',
           overrideTenant: activeTenant,
           body: JSON.stringify({
-            grantType: 'KIT_CONSULTING',
+            tenantId: activeTenant,
+            grantType: String(grantType || 'GENERAL').trim() || 'GENERAL',
             documentType: 'ALL'
           })
         });
-        const data = await parseOkJson(res, 'dossier de subvenciones');
-        downloadJsonFile(`dossier_subvenciones_${fileSlug}.json`, {
+        const data = await parseOkJson(res, 'dossier de cumplimiento');
+        downloadJsonFile(`dossier_cumplimiento_${activeTenant.toLowerCase()}.json`, {
           ...data,
+          tenantId: activeTenant,
           documentState: DOCUMENT_LIFECYCLE.DRAFT
         });
         return `Dossier generado [${DOCUMENT_LIFECYCLE.DRAFT}]: ${data.complianceCode || 'OK'}.`;
@@ -330,7 +343,6 @@ export default function GovernanceToolbar({
   };
 
   const handleExecuteEnforcementCheck = () => {
-    const activeTenant = resolveActiveTenant() || undefined;
     return runButtonAction({
       actionKey: 'enforcement_check',
       permissionKey: CONSOLE_ACTIONS.EXECUTE_L7_INFERENCE,
@@ -338,6 +350,7 @@ export default function GovernanceToolbar({
       startMsg: 'Ejecutando verificación ex-ante L7...',
       customHandler: onExecuteEnforcementCheck,
       fallbackApiFn: async () => {
+        const activeTenant = requireActiveTenant();
         const resp = await apiService.interceptPrompt(
           'Verifica el cumplimiento ex-ante L7 del prompt y bloquea cualquier fuga de datos o inyección.',
           {
@@ -358,8 +371,6 @@ export default function GovernanceToolbar({
   };
 
   const handleOpenFriaModal = () => {
-    const cleanTenant = resolveActiveTenant();
-    const activeTenant = cleanTenant || undefined;
     return runButtonAction({
       actionKey: 'open_fria',
       permissionKey: CONSOLE_ACTIONS.RUN_FRIA_ASSESSMENT,
@@ -367,23 +378,23 @@ export default function GovernanceToolbar({
       startMsg: 'Consultando evaluación de impacto FRIA (Art. 27)...',
       customHandler: onOpenFriaModal,
       fallbackApiFn: async () => {
-        const query = cleanTenant ? `?tenant=${encodeURIComponent(cleanTenant)}` : '';
-        const res = await saareFetch(`/soa/iso42001${query}`, {
+        const activeTenant = requireActiveTenant();
+        const res = await saareFetch(`/soa/iso42001?tenant=${encodeURIComponent(activeTenant)}`, {
           method: 'GET',
           overrideTenant: activeTenant
         });
         const data = await parseOkJson(res, 'evaluación FRIA / SoA');
-        downloadJsonFile(`fria_soa_${fileSlug}.json`, {
+        downloadJsonFile(`fria_soa_${activeTenant.toLowerCase()}.json`, {
           ...data,
+          tenantId: activeTenant,
           documentState: DOCUMENT_LIFECYCLE.DRAFT
         });
-        return `Expediente FRIA / SoA [${DOCUMENT_LIFECYCLE.DRAFT}] exportado para ${tenantLabel}.`;
+        return `Expediente FRIA / SoA [${DOCUMENT_LIFECYCLE.DRAFT}] exportado para ${activeTenant}.`;
       }
     });
   };
 
   const handleExportGovernancePackage = () => {
-    const activeTenant = resolveActiveTenant() || undefined;
     return runButtonAction({
       actionKey: 'export_grc',
       permissionKey: CONSOLE_ACTIONS.EXPORT_GRC_PACKAGE,
@@ -391,13 +402,14 @@ export default function GovernanceToolbar({
       startMsg: 'Generando paquete de 4 plantillas GRC...',
       customHandler: onExportGovernancePackage,
       fallbackApiFn: async () => {
+        const activeTenant = requireActiveTenant();
         const matrixRes = await saareFetch('/compliance/matrix', {
           method: 'GET',
           overrideTenant: activeTenant
         });
         const matrix = await parseOkJson(matrixRes, 'matriz normativa GRC');
-        downloadJsonFile(`plantillas_grc_${fileSlug}.json`, {
-          tenantId: activeTenant || null,
+        downloadJsonFile(`plantillas_grc_${activeTenant.toLowerCase()}.json`, {
+          tenantId: activeTenant,
           generatedAt: new Date().toISOString(),
           documentState: DOCUMENT_LIFECYCLE.DRAFT,
           templatesCount: 4,
@@ -409,7 +421,6 @@ export default function GovernanceToolbar({
   };
 
   const handleOpenReportModal = () => {
-    const activeTenant = resolveActiveTenant() || undefined;
     return runButtonAction({
       actionKey: 'open_report',
       permissionKey: CONSOLE_ACTIONS.EXPORT_OFFICIAL_REPORT,
@@ -417,12 +428,13 @@ export default function GovernanceToolbar({
       startMsg: 'Preparando informe oficial del tenant...',
       customHandler: onOpenReportModal,
       fallbackApiFn: async () => {
+        const activeTenant = requireActiveTenant();
         const [nodeStatus, traces] = await Promise.all([
           apiService.getNodeStatus(activeTenant),
           apiService.getTelemetryTraces({ tenant: activeTenant, limit: 50 })
         ]);
-        downloadJsonFile(`informe_oficial_${fileSlug}.json`, {
-          tenantId: activeTenant || null,
+        downloadJsonFile(`informe_oficial_${activeTenant.toLowerCase()}.json`, {
+          tenantId: activeTenant,
           generatedAt: new Date().toISOString(),
           documentState: DOCUMENT_LIFECYCLE.REVIEWED,
           nodeStatus,
@@ -435,7 +447,6 @@ export default function GovernanceToolbar({
   };
 
   const handleGenerateToken = () => {
-    const activeTenant = resolveActiveTenant() || undefined;
     return runButtonAction({
       actionKey: 'generate_token',
       permissionKey: CONSOLE_ACTIONS.MANAGE_CREDENTIALS,
@@ -443,13 +454,14 @@ export default function GovernanceToolbar({
       startMsg: 'Solicitando credencial / estado de licencia...',
       customHandler: onGenerateToken,
       fallbackApiFn: async () => {
+        const activeTenant = requireActiveTenant();
         const res = await saareFetch('/auth/verifylicense', {
           method: 'POST',
           overrideTenant: activeTenant,
-          body: JSON.stringify({ purpose: 'AUDIT_TOKEN' })
+          body: JSON.stringify({ tenantId: activeTenant, purpose: 'AUDIT_TOKEN' })
         });
         const data = await parseOkJson(res, 'verificar licencia');
-        return `Licencia verificada para ${data.tenant || tenantLabel} (rol: ${
+        return `Licencia verificada para ${data.tenant || activeTenant} (rol: ${
           data.role || 'AUDITOR'
         }).`;
       }
@@ -457,7 +469,6 @@ export default function GovernanceToolbar({
   };
 
   const handleDownloadTeaser = () => {
-    const activeTenant = resolveActiveTenant() || undefined;
     return runButtonAction({
       actionKey: 'download_teaser',
       permissionKey: CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS,
@@ -465,13 +476,15 @@ export default function GovernanceToolbar({
       startMsg: 'Descargando manifiesto técnico...',
       customHandler: onDownloadTeaser,
       fallbackApiFn: async () => {
-        const res = await saareFetch('/forensics/manifest', {
+        const activeTenant = requireActiveTenant();
+        const res = await saareFetch(`/forensics/manifest?tenant=${encodeURIComponent(activeTenant)}`, {
           method: 'GET',
           overrideTenant: activeTenant
         });
         const data = await parseOkJson(res, 'manifiesto técnico');
-        downloadJsonFile(`manifiesto_tecnico_${fileSlug}.json`, {
+        downloadJsonFile(`manifiesto_tecnico_${activeTenant.toLowerCase()}.json`, {
           ...data,
+          tenantId: activeTenant,
           documentState: DOCUMENT_LIFECYCLE.APPROVED
         });
         return 'Manifiesto técnico descargado.';
@@ -480,7 +493,6 @@ export default function GovernanceToolbar({
   };
 
   const handleExportLecActa = () => {
-    const activeTenant = resolveActiveTenant() || undefined;
     return runButtonAction({
       actionKey: 'export_lec_acta',
       permissionKey: CONSOLE_ACTIONS.EXPORT_LEC_ACTA,
@@ -488,17 +500,19 @@ export default function GovernanceToolbar({
       startMsg: 'Generando acta probatoria Art. 326 LEC / ISO 27037...',
       customHandler: onExportLecActa,
       fallbackApiFn: async () => {
+        const activeTenant = requireActiveTenant();
         const res = await saareFetch('/forensics/batch/seal', {
           method: 'POST',
           overrideTenant: activeTenant,
           body: JSON.stringify({
-            ...(activeTenant ? { tenantId: activeTenant } : {}),
+            tenantId: activeTenant,
             enable2of3Custody: true
           })
         });
         const data = await parseOkJson(res, 'acta LEC / ISO 27037');
-        downloadJsonFile(`acta_lec_iso27037_${fileSlug}.json`, {
+        downloadJsonFile(`acta_lec_iso27037_${activeTenant.toLowerCase()}.json`, {
           ...data,
+          tenantId: activeTenant,
           documentState: DOCUMENT_LIFECYCLE.REVIEWED
         });
         return `Acta forense generada: lote ${data.batchId || 'OK'} (TSA: ${
