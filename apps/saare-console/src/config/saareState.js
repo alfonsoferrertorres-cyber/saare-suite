@@ -34,6 +34,14 @@ const getFiniteNumberEnv = (keys, fallback) => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
+const parseBooleanEnv = (keys, fallback = true) => {
+  const raw = String(getEnvVar(keys, '')).trim().toLowerCase();
+  if (!raw) return fallback;
+  if (['1', 'true', 'yes', 'si', 'sí', 'on'].includes(raw)) return true;
+  if (['0', 'false', 'no', 'off'].includes(raw)) return false;
+  return fallback;
+};
+
 export const SAARE_CONFIG = Object.freeze({
   SPEC_VERSION: getEnvVar(['VITE_SPEC_VERSION'], 'v12.1'),
   SGP_VERSION: getEnvVar(['VITE_SGP_VERSION'], 'SGP 1.0'),
@@ -60,9 +68,29 @@ export const SAARE_CONFIG = Object.freeze({
   TRUST_ANCHOR: getEnvVar(['VITE_SAARE_TRUST_ANCHOR', 'VITE_TRUST_ANCHOR'], ''),
   SAFE_CREATIVE_ID: getEnvVar(['VITE_SAARE_SAFE_CREATIVE_ID', 'VITE_SAFE_CREATIVE_ID'], ''),
 
-  EXPEDIENTE_MASTER: getEnvVar(['VITE_EXPEDIENTE_MASTER'], ''),
+  EXPEDIENTE_MASTER: getEnvVar(['VITE_EXPEDIENTE_MASTER'], 'MS3V-RECON-VALID-2026-ALF-0521'),
   MERKLE_ROOT_VERSION: getEnvVar(['VITE_MERKLE_ROOT_VERSION'], 'SGP-1.0'),
-  LEGAL_FRAMEWORK: getEnvVar(['VITE_LEGAL_FRAMEWORK'], 'EU AI Act / RGPD / ISO 27037'),
+  LEGAL_FRAMEWORK: getEnvVar(
+    ['VITE_LEGAL_FRAMEWORK'],
+    'EU AI Act / RGPD / ISO/IEC 42001 / CCN-STIC 863 / ISO 27037'
+  ),
+
+  GOVERNANCE: Object.freeze({
+    AI_IS_RESPONSIBLE_SUBJECT: false,
+    TENANT_ISOLATION_STRICT: parseBooleanEnv(['VITE_TENANT_ISOLATION_STRICT'], true),
+    HITL_REQUIRED_BY_DEFAULT: parseBooleanEnv(['VITE_HITL_REQUIRED_BY_DEFAULT'], true),
+    RESPONSIBILITY_CHAIN: Object.freeze([
+      'ABOGADO_PROFESIONAL',
+      'DESPACHO_EMPRESA',
+      'PROVEEDOR_DESARROLLADOR',
+      'CLIENTE_USUARIO'
+    ]),
+    PRECEDENTS_REFERENCE: Object.freeze([
+      'MATA_V_AVIANCA_2023',
+      'PARK_V_KIM_2024',
+      'MOFFATT_V_AIR_CANADA_2024'
+    ])
+  }),
 
   MODULE_5: Object.freeze({
     BOOTSTRAP_COMMAND: getEnvVar(

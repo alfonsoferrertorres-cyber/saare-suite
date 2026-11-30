@@ -609,7 +609,7 @@ pnpm exec wrangler pages deploy "$suiteDist" --project-name=saare-suite --branch
 Assert-LastExitCode -FailureMessage "Fallo al desplegar saare-suite"
 
 # ------------------------------------------------------------------------------
-# FASE 5: MIGRACIONES DE BASE DE DATOS, SECRETOS ED25519 & CONTROL PLANE WORKER
+# FASE 5: ESQUEMAS D1, SECRETOS ED25519 & CONTROL PLANE WORKER
 # ------------------------------------------------------------------------------
 Write-Host "`n==> [5/7] Aplicando esquemas D1, secretos y desplegando Control Plane Worker..." -ForegroundColor Cyan
 
@@ -639,7 +639,7 @@ try {
         Assert-LastExitCode -FailureMessage "Fallo al aplicar schema.sql en D1"
         Write-Host " -> [OK] Esquema D1 aplicado correctamente." -ForegroundColor Green
     } else {
-        Write-Host "[ADVERTENCIA] No se encontro el archivo schema.sql. Omitiendo migracion D1." -ForegroundColor DarkYellow
+        Write-Host "[ADVERTENCIA] No se encontro el archivo schema.sql. Omitiendo esquema D1." -ForegroundColor DarkYellow
     }
 
     Write-Host " -> Publicando Worker a Cloudflare (saare-control-plane-prod)..." -ForegroundColor Gray

@@ -1,9 +1,15 @@
-// packages/merkle-eidas/forensicBatchService.js — Orquestador Merkle + eIDAS + Custodia 2-de-3 + RFC 8785 JCS
+// packages/merkle-eidas/forensicBatchService.js — Orquestador Merkle + eIDAS + Custodia 2-de-3 + RFC 8785 JCS + HITL Multitenant
 import { buildMerkleBatch, verifyMerkleProof } from "./merkleTree.js";
 import { timestampMerkleRoot } from "./eidasTimestamping.js";
 import { encryptWith2of3Key, decryptWith2of3Key } from "../shamir-custody/shamir2of3.js";
 
 const DEFAULT_EXPEDIENTE_REF = "MS3V-SGP1.0-MASTER-2026";
+const DEFAULT_RESPONSIBILITY_CHAIN = [
+  "ABOGADO_PROFESIONAL",
+  "DESPACHO_EMPRESA",
+  "PROVEEDOR_DESARROLLADOR",
+  "CLIENTE_USUARIO"
+];
 
 export function canonicalizeRfc8785(val) {
   if (val === null || typeof val !== "object") {
@@ -39,7 +45,7 @@ export function resolveExpedienteId(explicitId, env = {}) {
 }
 
 export async function sealForensicBatch(
-  { tenantId, evidences = [], enable2of3Custody = true, expedienteId = null },
+  { tenantId, evidences = [], enable2of3Custody = true, expedienteId = null, legalGovernance = null },
   env = {},
   options = {}
 ) {
@@ -48,7 +54,12 @@ export async function sealForensicBatch(
   const batchId = `BATCH-${cleanTenant}-${Date.now()}`;
   const createdAt = new Date().toISOString();
 
-  const merkle = await buildMerkleBatch(evidences);
+  const scopedEvidences = (Array.isArray(evidences) ? evidences : []).map((ev) => ({
+    ...ev,
+    tenant_id: normalizeTenant(ev?.tenant_id || ev?.tenant || cleanTenant)
+  }));
+
+  const merkle = await buildMerkleBatch(scopedEvidences);
 
   const timestampSeal = await timestampMerkleRoot(
     {
@@ -64,11 +75,22 @@ export async function sealForensicBatch(
   const proofsByEvidenceId = {};
   for (const leaf of merkle.leaves) {
     proofsByEvidenceId[leaf.evidenceId] = {
+      tenantId: cleanTenant,
       leafHash: leaf.leafHash,
       proof: leaf.proof,
       merkleRoot: merkle.merkleRoot
     };
   }
+
+  const governanceSummary = legalGovernance && typeof legalGovernance === "object"
+    ? { ...legalGovernance, tenantId: cleanTenant }
+    : {
+        tenantId: cleanTenant,
+        aiIsResponsibleSubject: false,
+        responsibilityChain: DEFAULT_RESPONSIBILITY_CHAIN,
+        hitlRequired: true,
+        hitlStatus: "PENDING_HUMAN_VERIFICATION"
+      };
 
   let custody2of3 = null;
   if (enable2of3Custody) {
@@ -79,6 +101,7 @@ export async function sealForensicBatch(
       canonicalization: "RFC 8785 (JCS)",
       merkleRoot: merkle.merkleRoot,
       leafCount: merkle.leafCount,
+      legalGovernance: governanceSummary,
       timestampSeal,
       createdAt
     };
@@ -89,6 +112,7 @@ export async function sealForensicBatch(
     });
 
     custody2of3 = {
+      tenantId: cleanTenant,
       algorithm: encrypted.algorithm,
       threshold: encrypted.custody.threshold,
       totalShares: encrypted.custody.totalShares,
@@ -107,6 +131,7 @@ export async function sealForensicBatch(
     createdAt,
     leafCount: merkle.leafCount,
     merkleRoot: merkle.merkleRoot,
+    legalGovernance: governanceSummary,
     timestampSeal,
     isQualifiedEidas: Boolean(timestampSeal?.isQualifiedEidas),
     assuranceLevel: timestampSeal?.assuranceLevel || "LOCAL_INTEGRITY",
@@ -116,12 +141,13 @@ export async function sealForensicBatch(
 }
 
 export async function verifyEvidenceInclusion(
-  { leafHash, proof = [], merkleRoot, expedienteId = null },
+  { tenantId = null, leafHash, proof = [], merkleRoot, expedienteId = null },
   env = {}
 ) {
   const valid = await verifyMerkleProof(leafHash, proof, merkleRoot);
   return {
     verified: valid,
+    tenantId: tenantId ? normalizeTenant(tenantId) : null,
     expedienteId: resolveExpedienteId(expedienteId, env),
     merkleRoot: String(merkleRoot || "").trim().toLowerCase(),
     leafHash: String(leafHash || "").trim().toLowerCase(),
@@ -129,7 +155,7 @@ export async function verifyEvidenceInclusion(
   };
 }
 
-export async function unlockBatchManifest2of3(custody2of3, providedShares = []) {
+export async function unlockBatchManifest2of3(custody2of3, providedShares = [], expectedTenantId = null) {
   if (!custody2of3?.ivHex || !custody2of3?.ciphertextHex) {
     throw new Error("El paquete de custodia 2-de-3 está incompleto");
   }
@@ -140,7 +166,15 @@ export async function unlockBatchManifest2of3(custody2of3, providedShares = []) 
     },
     providedShares
   );
-  return JSON.parse(plainJson);
+  const parsed = JSON.parse(plainJson);
+  if (expectedTenantId) {
+    const cleanExpected = normalizeTenant(expectedTenantId);
+    const parsedTenant = normalizeTenant(parsed?.tenantId || custody2of3?.tenantId || "");
+    if (parsedTenant && parsedTenant !== cleanExpected) {
+      throw new Error(`TENANT_MISMATCH: El lote pertenece a ${parsedTenant}, no a ${cleanExpected}`);
+    }
+  }
+  return parsed;
 }
 
 export default {

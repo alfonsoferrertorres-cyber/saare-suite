@@ -1,5 +1,6 @@
-// governanceTemplatesEngine.js
+// saare-console/src/services/governanceTemplatesEngine.js — Generador de plantillas GRC acotado por tenant
 import { SAARE_CONFIG } from '../config/saareState';
+import { sanitizeTenantCode, isValidTenantCode } from './apiService';
 
 export function generateVirginizedGovernancePackage({
   tenantId = '',
@@ -9,23 +10,32 @@ export function generateVirginizedGovernancePackage({
   customFilters = [],
   metrics = {}
 } = {}) {
+  const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
   const timestamp = new Date().toISOString();
-  const safeEvidences = Array.isArray(evidences) ? evidences : [];
+
+  const scopedEvidences = Array.isArray(evidences)
+    ? evidences.filter((e) => {
+        if (!e || typeof e !== 'object') return false;
+        if (!cleanTenant) return false;
+        const rawEvTenant = e.tenantId || e.tenant || e.tenant_id || e.raw?.tenant_id || e.raw?.tenant || '';
+        return sanitizeTenantCode(rawEvTenant) === cleanTenant;
+      })
+    : [];
+
   const safeCustomFilters = Array.isArray(customFilters) ? customFilters : [];
 
-  const deniedEvidences = safeEvidences.filter(
+  const deniedEvidences = scopedEvidences.filter(
     (e) =>
-      e &&
-      (e.decision === 'DENY' ||
-        e.verdict === 'RECHAZADO' ||
-        e.verdict === 'REJECTED' ||
-        e.final_decision === 'DENY')
+      e.decision === 'DENY' ||
+      e.verdict === 'RECHAZADO' ||
+      e.verdict === 'REJECTED' ||
+      e.final_decision === 'DENY'
   );
 
   const sampleMerkle =
-    safeEvidences[0]?.merkleRoot ||
-    safeEvidences[0]?.merkle_root ||
-    safeEvidences[0]?.proofBundle?.payloadHash ||
+    scopedEvidences[0]?.merkleRoot ||
+    scopedEvidences[0]?.merkle_root ||
+    scopedEvidences[0]?.proofBundle?.payloadHash ||
     '';
 
   const trustAnchor = SAARE_CONFIG?.TRUST_ANCHOR || '';
@@ -37,7 +47,7 @@ export function generateVirginizedGovernancePackage({
       generator: 'S.A.A.R.E. Governance Engine',
       trustAnchor,
       safeCreativeId,
-      tenantId,
+      tenantId: cleanTenant,
       operatorEmail: userEmail,
       operatorRole: userRole,
       generatedAt: timestamp
@@ -46,7 +56,7 @@ export function generateVirginizedGovernancePackage({
       title: 'INFORME DE GESTIÓN DE RIESGOS TECNOLÓGICOS Y RESILIENCIA OPERATIVA',
       framework: 'EU Regulation 2022/2554 (DORA) / ISO/IEC 27001:2022',
       executiveSummary: {
-        totalAuditedPrompts: safeEvidences.length,
+        totalAuditedPrompts: scopedEvidences.length,
         threatsInterceptedExAnte: deniedEvidences.length,
         residualRiskLevel: metrics.residualRiskLevel || 'N/A'
       },
@@ -79,7 +89,7 @@ export function generateVirginizedGovernancePackage({
       modelInventory: {
         nodeType: 'PEP L7 Gateway',
         activePolicyRules: activeRulesCount,
-        inspectedTraceCount: safeEvidences.length
+        inspectedTraceCount: scopedEvidences.length
       },
       representativenessMetrics: {
         disparateImpactRatio: metrics.disparateImpactRatio || 'N/A',

@@ -1,5 +1,5 @@
 // saare-console/src/features/governance/GovernanceView.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
 import { apiService, saareFetch, sanitizeTenantCode } from '../../services/apiService';
 import {
@@ -28,6 +28,27 @@ const GOV_PALETTE = {
   denyBg: '#F3E4E2',
   denyText: '#6B211B',
   denyBorder: '#B87A74'
+};
+
+const LEGAL_RESPONSIBILITY_CHAIN = [
+  'ABOGADO_PROFESIONAL',
+  'DESPACHO_EMPRESA',
+  'PROVEEDOR_DESARROLLADOR',
+  'CLIENTE_USUARIO'
+];
+
+const LEGAL_PRECEDENTS_REFERENCE = [
+  'MATA_V_AVIANCA_2023',
+  'PARK_V_KIM_2024',
+  'MOFFATT_V_AIR_CANADA_2024'
+];
+
+const DEFAULT_HITL_CHECKLIST = {
+  officialSourceVerified: false,
+  citationLiteralTextVerified: false,
+  jurisdictionValidityDateChecked: false,
+  confidentialDataProtected: true,
+  humanFinalSignOff: false
 };
 
 const CCN_STIC_863_BLOCKS = [
@@ -159,7 +180,7 @@ export default function GovernanceView({
   onOpenSubsidiesHub,
   SoaCompilerSlot = null
 }) {
-  const { tenantId, can, pushActivity } = useConsole();
+  const { tenantId, user, can, pushActivity } = useConsole();
 
   const [busyKey, setBusyKey] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -167,13 +188,45 @@ export default function GovernanceView({
   const [lastArtifact, setLastArtifact] = useState(null);
   const [localRuleForm, setLocalRuleForm] = useState({ name: '', pattern: '' });
 
-  const activeRuleForm = externalRuleForm || localRuleForm;
-  const updateRuleForm = externalSetRuleForm || setLocalRuleForm;
-
   const cleanTenant = sanitizeTenantCode(tenantId || '');
   const tenantLabel = cleanTenant || 'Sin asignar';
   const fileTenantSlug = cleanTenant || 'CONTEXTO';
   const canManageRules = can(CONSOLE_ACTIONS.TOGGLE_TENANT_RULES);
+
+  const [hitlChecklist, setHitlChecklist] = useState(DEFAULT_HITL_CHECKLIST);
+  const [hitlReviewer, setHitlReviewer] = useState(user?.email || '');
+  const [hitlStatus, setHitlStatus] = useState('PENDING_HUMAN_VERIFICATION');
+
+  useEffect(() => {
+    setHitlChecklist(DEFAULT_HITL_CHECKLIST);
+    setHitlStatus('PENDING_HUMAN_VERIFICATION');
+    if (user?.email) {
+      setHitlReviewer((prev) => prev || user.email);
+    }
+  }, [cleanTenant, user?.email]);
+
+  const activeRuleForm = externalRuleForm || localRuleForm;
+  const updateRuleForm = externalSetRuleForm || setLocalRuleForm;
+
+  const allChecksVerified = useMemo(() => {
+    return Object.values(hitlChecklist).every(Boolean);
+  }, [hitlChecklist]);
+
+  const legalGovernanceSnapshot = useMemo(() => {
+    return {
+      tenantId: cleanTenant || null,
+      aiIsResponsibleSubject: false,
+      responsibilityChain: LEGAL_RESPONSIBILITY_CHAIN,
+      precedentsReference: LEGAL_PRECEDENTS_REFERENCE,
+      hitlRequired: true,
+      hitlStatus,
+      hitlChecklist,
+      verifiedBy: hitlReviewer ? hitlReviewer.trim() : null,
+      verifiedAt: hitlStatus === 'HUMAN_VERIFIED' ? new Date().toISOString() : null,
+      governancePrinciple:
+        'La IA genera propuestas y no es sujeto responsable por sí sola; la verificación en fuente oficial, vigencia/jurisdicción y firma final corresponden al responsable humano o entidad del tenant.'
+    };
+  }, [cleanTenant, hitlChecklist, hitlReviewer, hitlStatus]);
 
   const docCounts = useMemo(() => {
     return GOVERNANCE_ITEMS.reduce(
@@ -190,6 +243,41 @@ export default function GovernanceView({
   const setFeedback = (msg, tone = 'info') => {
     setStatusMessage(msg);
     setStatusTone(tone);
+  };
+
+  const toggleHitlCheck = (fieldKey) => {
+    setHitlChecklist((prev) => {
+      const next = { ...prev, [fieldKey]: !prev[fieldKey] };
+      if (hitlStatus === 'HUMAN_VERIFIED' && !Object.values(next).every(Boolean)) {
+        setHitlStatus('PENDING_HUMAN_VERIFICATION');
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmHumanVerification = () => {
+    const reviewer = String(hitlReviewer || user?.email || '').trim();
+    if (!reviewer) {
+      setFeedback('Indica el responsable humano (email o identidad) que valida el control HITL.', 'error');
+      return;
+    }
+    if (!allChecksVerified) {
+      setFeedback(
+        'Completa los 5 controles HITL (fuente oficial, cita literal, vigencia/jurisdicción, confidencialidad y firma humana) antes de validar.',
+        'error'
+      );
+      return;
+    }
+    setHitlReviewer(reviewer);
+    setHitlStatus('HUMAN_VERIFIED');
+    const msg = `Control HITL validado por [${reviewer}] para el tenant [${tenantLabel}].`;
+    setFeedback(msg, 'success');
+    pushActivity({
+      module: 'GOVERNANCE',
+      action: 'HITL_HUMAN_VERIFIED',
+      status: EXECUTION_STATUS.VERIFIED,
+      summary: msg
+    });
   };
 
   const executeGovernanceItem = async (item) => {
@@ -226,6 +314,7 @@ export default function GovernanceView({
             title: item.title,
             filename: `dossier-iso42001-${fileTenantSlug.toLowerCase()}.json`,
             documentState: item.documentState,
+            hitlStatus,
             generatedAt: new Date().toISOString()
           });
           setFeedback(summaryMsg, 'success');
@@ -248,6 +337,7 @@ export default function GovernanceView({
           tenantId: cleanTenant || null,
           generatedAt: new Date().toISOString(),
           documentState: item.documentState,
+          legalGovernance: legalGovernanceSnapshot,
           certificationDisclaimer:
             'Documento de evaluación/gestión interna; no constituye certificación acreditada.',
           data: raw
@@ -263,6 +353,7 @@ export default function GovernanceView({
           tenantId: cleanTenant || null,
           generatedAt: new Date().toISOString(),
           documentState: item.documentState,
+          legalGovernance: legalGovernanceSnapshot,
           certificationDisclaimer:
             'Plantillas de trabajo GRC; no sustituyen auditoría ni certificación externa acreditada.',
           templatesCount: 4,
@@ -275,7 +366,8 @@ export default function GovernanceView({
           overrideTenant: cleanTenant || undefined,
           body: JSON.stringify({
             grantType: 'KIT_CONSULTING',
-            documentType: 'ALL'
+            documentType: 'ALL',
+            legalGovernance: legalGovernanceSnapshot
           })
         });
         const raw = await readJsonOrThrow(res, 'dossier de subvenciones');
@@ -283,6 +375,7 @@ export default function GovernanceView({
           tenantId: cleanTenant || null,
           generatedAt: new Date().toISOString(),
           documentState: item.documentState,
+          legalGovernance: legalGovernanceSnapshot,
           data: raw
         };
         filename = `dossier_subvenciones_${fileTenantSlug}.json`;
@@ -299,6 +392,7 @@ export default function GovernanceView({
           tenantId: cleanTenant || null,
           generatedAt: new Date().toISOString(),
           documentState: item.documentState,
+          legalGovernance: legalGovernanceSnapshot,
           certificationDisclaimer:
             'Informe técnico generado por la consola; no equivale a dictamen o certificación acreditada.',
           nodeStatus,
@@ -317,6 +411,7 @@ export default function GovernanceView({
           tenantId: cleanTenant || null,
           generatedAt: new Date().toISOString(),
           documentState: item.documentState,
+          legalGovernance: legalGovernanceSnapshot,
           data: raw
         };
         filename = `manifiesto_tecnico_${fileTenantSlug}.json`;
@@ -327,6 +422,7 @@ export default function GovernanceView({
         title: item.title,
         filename,
         documentState: item.documentState,
+        hitlStatus,
         generatedAt: new Date().toISOString()
       });
       setFeedback(summaryMsg, 'success');
@@ -449,6 +545,22 @@ export default function GovernanceView({
         </div>
 
         <div style={cardStyle}>
+          <span style={labelStyle}>Control humano (HITL)</span>
+          <strong
+            className="saare-mono"
+            style={{
+              fontSize: '0.95rem',
+              color: hitlStatus === 'HUMAN_VERIFIED' ? GOV_PALETTE.allowText : GOV_PALETTE.denyText
+            }}
+          >
+            {hitlStatus}
+          </strong>
+          <span style={{ fontSize: '0.72rem', color: GOV_PALETTE.textSecondary }}>
+            IA no es sujeto responsable · Tenant: {tenantLabel}
+          </span>
+        </div>
+
+        <div style={cardStyle}>
           <span style={labelStyle}>Contexto normativo</span>
           <strong
             className="saare-mono"
@@ -476,6 +588,178 @@ export default function GovernanceView({
           <span style={{ fontSize: '0.72rem', color: GOV_PALETTE.textSecondary }}>
             {docCounts.draft} borrador · {docCounts.reviewed} revisado · {docCounts.approved} aprobado
           </span>
+        </div>
+      </section>
+
+      <section aria-label="Cadena de responsabilidad jurídica y control HITL" style={cardStyle}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <span style={labelStyle}>Cadena de responsabilidad jurídica, precedentes y control HITL</span>
+          <span className="saare-mono" style={{ fontSize: '0.68rem', color: GOV_PALETTE.textMuted }}>
+            Precedentes: {LEGAL_PRECEDENTS_REFERENCE.join(' · ')}
+          </span>
+        </div>
+
+        <p style={{ margin: 0, fontSize: '0.74rem', color: GOV_PALETTE.textSecondary, lineHeight: 1.45 }}>
+          <strong style={{ color: GOV_PALETTE.textPrimary }}>Principio vinculante:</strong> la IA propone
+          borradores o análisis y <strong>no es sujeto responsable por sí sola</strong>; la verificación en
+          fuente oficial, literalidad, vigencia/jurisdicción y firma final recaen en la cadena de
+          responsabilidad del <em>tenant</em> ({LEGAL_RESPONSIBILITY_CHAIN.join(' -> ')}).
+        </p>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+            gap: '8px'
+          }}
+        >
+          <label
+            style={{
+              background: GOV_PALETTE.insetBg,
+              border: `1px solid ${GOV_PALETTE.border}`,
+              borderRadius: '6px',
+              padding: '8px 10px',
+              fontSize: '0.72rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              cursor: 'pointer'
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={hitlChecklist.officialSourceVerified}
+              onChange={() => toggleHitlCheck('officialSourceVerified')}
+            />
+            <span>Fuente oficial verificada</span>
+          </label>
+
+          <label
+            style={{
+              background: GOV_PALETTE.insetBg,
+              border: `1px solid ${GOV_PALETTE.border}`,
+              borderRadius: '6px',
+              padding: '8px 10px',
+              fontSize: '0.72rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              cursor: 'pointer'
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={hitlChecklist.citationLiteralTextVerified}
+              onChange={() => toggleHitlCheck('citationLiteralTextVerified')}
+            />
+            <span>Cita y texto literal cotejados</span>
+          </label>
+
+          <label
+            style={{
+              background: GOV_PALETTE.insetBg,
+              border: `1px solid ${GOV_PALETTE.border}`,
+              borderRadius: '6px',
+              padding: '8px 10px',
+              fontSize: '0.72rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              cursor: 'pointer'
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={hitlChecklist.jurisdictionValidityDateChecked}
+              onChange={() => toggleHitlCheck('jurisdictionValidityDateChecked')}
+            />
+            <span>Jurisdicción y vigencia comprobadas</span>
+          </label>
+
+          <label
+            style={{
+              background: GOV_PALETTE.insetBg,
+              border: `1px solid ${GOV_PALETTE.border}`,
+              borderRadius: '6px',
+              padding: '8px 10px',
+              fontSize: '0.72rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              cursor: 'pointer'
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={hitlChecklist.confidentialDataProtected}
+              onChange={() => toggleHitlCheck('confidentialDataProtected')}
+            />
+            <span>Confidencialidad y secreto protegidos</span>
+          </label>
+
+          <label
+            style={{
+              background: GOV_PALETTE.insetBg,
+              border: `1px solid ${GOV_PALETTE.border}`,
+              borderRadius: '6px',
+              padding: '8px 10px',
+              fontSize: '0.72rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              cursor: 'pointer'
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={hitlChecklist.humanFinalSignOff}
+              onChange={() => toggleHitlCheck('humanFinalSignOff')}
+            />
+            <span>Conformidad humana final (HITL)</span>
+          </label>
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            type="text"
+            value={hitlReviewer}
+            onChange={(e) => setHitlReviewer(e.target.value)}
+            placeholder="Responsable humano verificador (ej: letrado@despacho.es)"
+            style={{
+              padding: '7px 10px',
+              borderRadius: '6px',
+              background: GOV_PALETTE.insetBg,
+              color: GOV_PALETTE.textPrimary,
+              border: `1px solid ${GOV_PALETTE.border}`,
+              fontSize: '0.74rem',
+              minWidth: '240px',
+              flex: 1
+            }}
+          />
+          <button
+            type="button"
+            onClick={handleConfirmHumanVerification}
+            style={{
+              padding: '7px 14px',
+              borderRadius: '6px',
+              background: GOV_PALETTE.primaryBtnBg,
+              color: GOV_PALETTE.primaryBtnText,
+              border: `1px solid ${GOV_PALETTE.charcoal}`,
+              fontSize: '0.73rem',
+              fontWeight: '800',
+              cursor: 'pointer'
+            }}
+          >
+            Registrar validación HITL
+          </button>
         </div>
       </section>
 
@@ -689,7 +973,8 @@ export default function GovernanceView({
             <strong className="saare-mono" style={{ color: GOV_PALETTE.textPrimary }}>
               {lastArtifact.filename}
             </strong>{' '}
-            · Estado: <strong>{lastArtifact.documentState}</strong>
+            · Estado: <strong>{lastArtifact.documentState}</strong> · HITL:{' '}
+            <strong>{lastArtifact.hitlStatus}</strong>
           </span>
           <span className="saare-mono" style={{ color: GOV_PALETTE.textMuted, fontSize: '0.7rem' }}>
             {lastArtifact.generatedAt}

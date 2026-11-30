@@ -1,0 +1,60 @@
+{
+  "standard": "SGP_1.0",
+  "governanceVersion": "10.0.5",
+  "jurisdiction": "ES_EU",
+  "legalGovernance": {
+    "aiIsResponsibleSubject": false,
+    "hitlRequiredByDefault": true,
+    "responsibilityChain": [
+      "ABOGADO_PROFESIONAL",
+      "DESPACHO_EMPRESA",
+      "PROVEEDOR_DESARROLLADOR",
+      "CLIENTE_USUARIO"
+    ],
+    "hitlChecklist": [
+      "officialSourceVerified",
+      "citationLiteralTextVerified",
+      "jurisdictionValidityDateChecked",
+      "confidentialDataProtected",
+      "humanFinalSignOff"
+    ],
+    "precedentsReference": [
+      "MATA_V_AVIANCA_2023",
+      "PARK_V_KIM_2024",
+      "MOFFATT_V_AIR_CANADA_2024"
+    ]
+  },
+  "frameworks": [
+    {
+      "id": "ISO_42001",
+      "name": "ISO/IEC 42001 (AIMS)",
+      "controls": [
+        "ISO42001-DLP-DNI-NIE",
+        "ISO42001-DLP-IBAN",
+        "ISO42001-DLP-EMAIL",
+        "ISO42001-SEC-INJECTION",
+        "ISO42001-HITL-HUMAN-OVERSIGHT"
+      ]
+    },
+    {
+      "id": "CCN_STIC_863",
+      "name": "CCN-STIC 863 (ENS)",
+      "controls": [
+        "PEP_FAIL_CLOSED",
+        "EX_ANTE_RAM_SANITIZATION",
+        "MERKLE_BATCH_CUSTODY",
+        "HITL_HOTL_SUPERVISION_CONTROL"
+      ]
+    },
+    {
+      "id": "RGPD_AI_ACT_DORA",
+      "name": "RGPD / EU AI Act / DORA",
+      "controls": [
+        "TENANT_ISOLATION_STRICT",
+        "HASH_CHAINED_AUDIT_TRAIL",
+        "RFC3161_TIMESTAMP_SEALING",
+        "HUMAN_RESPONSIBILITY_ATTRIBUTION"
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 // saare-console/src/features/evidence/EvidenceView.jsx
 import React, { useState, useMemo, useEffect } from 'react';
-import { useConsole } from '../../context/ConsoleContext';
+import { useConsole, normalizeConsoleTenantId } from '../../context/ConsoleContext';
 import { sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS } from '../../domain/contracts';
 
@@ -25,6 +25,15 @@ const EVIDENCE_PALETTE = {
   denyBorder: '#B87A74',
   neutralBadgeBg: '#ECEAE4'
 };
+
+function cleanTenantValue(val) {
+  const raw = String(val || '').trim();
+  if (!raw) return '';
+  if (typeof sanitizeTenantCode === 'function') {
+    return sanitizeTenantCode(raw);
+  }
+  return normalizeConsoleTenantId(raw);
+}
 
 function extractEvidenceHash(ev) {
   if (!ev) return '';
@@ -78,15 +87,29 @@ export default function EvidenceView({
   const [showRawJson, setShowRawJson] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
 
-  const cleanTenant = sanitizeTenantCode(tenantId || '');
+  const cleanTenant = cleanTenantValue(tenantId || '');
   const canVerify = can(CONSOLE_ACTIONS.VERIFY_SIGNATURE) || can(CONSOLE_ACTIONS.SYNC_VAULT);
+
+  const scopedBatch = useMemo(() => {
+    if (!forensicBatch || !cleanTenant) return null;
+    const batchTenant = cleanTenantValue(
+      forensicBatch?.tenant || forensicBatch?.tenantId || forensicBatch?.tenant_id || ''
+    );
+    if (batchTenant && batchTenant !== cleanTenant) {
+      return null;
+    }
+    return forensicBatch;
+  }, [forensicBatch, cleanTenant]);
 
   const scopedEvidences = useMemo(() => {
     const list = Array.isArray(evidences) ? evidences : [];
     if (!cleanTenant) return [];
     return list.filter((item) => {
-      const itemTenant = sanitizeTenantCode(item?.tenant || item?.tenant_id || cleanTenant);
-      return !itemTenant || itemTenant === cleanTenant;
+      const itemTenant = cleanTenantValue(
+        item?.tenant || item?.tenantId || item?.tenant_id || item?.rawJson?.tenant_id || ''
+      );
+      if (!itemTenant) return false;
+      return itemTenant === cleanTenant;
     });
   }, [evidences, cleanTenant]);
 
@@ -118,7 +141,10 @@ export default function EvidenceView({
     setSelectedId('');
     setShowRawJson(false);
     setCopiedHash(false);
-  }, [cleanTenant]);
+    if (typeof onSelectEvidence === 'function') {
+      onSelectEvidence(null);
+    }
+  }, [cleanTenant, onSelectEvidence]);
 
   useEffect(() => {
     if (selectedId && !filteredEvidences.some((ev) => ev.id === selectedId)) {
@@ -132,16 +158,22 @@ export default function EvidenceView({
       scopedEvidences.filter((ev) => String(ev?.decision || '').toUpperCase() === 'DENY').length,
     [scopedEvidences]
   );
-  const allowedCount = Math.max(0, scopedEvidences.length - deniedCount);
 
-  const verifiedCount = useMemo(
+  const allowedCount = useMemo(
     () =>
-      Object.values(inclusionStatusByEvidence || {}).filter((status) => status === 'VERIFIED')
-        .length,
-    [inclusionStatusByEvidence]
+      scopedEvidences.filter((ev) => String(ev?.decision || '').toUpperCase() === 'ALLOW').length,
+    [scopedEvidences]
   );
 
-  const hasBatch = Boolean(forensicBatch?.batchId || forensicBatch?.merkleRoot);
+  const verifiedCount = useMemo(() => {
+    const scopedIds = new Set(scopedEvidences.map((ev) => ev.id));
+    return Object.entries(inclusionStatusByEvidence || {}).filter(
+      ([id, status]) => scopedIds.has(id) && status === 'VERIFIED'
+    ).length;
+  }, [inclusionStatusByEvidence, scopedEvidences]);
+
+  const hasBatch = Boolean(scopedBatch?.batchId || scopedBatch?.merkleRoot);
+  const canSealBatch = Boolean(cleanTenant) && scopedEvidences.length > 0 && !isSealingBatch;
 
   const selectedEvidence = useMemo(
     () => filteredEvidences.find((ev) => ev.id === selectedId) || null,
@@ -276,7 +308,7 @@ export default function EvidenceView({
             className="saare-mono"
             style={{ fontSize: '1.05rem', color: EVIDENCE_PALETTE.textPrimary }}
           >
-            {hasBatch ? forensicBatch.batchId : 'SIN_LOTE'}
+            {hasBatch ? scopedBatch.batchId : 'SIN_LOTE'}
           </strong>
           <span
             className="saare-mono"
@@ -288,8 +320,8 @@ export default function EvidenceView({
               whiteSpace: 'nowrap'
             }}
           >
-            {forensicBatch?.merkleRoot
-              ? `Raíz: ${forensicBatch.merkleRoot}`
+            {scopedBatch?.merkleRoot
+              ? `Raíz: ${scopedBatch.merkleRoot}`
               : 'Sin lote consolidado aún (pendiente de sellado)'}
           </span>
         </div>
@@ -304,20 +336,20 @@ export default function EvidenceView({
                 borderRadius: '999px',
                 fontSize: '0.76rem',
                 fontWeight: '800',
-                background: forensicBatch?.timestampSeal?.status
+                background: scopedBatch?.timestampSeal?.status
                   ? EVIDENCE_PALETTE.allowBg
                   : EVIDENCE_PALETTE.neutralBadgeBg,
-                color: forensicBatch?.timestampSeal?.status
+                color: scopedBatch?.timestampSeal?.status
                   ? EVIDENCE_PALETTE.allowText
                   : EVIDENCE_PALETTE.textSecondary,
                 border: `1px solid ${
-                  forensicBatch?.timestampSeal?.status
+                  scopedBatch?.timestampSeal?.status
                     ? EVIDENCE_PALETTE.allowBorder
                     : EVIDENCE_PALETTE.border
                 }`
               }}
             >
-              {forensicBatch?.timestampSeal?.status || forensicBatch?.assuranceLevel || 'PENDIENTE'}
+              {scopedBatch?.timestampSeal?.status || scopedBatch?.assuranceLevel || 'PENDIENTE'}
             </span>
           </span>
           <span style={{ fontSize: '0.72rem', color: EVIDENCE_PALETTE.textSecondary }}>
@@ -380,23 +412,23 @@ export default function EvidenceView({
             {typeof onSealForensicBatch === 'function' && (
               <button
                 type="button"
-                disabled={isSealingBatch || !cleanTenant}
-                onClick={onSealForensicBatch}
+                disabled={!canSealBatch}
+                onClick={() => onSealForensicBatch(cleanTenant)}
                 style={{
                   padding: '7px 14px',
                   borderRadius: '6px',
-                  background: !cleanTenant
+                  background: !canSealBatch
                     ? EVIDENCE_PALETTE.mutedBg
                     : EVIDENCE_PALETTE.primaryBtnBg,
-                  color: !cleanTenant
+                  color: !canSealBatch
                     ? EVIDENCE_PALETTE.textMuted
                     : EVIDENCE_PALETTE.primaryBtnText,
                   border: `1px solid ${
-                    !cleanTenant ? EVIDENCE_PALETTE.border : EVIDENCE_PALETTE.charcoal
+                    !canSealBatch ? EVIDENCE_PALETTE.border : EVIDENCE_PALETTE.charcoal
                   }`,
                   fontSize: '0.73rem',
                   fontWeight: '800',
-                  cursor: isSealingBatch ? 'wait' : !cleanTenant ? 'not-allowed' : 'pointer',
+                  cursor: isSealingBatch ? 'wait' : !canSealBatch ? 'not-allowed' : 'pointer',
                   whiteSpace: 'nowrap'
                 }}
               >
@@ -404,13 +436,13 @@ export default function EvidenceView({
               </button>
             )}
 
-            {forensicBatch && typeof onDownloadForensicBatchBundle === 'function' && (
+            {scopedBatch && typeof onDownloadForensicBatchBundle === 'function' && (
               <button type="button" onClick={onDownloadForensicBatchBundle} style={secondaryBtnStyle}>
                 Descargar lote JSON
               </button>
             )}
 
-            {forensicBatch?.timestampSeal?.tsrBase64 && typeof onDownloadTsaToken === 'function' && (
+            {scopedBatch?.timestampSeal?.tsrBase64 && typeof onDownloadTsaToken === 'function' && (
               <button type="button" onClick={onDownloadTsaToken} style={secondaryBtnStyle}>
                 Descargar sello (.tsr)
               </button>
@@ -468,7 +500,9 @@ export default function EvidenceView({
 
         {filteredEvidences.length === 0 ? (
           <div style={{ fontSize: '0.76rem', color: EVIDENCE_PALETTE.textSecondary, padding: '8px 0' }}>
-            No hay evidencias que coincidan con el filtro actual.
+            {!cleanTenant
+              ? 'Selecciona un tenant activo para consultar las evidencias.'
+              : 'No hay evidencias que coincidan con el filtro actual.'}
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>

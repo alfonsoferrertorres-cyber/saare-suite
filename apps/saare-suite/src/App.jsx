@@ -61,43 +61,86 @@ export default function App() {
   const [selectedPlan, setSelectedPlan] = useState('SANDBOX_FREE');
 
   const getConsoleBaseUrl = () => {
-    const isLocal = typeof window !== 'undefined' && (
-      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-    );
+    const isLocal =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
     const defaultConsoleUrl = isLocal
       ? 'http://127.0.0.1:5173'
-      : (window.location.hostname.includes('pages.dev')
-          ? 'https://saare-console.pages.dev'
-          : 'https://console.saare.es');
+      : window.location.hostname.includes('pages.dev')
+        ? 'https://saare-console.pages.dev'
+        : 'https://console.saare.es';
 
     return (import.meta.env.VITE_CONSOLE_URL || defaultConsoleUrl).replace(/\/$/, '');
   };
 
-  const handleNavigateToConsole = (planKey = 'LOGIN') => {
+  const handleNavigateToConsole = (planKey = 'LOGIN', sessionOverrides = null) => {
     const consoleUrl = getConsoleBaseUrl();
+    const activeTenant =
+      sessionOverrides?.tenantId ||
+      sessionOverrides?.tenantName ||
+      localStorage.getItem('saare_tenant_domain') ||
+      localStorage.getItem('saare_tenant') ||
+      '';
+    const activeRole =
+      sessionOverrides?.role ||
+      localStorage.getItem('saare_user_role') ||
+      'CISO_ADMIN';
+    const activeEmail =
+      sessionOverrides?.email ||
+      localStorage.getItem('saare_user_email') ||
+      '';
+
+    if (activeTenant) {
+      localStorage.setItem('saare_tenant_domain', activeTenant);
+      localStorage.setItem('saare_tenant', activeTenant);
+      sessionStorage.setItem('saare_tenant_domain', activeTenant);
+      sessionStorage.setItem('saare_tenant', activeTenant);
+    }
+    if (activeRole) {
+      localStorage.setItem('saare_user_role', activeRole);
+      sessionStorage.setItem('saare_user_role', activeRole);
+    }
+    if (activeEmail) {
+      localStorage.setItem('saare_user_email', activeEmail);
+      sessionStorage.setItem('saare_user_email', activeEmail);
+    }
 
     if (planKey === 'LOGIN') {
-      window.location.href = `${consoleUrl}/`;
+      const params = new URLSearchParams();
+      if (activeTenant) params.set('tenant', activeTenant);
+      if (activeRole) params.set('role', activeRole);
+      const query = params.toString();
+      window.location.href = query ? `${consoleUrl}/?${query}` : `${consoleUrl}/`;
       return;
     }
 
     if (planKey === 'SANDBOX_FREE' || planKey === 'DISCOVER_FREE') {
       localStorage.setItem('saare_user_plan', 'SANDBOX_FREE');
-      localStorage.setItem('saare_user_role', 'CISO_ADMIN');
-      window.location.href = `${consoleUrl}/?mode=sandbox&plan=SANDBOX_FREE&source=saare_suite`;
+      const params = new URLSearchParams({
+        mode: 'sandbox',
+        plan: 'SANDBOX_FREE',
+        source: 'saare_suite',
+        ...(activeTenant ? { tenant: activeTenant } : {}),
+        ...(activeRole ? { role: activeRole } : {})
+      });
+      window.location.href = `${consoleUrl}/?${params.toString()}`;
       return;
     }
 
     const planConfigMap = {
-      STARTER_199: { role: 'CISO_ADMIN', tenant: 'ENTERPRISE_STARTER' },
-      COMPLIANCE_249: { role: 'CISO_ADMIN', tenant: 'ENTERPRISE_COMPLIANCE' },
-      PROFESSIONAL_649: { role: 'CISO_ADMIN', tenant: 'ENTERPRISE_PRO' },
-      ENTERPRISE_1990: { role: 'CISO_ADMIN', tenant: 'ENTERPRISE_CORE' },
-      ENTERPRISE_1500: { role: 'CISO_ADMIN', tenant: 'ENTERPRISE_CORE' }
+      STARTER_199: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_STARTER' },
+      COMPLIANCE_249: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_COMPLIANCE' },
+      PROFESSIONAL_649: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_PRO' },
+      ENTERPRISE_1990: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_CORE' },
+      ENTERPRISE_1500: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_CORE' }
     };
 
-    const targetConfig = planConfigMap[planKey] || { role: 'CISO_ADMIN', tenant: 'ENTERPRISE_PRO' };
+    const targetConfig = planConfigMap[planKey] || {
+      role: activeRole || 'CISO_ADMIN',
+      tenant: activeTenant || 'ENTERPRISE_PRO'
+    };
+
     const queryParams = new URLSearchParams({
       plan: planKey,
       tenant: targetConfig.tenant,
@@ -150,7 +193,7 @@ export default function App() {
     return (
       <Login
         initialPlan={selectedPlan}
-        onLoginSuccess={() => handleNavigateToConsole('LOGIN')}
+        onLoginSuccess={(sessionUser) => handleNavigateToConsole('LOGIN', sessionUser)}
         onBack={handleBackToLanding}
       />
     );

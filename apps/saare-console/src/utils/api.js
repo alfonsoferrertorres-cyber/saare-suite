@@ -1,5 +1,6 @@
-// saare-console/src/utils/api.js
+// saare-console/src/utils/api.js — Puente unificado multitenant alineado con apiService
 import { SAARE_CONFIG } from '../config/saareState';
+import { sanitizeTenantCode, isValidTenantCode } from '../services/apiService';
 
 const rawHost =
   SAARE_CONFIG?.CONTROL_PLANE_URL ||
@@ -23,9 +24,9 @@ const readStorageValue = (keys = []) => {
   for (const key of keys) {
     try {
       const fromSession = window.sessionStorage?.getItem(key);
-      if (fromSession) return fromSession;
+      if (fromSession && String(fromSession).trim()) return String(fromSession).trim();
       const fromLocal = window.localStorage?.getItem(key);
-      if (fromLocal) return fromLocal;
+      if (fromLocal && String(fromLocal).trim()) return String(fromLocal).trim();
     } catch {
       // Ignorar restricciones de almacenamiento
     }
@@ -78,9 +79,10 @@ export const saareFetch = async (endpoint, options = {}) => {
     const token = readStorageValue(TOKEN_KEYS).replace(/^Bearer\s+/i, '').trim();
     const currentUser = api.getCurrentUser();
 
-    const tenant = String(options.overrideTenant ?? currentUser.tenantId ?? '').trim();
-    const user = String(options.overrideUser ?? currentUser.email ?? '').trim();
-    const role = String(options.overrideRole ?? currentUser.role ?? '').trim();
+    const rawTenant = options.overrideTenant !== undefined ? options.overrideTenant : currentUser.tenantId;
+    const tenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
+    const user = String(options.overrideUser !== undefined ? options.overrideUser : currentUser.email ?? '').trim();
+    const role = String(options.overrideRole !== undefined ? options.overrideRole : currentUser.role ?? '').trim();
 
     const url = buildUrl(endpoint);
 
@@ -127,11 +129,14 @@ export const saareFetchJson = async (endpoint, options = {}) => {
 };
 
 export const api = {
-  getCurrentUser: () => ({
-    email: readStorageValue(EMAIL_KEYS) || SAARE_CONFIG?.DEFAULT_USER || '',
-    tenantId: readStorageValue(TENANT_KEYS) || SAARE_CONFIG?.DEFAULT_TENANT || '',
-    role: readStorageValue(ROLE_KEYS) || SAARE_CONFIG?.DEFAULT_ROLE || ''
-  }),
+  getCurrentUser: () => {
+    const storedTenant = readStorageValue(TENANT_KEYS) || SAARE_CONFIG?.DEFAULT_TENANT || '';
+    return {
+      email: readStorageValue(EMAIL_KEYS) || SAARE_CONFIG?.DEFAULT_USER || '',
+      tenantId: isValidTenantCode(storedTenant) ? sanitizeTenantCode(storedTenant) : '',
+      role: readStorageValue(ROLE_KEYS) || SAARE_CONFIG?.DEFAULT_ROLE || ''
+    };
+  },
 
   getToken: () => readStorageValue(TOKEN_KEYS).replace(/^Bearer\s+/i, '').trim(),
 
@@ -144,7 +149,7 @@ export const api = {
 
   login: async (email, password, tenantId = '') => {
     const cleanEmail = String(email || '').trim().toLowerCase();
-    const cleanTenant = String(tenantId || '').trim();
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
 
     const headers = {
       'Content-Type': 'application/json',
@@ -176,8 +181,11 @@ export const api = {
     const token = String(data?.token || data?.access_token || '')
       .replace(/^Bearer\s+/i, '')
       .trim();
-    const resolvedTenant = String(data?.user?.tenantId || data?.tenantId || cleanTenant).trim();
-    const resolvedEmail = String(data?.user?.email || cleanEmail).trim();
+    const candidateTenant = data?.user?.tenantId || data?.tenantId || cleanTenant;
+    const resolvedTenant = isValidTenantCode(candidateTenant)
+      ? sanitizeTenantCode(candidateTenant)
+      : '';
+    const resolvedEmail = String(data?.user?.email || cleanEmail).trim().toLowerCase();
     const resolvedRole = String(data?.user?.role || '').trim();
 
     if (token) writeStorageValue(TOKEN_KEYS, token);
@@ -197,11 +205,17 @@ export const api = {
     };
   },
 
-  getTraces: (limit = 50) => saareFetchJson(`/api/v1/traces?limit=${encodeURIComponent(limit)}`),
+  getTraces: (limit = 50) => {
+    const { tenantId } = api.getCurrentUser();
+    const queryTenant = tenantId ? `&tenant=${encodeURIComponent(tenantId)}` : '';
+    return saareFetchJson(`/api/v1/traces?limit=${encodeURIComponent(limit)}${queryTenant}`);
+  },
 
-  getTenantMetrics: () => saareFetchJson('/api/v1/metrics/tenants'),
+  getTenantMetrics: () => {
+    const { tenantId } = api.getCurrentUser();
+    const queryTenant = tenantId ? `?tenant=${encodeURIComponent(tenantId)}` : '';
+    return saareFetchJson(`/api/v1/metrics/tenants${queryTenant}`);
+  },
 
   requestJson: saareFetchJson
 };
-
-export default api;

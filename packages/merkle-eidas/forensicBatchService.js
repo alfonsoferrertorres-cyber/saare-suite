@@ -1,9 +1,15 @@
-// packages/merkle-eidas/forensicBatchService.js — Orquestador Merkle + eIDAS + Custodia 2-de-3 + RFC 8785 JCS (Multitenant)
+// packages/merkle-eidas/forensicBatchService.js — Orquestador Merkle + eIDAS + Custodia 2-de-3 + RFC 8785 JCS + HITL Multitenant
 import { buildMerkleBatch, verifyMerkleProof } from "./merkleTree.js";
 import { timestampMerkleRoot } from "./eidasTimestamping.js";
 import { encryptWith2of3Key, decryptWith2of3Key } from "../shamir-custody/shamir2of3.js";
 
 const EMPIRICAL_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
+const DEFAULT_RESPONSIBILITY_CHAIN = [
+  "ABOGADO_PROFESIONAL",
+  "DESPACHO_EMPRESA",
+  "PROVEEDOR_DESARROLLADOR",
+  "CLIENTE_USUARIO"
+];
 
 export function canonicalizeRfc8785(val) {
   if (val === null || typeof val !== "object") {
@@ -63,12 +69,33 @@ function scopeEvidencesToTenant(evidences = [], cleanTenant) {
   return scoped;
 }
 
+function buildBatchGovernance(legalGovernance, cleanTenant) {
+  if (legalGovernance && typeof legalGovernance === "object") {
+    return {
+      ...legalGovernance,
+      tenantId: cleanTenant,
+      aiIsResponsibleSubject: false,
+      responsibilityChain:
+        Array.isArray(legalGovernance.responsibilityChain) && legalGovernance.responsibilityChain.length > 0
+          ? legalGovernance.responsibilityChain
+          : DEFAULT_RESPONSIBILITY_CHAIN
+    };
+  }
+  return {
+    tenantId: cleanTenant,
+    aiIsResponsibleSubject: false,
+    responsibilityChain: DEFAULT_RESPONSIBILITY_CHAIN,
+    hitlRequired: true,
+    hitlStatus: "PENDING_HUMAN_VERIFICATION"
+  };
+}
+
 /**
  * Sella un lote forense aislado por `tenantId` con Árbol de Merkle SHA-256,
  * sellado temporal eIDAS/RFC 3161 y custodia compartida 2-de-3.
  */
 export async function sealForensicBatch(
-  { tenantId, evidences = [], enable2of3Custody = true, expedienteId = null },
+  { tenantId, evidences = [], enable2of3Custody = true, expedienteId = null, legalGovernance = null },
   env = {},
   options = {}
 ) {
@@ -84,6 +111,7 @@ export async function sealForensicBatch(
   const scopedEvidences = scopeEvidencesToTenant(evidences, cleanTenant);
   const batchId = `BATCH-${cleanTenant}-${Date.now()}`;
   const createdAt = new Date().toISOString();
+  const governanceSummary = buildBatchGovernance(legalGovernance, cleanTenant);
 
   const merkle = await buildMerkleBatch(scopedEvidences);
 
@@ -120,6 +148,7 @@ export async function sealForensicBatch(
       canonicalization: "RFC 8785 (JCS)",
       merkleRoot: merkle.merkleRoot,
       leafCount: merkle.leafCount,
+      legalGovernance: governanceSummary,
       timestampSeal,
       createdAt
     };
@@ -152,6 +181,7 @@ export async function sealForensicBatch(
     createdAt,
     leafCount: merkle.leafCount,
     merkleRoot: merkle.merkleRoot,
+    legalGovernance: governanceSummary,
     timestampSeal,
     isQualifiedEidas: Boolean(timestampSeal?.isQualifiedEidas),
     assuranceLevel: timestampSeal?.assuranceLevel || "LOCAL_INTEGRITY",

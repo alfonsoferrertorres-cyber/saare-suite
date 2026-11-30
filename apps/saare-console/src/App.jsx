@@ -15,7 +15,7 @@ import ReportExportModal from './components/ReportExportModal';
 import FriaWizardModal from './components/FriaReportModal';
 import SoaIso42001CompilerButton from './components/SoaIso42001CompilerButton';
 import { SAARE_CONFIG } from './config/saareState';
-import apiService, { sanitizeTenantCode } from './services/apiService';
+import apiService, { sanitizeTenantCode, isValidTenantCode } from './services/apiService';
 
 const CR_PALETTE = {
   cr4043: '#B5B7B9',
@@ -124,6 +124,14 @@ const SESSION_STORAGE_KEYS = [
   'saare_consent_accepted'
 ];
 
+const escapeHtml = (value = '') =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const readStorageItem = (key = '') => {
   if (!key || typeof window === 'undefined') return '';
   try {
@@ -136,9 +144,10 @@ const readStorageItem = (key = '') => {
 const writeStorageItem = (key = '', value = '') => {
   if (!key || typeof window === 'undefined') return;
   try {
-    if (value) {
-      window.localStorage?.setItem(key, value);
-      window.sessionStorage?.setItem(key, value);
+    const cleanVal = String(value || '').trim();
+    if (cleanVal) {
+      window.localStorage?.setItem(key, cleanVal);
+      window.sessionStorage?.setItem(key, cleanVal);
     } else {
       window.localStorage?.removeItem(key);
       window.sessionStorage?.removeItem(key);
@@ -149,23 +158,26 @@ const writeStorageItem = (key = '', value = '') => {
 };
 
 const getRulesEnabledStorageKey = (tenant = '') => {
-  const clean = sanitizeTenantCode(tenant);
-  return `saare_rules_enabled_${clean || 'default'}`;
+  const clean = isValidTenantCode(tenant) ? sanitizeTenantCode(tenant) : '';
+  return `saare_rules_enabled_${clean || 'unassigned'}`;
 };
 
 const readStoredRulesEnabled = (tenant = '') => {
-  if (!tenant) return true;
+  if (!isValidTenantCode(tenant)) return true;
   const raw = readStorageItem(getRulesEnabledStorageKey(tenant));
   if (!raw) return true;
   return raw !== 'false';
 };
 
 const getProtocolCommandsStorageKey = (tenant = '') => {
-  const clean = sanitizeTenantCode(tenant);
-  return `saare_protocol_cmds_${clean || 'default'}`;
+  const clean = isValidTenantCode(tenant) ? sanitizeTenantCode(tenant) : '';
+  return `saare_protocol_cmds_${clean || 'unassigned'}`;
 };
 
 const readStoredProtocolCommands = (tenant = '') => {
+  if (!isValidTenantCode(tenant)) {
+    return { ...DEFAULT_PROTOCOL_COMMANDS_STATE };
+  }
   try {
     const raw = readStorageItem(getProtocolCommandsStorageKey(tenant));
     if (!raw) return { ...DEFAULT_PROTOCOL_COMMANDS_STATE };
@@ -206,12 +218,6 @@ const redactSensitiveText = (value = '') => {
     .replace(/\b[XYZ]\d{7}[- ]?[A-Za-z]\b/gi, '[NIE_REDACTED]')
     .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, '[IBAN_REDACTED]')
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[EMAIL_REDACTED]');
-};
-
-const isValidTenantId = (id = '') => {
-  const raw = String(id || '').trim();
-  if (!raw || raw.length < 2 || raw.includes('@')) return false;
-  return sanitizeTenantCode(raw).length >= 2;
 };
 
 const triggerBlobDownload = (content, filename, mimeType = 'application/json;charset=utf-8') => {
@@ -269,7 +275,10 @@ function SaareConsoleInner() {
 
   const queryParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
-  const urlTenant = queryParams.get('tenant') ? sanitizeTenantCode(queryParams.get('tenant')) : null;
+  const urlTenant =
+    queryParams.get('tenant') && isValidTenantCode(queryParams.get('tenant'))
+      ? sanitizeTenantCode(queryParams.get('tenant'))
+      : null;
   const urlRole = queryParams.get('role') ? queryParams.get('role').trim() : null;
   const checkoutStatus = queryParams.get('checkout');
 
@@ -279,11 +288,14 @@ function SaareConsoleInner() {
 
   const [availableTenants, setAvailableTenants] = useState(() => {
     const initial = [];
-    const current =
+    const rawCurrent =
       urlTenant ||
       tenantId ||
-      sanitizeTenantCode(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
-    if (current && isValidTenantId(current)) {
+      readStorageItem('saare_tenant_domain') ||
+      readStorageItem('saare_tenant') ||
+      '';
+    const current = isValidTenantCode(rawCurrent) ? sanitizeTenantCode(rawCurrent) : '';
+    if (current) {
       initial.push({ id: current, name: current });
     }
     return initial;
@@ -336,20 +348,26 @@ function SaareConsoleInner() {
   const [protocolOutput, setProtocolOutput] = useState(null);
   const [dossierRef, setDossierRef] = useState('');
   const [protocolCommandsEnabled, setProtocolCommandsEnabled] = useState(() => {
-    const candidate =
+    const rawCandidate =
       urlTenant ||
       tenantId ||
-      sanitizeTenantCode(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
-    return readStoredProtocolCommands(isValidTenantId(candidate) ? candidate : '');
+      readStorageItem('saare_tenant_domain') ||
+      readStorageItem('saare_tenant') ||
+      '';
+    const candidate = isValidTenantCode(rawCandidate) ? sanitizeTenantCode(rawCandidate) : '';
+    return readStoredProtocolCommands(candidate);
   });
 
   const [customRules, setCustomRules] = useState([]);
   const [tenantRulesEnabled, setTenantRulesEnabled] = useState(() => {
-    const candidate =
+    const rawCandidate =
       urlTenant ||
       tenantId ||
-      sanitizeTenantCode(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
-    return readStoredRulesEnabled(isValidTenantId(candidate) ? candidate : '');
+      readStorageItem('saare_tenant_domain') ||
+      readStorageItem('saare_tenant') ||
+      '';
+    const candidate = isValidTenantCode(rawCandidate) ? sanitizeTenantCode(rawCandidate) : '';
+    return readStoredRulesEnabled(candidate);
   });
   const [ruleForm, setRuleForm] = useState({ name: '', pattern: '' });
   const [isRulesLoading, setIsRulesLoading] = useState(false);
@@ -358,6 +376,30 @@ function SaareConsoleInner() {
   const [tenantMetrics, setTenantMetrics] = useState([]);
 
   const toastTimerRef = useRef(null);
+  const vaultSyncSeqRef = useRef(0);
+
+  const legalGovernanceContext = useMemo(() => {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+    return {
+      tenantId: cleanTenant || null,
+      aiIsResponsibleSubject: false,
+      hitlRequired: true,
+      hitlStatus: 'PENDING_HUMAN_VERIFICATION',
+      responsibilityChain: SAARE_CONFIG?.GOVERNANCE?.RESPONSIBILITY_CHAIN || [
+        'ABOGADO_PROFESIONAL',
+        'DESPACHO_EMPRESA',
+        'PROVEEDOR_DESARROLLADOR',
+        'CLIENTE_USUARIO'
+      ],
+      precedentsReference: SAARE_CONFIG?.GOVERNANCE?.PRECEDENTS_REFERENCE || [
+        'MATA_V_AVIANCA_2023',
+        'PARK_V_KIM_2024',
+        'MOFFATT_V_AIR_CANADA_2024'
+      ],
+      governancePrinciple:
+        'La IA genera propuestas y no es sujeto responsable por sí sola; la verificación en fuente oficial, vigencia/jurisdicción y firma final corresponden al responsable humano o entidad del tenant.'
+    };
+  }, [tenantId]);
 
   const triggerGovernance = useCallback((msg) => {
     setGovernanceStatus(msg);
@@ -381,6 +423,14 @@ function SaareConsoleInner() {
     [triggerGovernance]
   );
 
+  const buildTenantHeaders = useCallback((targetTenant, activeTok, includeJson = false) => {
+    const headers = {};
+    if (includeJson) headers['Content-Type'] = 'application/json';
+    if (targetTenant) headers['x-saare-tenant'] = targetTenant;
+    if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
+    return headers;
+  }, []);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) {
@@ -391,7 +441,10 @@ function SaareConsoleInner() {
 
   useEffect(() => {
     setSecondaryMode('');
-  }, [activeRoute?.id]);
+    if (activeRoute?.id !== routes.EVIDENCE.id) {
+      setSelectedEvidenceDetail(null);
+    }
+  }, [activeRoute?.id, routes.EVIDENCE.id]);
 
   useEffect(() => {
     const hasOpenModal =
@@ -427,7 +480,7 @@ function SaareConsoleInner() {
   ]);
 
   useEffect(() => {
-    if (urlTenant && isValidTenantId(urlTenant) && urlTenant !== tenantId) {
+    if (urlTenant && urlTenant !== tenantId) {
       selectTenant(urlTenant);
     }
     if (urlRole) {
@@ -438,7 +491,7 @@ function SaareConsoleInner() {
   const persistSessionData = useCallback(
     ({ token, tenant, email, role: nextRole, planId, apiKey, companyName }) => {
       const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
-      const cleanTenant = sanitizeTenantCode(tenant);
+      const cleanTenant = isValidTenantCode(tenant) ? sanitizeTenantCode(tenant) : '';
       const cleanEmail = String(email || '').trim().toLowerCase();
       const cleanRole = String(nextRole || '').trim();
 
@@ -448,7 +501,7 @@ function SaareConsoleInner() {
         setAuthToken(cleanToken);
       }
 
-      if (cleanTenant && isValidTenantId(cleanTenant)) {
+      if (cleanTenant) {
         writeStorageItem('saare_tenant_domain', cleanTenant);
         writeStorageItem('saare_tenant', cleanTenant);
         selectTenant(cleanTenant);
@@ -489,16 +542,21 @@ function SaareConsoleInner() {
 
   const fetchSoaStatus = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
-      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
+      const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
+      const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       if (!targetTenant) {
         setSoaCompiledHash('');
         return;
       }
       try {
-        const headers = { 'x-saare-tenant': targetTenant };
-        if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
-        const res = await fetch(getApiEndpoint('/api/v1/soa/iso42001'), { headers });
+        const res = await fetch(getApiEndpoint('/api/v1/soa/iso42001'), {
+          headers: buildTenantHeaders(targetTenant, activeTok, false)
+        });
+        if (res.status === 401) {
+          setSoaCompiledHash('');
+          return;
+        }
         if (res.ok) {
           const data = await res.json().catch(() => ({}));
           setSoaCompiledHash(String(data?.soa?.compiledHash || '').trim());
@@ -509,21 +567,22 @@ function SaareConsoleInner() {
         setSoaCompiledHash('');
       }
     },
-    [tenantId, authToken]
+    [tenantId, authToken, buildTenantHeaders]
   );
 
   const fetchBillingUsage = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
-      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
+      const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
+      const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       if (!targetTenant) {
         setBillingInfo(null);
         return;
       }
       try {
-        const headers = { 'x-saare-tenant': targetTenant };
-        if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
-        const res = await fetch(getApiEndpoint('/api/v1/billing/usage'), { headers });
+        const res = await fetch(getApiEndpoint('/api/v1/billing/usage'), {
+          headers: buildTenantHeaders(targetTenant, activeTok, false)
+        });
         if (res.status === 401) {
           setBillingInfo(null);
           handleUnauthorizedSession('facturación');
@@ -539,12 +598,13 @@ function SaareConsoleInner() {
         setBillingInfo(null);
       }
     },
-    [tenantId, authToken, handleUnauthorizedSession]
+    [tenantId, authToken, buildTenantHeaders, handleUnauthorizedSession]
   );
 
   const fetchCustomRules = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
-      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
+      const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
+      const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       if (!targetTenant) {
         setCustomRules([]);
@@ -552,9 +612,9 @@ function SaareConsoleInner() {
       }
       setIsRulesLoading(true);
       try {
-        const headers = { 'x-saare-tenant': targetTenant, 'Content-Type': 'application/json' };
-        if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
-        const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), { headers });
+        const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
+          headers: buildTenantHeaders(targetTenant, activeTok, true)
+        });
         if (res.status === 401) {
           handleUnauthorizedSession('reglas de gobernanza');
           return;
@@ -582,23 +642,21 @@ function SaareConsoleInner() {
         setIsRulesLoading(false);
       }
     },
-    [tenantId, authToken, handleUnauthorizedSession, triggerGovernance]
+    [tenantId, authToken, buildTenantHeaders, handleUnauthorizedSession, triggerGovernance]
   );
 
   const syncProtocolCommandsConfig = useCallback(
     async (nextCommandsMap) => {
-      const storageKey = getProtocolCommandsStorageKey(tenantId);
+      const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+      if (!cleanTenant) return;
+      const storageKey = getProtocolCommandsStorageKey(cleanTenant);
       writeStorageItem(storageKey, JSON.stringify(nextCommandsMap));
 
-      if (!tenantId || !authToken) return;
+      if (!authToken) return;
       try {
         await fetch(getApiEndpoint('/api/v1/custom-rules'), {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-saare-tenant': tenantId,
-            Authorization: `Bearer ${authToken}`
-          },
+          headers: buildTenantHeaders(cleanTenant, authToken, true),
           body: JSON.stringify({
             enabled: tenantRulesEnabled,
             rules: customRules,
@@ -609,7 +667,7 @@ function SaareConsoleInner() {
         // Mantiene el estado local aunque falle la sincronización remota
       }
     },
-    [tenantId, authToken, tenantRulesEnabled, customRules]
+    [tenantId, authToken, tenantRulesEnabled, customRules, buildTenantHeaders]
   );
 
   const handleToggleProtocolCommand = useCallback(
@@ -646,23 +704,21 @@ function SaareConsoleInner() {
 
   const handleToggleTenantRules = useCallback(
     async (nextEnabled) => {
-      if (!tenantId) {
+      const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+      if (!cleanTenant) {
         triggerGovernance('Configura un Tenant ID antes de cambiar el estado de las reglas.');
         return;
       }
 
       const desiredState = Boolean(nextEnabled);
       setTenantRulesEnabled(desiredState);
-      writeStorageItem(getRulesEnabledStorageKey(tenantId), String(desiredState));
+      writeStorageItem(getRulesEnabledStorageKey(cleanTenant), String(desiredState));
       setIsRulesLoading(true);
 
       try {
-        const headers = { 'x-saare-tenant': tenantId, 'Content-Type': 'application/json' };
-        if (authToken) headers.Authorization = `Bearer ${authToken}`;
-
         const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
           method: 'POST',
-          headers,
+          headers: buildTenantHeaders(cleanTenant, authToken, true),
           body: JSON.stringify({
             enabled: desiredState,
             rules: customRules,
@@ -678,7 +734,7 @@ function SaareConsoleInner() {
         const data = res.ok ? await res.json().catch(() => null) : null;
         const effectiveEnabled = typeof data?.enabled === 'boolean' ? data.enabled : desiredState;
         setTenantRulesEnabled(effectiveEnabled);
-        writeStorageItem(getRulesEnabledStorageKey(tenantId), String(effectiveEnabled));
+        writeStorageItem(getRulesEnabledStorageKey(cleanTenant), String(effectiveEnabled));
 
         if (Array.isArray(data?.rules)) {
           setCustomRules(data.rules);
@@ -686,24 +742,25 @@ function SaareConsoleInner() {
 
         triggerGovernance(
           effectiveEnabled
-            ? `Reglas DLP / políticas activadas para [${tenantId}].`
-            : `Reglas DLP / políticas desactivadas para [${tenantId}].`
+            ? `Reglas DLP / políticas activadas para [${cleanTenant}].`
+            : `Reglas DLP / políticas desactivadas para [${cleanTenant}].`
         );
       } catch {
         triggerGovernance(
           desiredState
-            ? `Reglas marcadas como activas en sesión para [${tenantId}].`
-            : `Reglas marcadas como desactivadas en sesión para [${tenantId}].`
+            ? `Reglas marcadas como activas en sesión para [${cleanTenant}].`
+            : `Reglas marcadas como desactivadas en sesión para [${cleanTenant}].`
         );
       } finally {
         setIsRulesLoading(false);
       }
     },
-    [tenantId, authToken, customRules, protocolCommandsEnabled, handleUnauthorizedSession, triggerGovernance]
+    [tenantId, authToken, customRules, protocolCommandsEnabled, buildTenantHeaders, handleUnauthorizedSession, triggerGovernance]
   );
 
   const handleApplyIso42001Governance = async () => {
-    if (!tenantId) {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+    if (!cleanTenant) {
       triggerGovernance('Carga tu token y Tenant ID antes de aplicar políticas.');
       return;
     }
@@ -716,12 +773,9 @@ function SaareConsoleInner() {
     const finalRules = Array.from(mergedById.values());
 
     try {
-      const headers = { 'x-saare-tenant': tenantId, 'Content-Type': 'application/json' };
-      if (authToken) headers.Authorization = `Bearer ${authToken}`;
-
       const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
         method: 'POST',
-        headers,
+        headers: buildTenantHeaders(cleanTenant, authToken, true),
         body: JSON.stringify({
           preset: 'ISO_42001',
           enabled: tenantRulesEnabled,
@@ -739,8 +793,8 @@ function SaareConsoleInner() {
       setCustomRules(Array.isArray(data?.rules) ? data.rules : finalRules);
       triggerGovernance(
         res.ok
-          ? `Base DLP/AIMS ISO 42001 sincronizada para [${tenantId}].`
-          : `Base DLP/AIMS ISO 42001 cargada en sesión para [${tenantId}].`
+          ? `Base DLP/AIMS ISO 42001 sincronizada para [${cleanTenant}].`
+          : `Base DLP/AIMS ISO 42001 cargada en sesión para [${cleanTenant}].`
       );
     } catch {
       setCustomRules(finalRules);
@@ -752,7 +806,8 @@ function SaareConsoleInner() {
 
   const handleSaveCustomRule = async (e) => {
     e.preventDefault();
-    if (!tenantId) {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+    if (!cleanTenant) {
       triggerGovernance('Configura tu Tenant ID antes de guardar reglas.');
       return;
     }
@@ -771,12 +826,9 @@ function SaareConsoleInner() {
     try {
       const newRule = { id: `RULE-${Date.now()}`, name: trimmedName, pattern: trimmedPattern };
       const updatedRules = [...customRules, newRule];
-      const headers = { 'x-saare-tenant': tenantId, 'Content-Type': 'application/json' };
-      if (authToken) headers.Authorization = `Bearer ${authToken}`;
-
       const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
         method: 'POST',
-        headers,
+        headers: buildTenantHeaders(cleanTenant, authToken, true),
         body: JSON.stringify({
           enabled: tenantRulesEnabled,
           rules: updatedRules,
@@ -805,16 +857,14 @@ function SaareConsoleInner() {
   };
 
   const handleRemoveCustomRule = async (ruleId) => {
-    if (!tenantId || !ruleId) return;
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+    if (!cleanTenant || !ruleId) return;
     setIsRulesLoading(true);
     const updatedRules = customRules.filter((r) => r.id !== ruleId);
     try {
-      const headers = { 'x-saare-tenant': tenantId, 'Content-Type': 'application/json' };
-      if (authToken) headers.Authorization = `Bearer ${authToken}`;
-
       const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
         method: 'POST',
-        headers,
+        headers: buildTenantHeaders(cleanTenant, authToken, true),
         body: JSON.stringify({
           enabled: tenantRulesEnabled,
           rules: updatedRules,
@@ -849,50 +899,105 @@ function SaareConsoleInner() {
     if (!Array.isArray(rawList) || rawList.length === 0) return [];
 
     return rawList
-      .filter((item) => item && typeof item === 'object')
+      .filter((item) => {
+        if (!item || typeof item !== 'object') return false;
+        const raw = item.raw && typeof item.raw === 'object' ? item.raw : item;
+        const itemTenant = isValidTenantCode(item.tenantId || item.tenant || raw.tenant_id || raw.tenant)
+          ? sanitizeTenantCode(item.tenantId || item.tenant || raw.tenant_id || raw.tenant)
+          : '';
+        return !activeTenantId || itemTenant === activeTenantId;
+      })
       .map((item, idx) => {
+        const raw = item.raw && typeof item.raw === 'object' ? item.raw : item;
         const isDeny =
-          item.final_decision === 'DENY' || item.decision === 'DENY' || item.verdict === 'RECHAZADO';
-        const rawPromptVal = item.prompt || item.rawPrompt || item.input || '';
+          item.decision === 'DENY' ||
+          raw.final_decision === 'DENY' ||
+          raw.decision === 'DENY' ||
+          item.verdict === 'RECHAZADO' ||
+          raw.verdict === 'RECHAZADO';
+
+        const resolvedHash =
+          item.hash ||
+          item.merkleRoot ||
+          raw.ms3v_hash ||
+          raw.evidence_hash ||
+          raw.merkle_root ||
+          raw.chain_hash ||
+          raw.sha256 ||
+          '';
+
+        const resolvedCategory =
+          item.category ||
+          raw.cat ||
+          raw.category ||
+          raw.rule_triggered ||
+          (isDeny ? 'PII_DETECTED' : 'AUDITORIA_CONFORME');
+
+        const resolvedLatency = Number(
+          item.latencyMs ?? raw.execution_latency_ms ?? raw.latency_ms ?? raw.latency ?? 0
+        );
+
+        const rawPromptVal =
+          item.summary ||
+          item.prompt ||
+          raw.prompt ||
+          raw.sanitized_prompt ||
+          raw.rawPrompt ||
+          raw.input ||
+          '';
+
+        const fallbackSummary = isDeny
+          ? '[BLOQUEADO Y SANITIZADO EN RAM POR POLÍTICA DLP]'
+          : `Inspección L7 conforme · ${resolvedCategory}${
+              resolvedLatency > 0 ? ` (${resolvedLatency} ms)` : ''
+            }`;
+
         const safePrompt = isDeny
           ? '[CONTENIDO BLOQUEADO Y SANITIZADO EX-ANTE POR POLÍTICA DLP]'
-          : redactSensitiveText(rawPromptVal || '(Sin instrucción)');
+          : redactSensitiveText(rawPromptVal || fallbackSummary);
+
+        const resolvedTs =
+          item.timestamp || raw.timestamp || raw.created_at || new Date().toISOString();
+
+        const resolvedTenant = isValidTenantCode(item.tenantId || item.tenant || raw.tenant_id || raw.tenant)
+          ? sanitizeTenantCode(item.tenantId || item.tenant || raw.tenant_id || raw.tenant)
+          : activeTenantId;
 
         return {
-          id: item.trace_id || item.id || `EV-L7-${1000 + idx}`,
-          evidenceId: item.evidence_id || item.trace_id || item.id || `EV-L7-${1000 + idx}`,
-          time: item.timestamp
-            ? new Date(item.timestamp).toLocaleTimeString()
-            : new Date().toLocaleTimeString(),
-          rawTimestamp: item.timestamp || new Date().toISOString(),
-          cat: item.cat || (isDeny ? 'PII_DETECTED' : 'AUDITORIA_CONFORME'),
-          sub: item.sub || '',
+          id: item.evidenceId || item.id || raw.trace_id || raw.evidence_id || `EV-L7-${1000 + idx}`,
+          evidenceId:
+            item.evidenceId || raw.evidence_id || raw.trace_id || item.id || `EV-L7-${1000 + idx}`,
+          time: new Date(resolvedTs).toLocaleTimeString(),
+          rawTimestamp: resolvedTs,
+          cat: resolvedCategory,
+          sub: raw.sub || raw.rule_id || '',
           prompt: safePrompt,
           responseOutput: isDeny
             ? '[BLOQUEADO EX-ANTE]'
-            : redactSensitiveText(item.responseOutput || item.response || ''),
-          verdict: item.verdict || (isDeny ? 'RECHAZADO' : 'PERMITIDO'),
+            : redactSensitiveText(raw.responseOutput || raw.response || item.responseOutput || ''),
+          verdict: item.verdict || raw.verdict || (isDeny ? 'RECHAZADO' : 'PERMITIDO'),
           decision: isDeny ? 'DENY' : 'ALLOW',
           lifecycle: isDeny
             ? 'INBOUND_RAM -> POLICY_DENY -> FAIL_CLOSED -> D1_SEALED'
             : 'INBOUND_RAM -> DLP_CLEAN -> ALLOW -> D1_CHAINED',
-          anchored: item.anchored !== undefined ? item.anchored : 0,
+          anchored: raw.anchored !== undefined ? raw.anchored : 0,
+          hitlRequired: Boolean(raw.hitl_required || raw.hitlRequired || item.hitlRequired),
+          hitlStatus: raw.hitl_status || raw.hitlStatus || item.hitlStatus || 'PENDING_HUMAN_VERIFICATION',
           type: isDeny ? 'PRIVACIDAD' : 'WORKFLOWS',
-          user: item.user || '',
-          tenant: isValidTenantId(item.tenant_id || item.tenant)
-            ? sanitizeTenantCode(item.tenant_id || item.tenant)
-            : activeTenantId,
-          merkleRoot: item.ms3v_hash || item.merkle_root || item.merkleRoot || '',
-          hash: item.ms3v_hash || item.merkle_root || item.merkleRoot || '',
-          latency: item.execution_latency_ms || item.latency || 0,
-          rawJson: item
+          user: item.user || raw.user || raw.user_email || '',
+          tenant: resolvedTenant,
+          merkleRoot: resolvedHash,
+          hash: resolvedHash,
+          latency: resolvedLatency,
+          rawJson: raw
         };
       });
   }, []);
 
   const fetchTenantMetrics = useCallback(
     async (overrideTenant = null, overrideToken = null, overrideRole = null) => {
-      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
+      const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
+      const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       const activeRole = overrideRole || role;
       if (!targetTenant) {
@@ -905,13 +1010,9 @@ function SaareConsoleInner() {
       try {
         const endpoint = getApiEndpoint('/api/v1/metrics/tenants');
         const headers = {
-          'x-saare-tenant': targetTenant,
-          ...(activeRole ? { 'x-saare-role': activeRole } : {}),
-          'Content-Type': 'application/json'
+          ...buildTenantHeaders(targetTenant, activeTok, true),
+          ...(activeRole ? { 'x-saare-role': activeRole } : {})
         };
-        if (activeTok) {
-          headers.Authorization = `Bearer ${activeTok}`;
-        }
 
         const res = await fetch(endpoint, { method: 'GET', headers });
         if (res.status === 401) {
@@ -929,7 +1030,7 @@ function SaareConsoleInner() {
 
         const isGlobalAdmin = activeRole === 'PLATFORM_ADMIN' && Boolean(activeTok);
         const cleanRows = rawRows
-          .filter((row) => isValidTenantId(row?.tenant_id))
+          .filter((row) => isValidTenantCode(row?.tenant_id))
           .map((row) => ({ ...row, tenant_id: sanitizeTenantCode(row.tenant_id) }))
           .filter((row) => isGlobalAdmin || row.tenant_id === targetTenant);
 
@@ -940,13 +1041,16 @@ function SaareConsoleInner() {
         setIsFetchingMetrics(false);
       }
     },
-    [tenantId, role, authToken, handleUnauthorizedSession]
+    [tenantId, role, authToken, buildTenantHeaders, handleUnauthorizedSession]
   );
 
   const fetchTelemetryDirectFromVault = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
-      const targetTenant = sanitizeTenantCode(overrideTenant || tenantId);
+      const seq = ++vaultSyncSeqRef.current;
+      const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
+      const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
+
       if (!targetTenant) {
         setEvidences([]);
         setTenantMetrics([]);
@@ -966,13 +1070,14 @@ function SaareConsoleInner() {
           role
         });
 
+        if (seq !== vaultSyncSeqRef.current) return;
+
         const mapped = mapEvidences(traces, targetTenant);
         setEvidences(mapped);
         setSelectedEvidenceDetail((prev) => {
-          if (!mapped.length) return null;
-          if (!prev) return mapped[0];
+          if (!prev || !mapped.length) return null;
           const prevId = prev.evidenceId || prev.id;
-          return mapped.find((m) => (m.evidenceId || m.id) === prevId) || mapped[0];
+          return mapped.find((m) => (m.evidenceId || m.id) === prevId) || null;
         });
         triggerGovernance(`Bóveda D1 [${targetTenant}] sincronizada (${mapped.length} registros).`);
 
@@ -982,11 +1087,14 @@ function SaareConsoleInner() {
           fetchSoaStatus(targetTenant, activeTok)
         ]);
       } catch {
+        if (seq !== vaultSyncSeqRef.current) return;
         setEvidences([]);
         setSelectedEvidenceDetail(null);
         triggerGovernance(`Bóveda D1 [${targetTenant}] sin registros o error de conexión.`);
       } finally {
-        setIsFetchingVault(false);
+        if (seq === vaultSyncSeqRef.current) {
+          setIsFetchingVault(false);
+        }
       }
     },
     [
@@ -1003,7 +1111,8 @@ function SaareConsoleInner() {
   );
 
   const handleSealForensicBatch = useCallback(async () => {
-    if (!tenantId) {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+    if (!cleanTenant) {
       triggerGovernance('Configura un Tenant ID antes de sellar un lote forense.');
       return;
     }
@@ -1019,15 +1128,12 @@ function SaareConsoleInner() {
     try {
       const res = await fetch(getApiEndpoint('/api/v1/forensics/batch/seal'), {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-saare-tenant': tenantId,
-          Authorization: `Bearer ${authToken}`
-        },
+        headers: buildTenantHeaders(cleanTenant, authToken, true),
         body: JSON.stringify({
-          tenantId,
+          tenantId: cleanTenant,
           enable2of3Custody: true,
-          limit: 100
+          limit: 100,
+          legalGovernance: legalGovernanceContext
         })
       });
 
@@ -1058,7 +1164,15 @@ function SaareConsoleInner() {
     } finally {
       setIsSealingBatch(false);
     }
-  }, [tenantId, authToken, handleUnauthorizedSession, triggerGovernance, pushActivity]);
+  }, [
+    tenantId,
+    authToken,
+    buildTenantHeaders,
+    legalGovernanceContext,
+    handleUnauthorizedSession,
+    triggerGovernance,
+    pushActivity
+  ]);
 
   const handleDownloadForensicBatchBundle = useCallback(() => {
     if (!forensicBatch) return;
@@ -1082,7 +1196,8 @@ function SaareConsoleInner() {
   }, [forensicBatch, tenantId, triggerGovernance]);
 
   const handleExportTenantSovereigntyCertificate = useCallback(async () => {
-    if (!tenantId) {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+    if (!cleanTenant) {
       triggerGovernance('Configura un Tenant ID antes de exportar el Certificado de Soberanía D1.');
       return;
     }
@@ -1093,17 +1208,23 @@ function SaareConsoleInner() {
     const allowed = inspections - denied;
     const blockRate = inspections > 0 ? ((denied / inspections) * 100).toFixed(1) : '0.0';
     const latestHash = forensicBatch?.merkleRoot || evidences[0]?.merkleRoot || 'SIN_TRAZAS_SELLADAS';
+    const companyLabel = billingInfo?.companyName || cleanTenant;
+    const planLabel = billingInfo?.planId || readStorageItem('saare_plan_id') || 'STANDARD';
+    const latestBatchLabel = forensicBatch?.batchId || 'Sin lote sellado';
+    const tsaStatusLabel = forensicBatch?.timestampSeal?.status || 'PENDING_BATCH_SEAL';
+    const tsaRefLabel = forensicBatch?.timestampSeal?.tsaReference || 'N/A';
 
     const canonicalPayload = {
       certificateType: 'SAARE_D1_SOVEREIGNTY_AND_INTEGRITY_ATTESTATION',
       protocol: 'SGP 1.0',
       issuedAtUtc: issuedAt,
       tenant: {
-        tenantId,
-        companyName: billingInfo?.companyName || tenantId,
-        planId: billingInfo?.planId || readStorageItem('saare_plan_id') || 'STANDARD',
+        tenantId: cleanTenant,
+        companyName: companyLabel,
+        planId: planLabel,
         operatorEmail: userEmail || 'N/A'
       },
+      legalGovernance: legalGovernanceContext,
       infrastructure: {
         apiEndpoint: getApiEndpoint('/health'),
         vaultScope: 'D1 / Edge State Store',
@@ -1112,7 +1233,7 @@ function SaareConsoleInner() {
       cryptographicState: {
         latestMerkleOrTraceDigest: latestHash,
         latestBatchId: forensicBatch?.batchId || null,
-        tsaStatus: forensicBatch?.timestampSeal?.status || 'PENDING_BATCH_SEAL',
+        tsaStatus: tsaStatusLabel,
         tsaReference: forensicBatch?.timestampSeal?.tsaReference || null,
         custody2of3: Boolean(forensicBatch?.custody2of3),
         soaCompiledHash: soaCompiledHash || null
@@ -1132,7 +1253,7 @@ function SaareConsoleInner() {
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <title>Certificado de Anclaje y Soberanía D1 - ${tenantId}</title>
+  <title>Certificado de Anclaje y Soberanía D1 - ${escapeHtml(cleanTenant)}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; color: #1A1D20; background: #F6F6F5; margin: 36px; line-height: 1.45; }
     .header { border-bottom: 2px solid #4A5258; padding-bottom: 14px; margin-bottom: 20px; }
@@ -1151,31 +1272,31 @@ function SaareConsoleInner() {
 <body>
   <div class="header">
     <h1>CERTIFICADO DE ANCLAJE TÉCNICO Y SOBERANÍA D1 (SGP 1.0)</h1>
-    <div class="sub">Emitido por S.A.A.R.E. Control Plane · Perfil CR-4043-1 · Fecha UTC: <strong>${issuedAt}</strong></div>
+    <div class="sub">Emitido por S.A.A.R.E. Control Plane · Perfil CR-4043-1 · Fecha UTC: <strong>${escapeHtml(issuedAt)}</strong></div>
   </div>
 
   <div class="box">
-    <strong>Entidad / Tenant Auditado:</strong> ${canonicalPayload.tenant.companyName} (<code>${tenantId}</code>) &nbsp;|&nbsp;
-    <strong>Plan:</strong> ${canonicalPayload.tenant.planId}
+    <strong>Entidad / Tenant Auditado:</strong> ${escapeHtml(companyLabel)} (<code>${escapeHtml(cleanTenant)}</code>) &nbsp;|&nbsp;
+    <strong>Plan:</strong> ${escapeHtml(planLabel)}
   </div>
 
-  <h2>1. Acreditación de Infraestructura y Aislamiento Multitenant</h2>
+  <h2>1. Acreditación de Infraestructura, Aislamiento Multitenant y Gobernanza Jurídica</h2>
   <p style="font-size:12px;">
-    Este documento acredita los parámetros técnicos y el estado criptográfico registrados para el inquilino
-    <strong>${tenantId}</strong>. Las consultas, métricas, reglas DLP y lotes forenses operan bajo aislamiento
-    por <code>tenant_id</code>.
+    Este documento acredita los parámetros técnicos, el control humano (HITL) y el estado criptográfico registrados para el inquilino
+    <strong>${escapeHtml(cleanTenant)}</strong>. La IA propone y no es sujeto responsable por sí sola; la verificación en fuente oficial,
+    vigencia y firma final corresponden a la cadena de responsabilidad del tenant (${escapeHtml(legalGovernanceContext.responsibilityChain.join(' -> '))}).
   </p>
 
   <h2>2. Sello de Metadatos Criptográficos e Integridad (SHA-256)</h2>
   <div class="box">
     <strong>SHA-256 DEL CERTIFICADO EMITIDO:</strong><br/>
-    <span class="mono">${certificateSha256}</span><br/><br/>
-    <strong>ÚLTIMA RAÍZ MERKLE / HUELLA DE TRAZA (${tenantId}):</strong><br/>
-    <span class="mono">${latestHash}</span><br/><br/>
+    <span class="mono">${escapeHtml(certificateSha256)}</span><br/><br/>
+    <strong>ÚLTIMA RAÍZ MERKLE / HUELLA DE TRAZA (${escapeHtml(cleanTenant)}):</strong><br/>
+    <span class="mono">${escapeHtml(latestHash)}</span><br/><br/>
     <strong>LOTE FORENSE Y SELLADO RFC 3161:</strong>
-    Lote: <code>${canonicalPayload.cryptographicState.latestBatchId || 'Sin lote sellado'}</code> |
-    Estado TSA: <code>${canonicalPayload.cryptographicState.tsaStatus}</code> |
-    Ref. TSA: <code>${canonicalPayload.cryptographicState.tsaReference || 'N/A'}</code>
+    Lote: <code>${escapeHtml(latestBatchLabel)}</code> |
+    Estado TSA: <code>${escapeHtml(tsaStatusLabel)}</code> |
+    Ref. TSA: <code>${escapeHtml(tsaRefLabel)}</code>
   </div>
 
   <h2>3. Correspondencia Técnica Normativa y Alcance Probatorio</h2>
@@ -1184,8 +1305,8 @@ function SaareConsoleInner() {
       <tr><th>Marco</th><th>Requisito Técnico</th><th>Mecanismo Implementado en Tenant</th></tr>
     </thead>
     <tbody>
-      <tr><td>EU AI Act (Art. 12 y 27)</td><td>Trazabilidad y evaluación de impacto (FRIA)</td><td>Registro encadenado por hash y módulo de auditoría FRIA en consola (${inspections} inspecciones).</td></tr>
-      <tr><td>RGPD (Art. 5 y 25)</td><td>Minimización y privacidad desde el diseño</td><td>Sanitización ex-ante en RAM antes de persistencia (${denied} bloqueos DLP).</td></tr>
+      <tr><td>EU AI Act (Art. 12, 14 y 27)</td><td>Trazabilidad, supervisión humana (HITL) y FRIA</td><td>Registro encadenado por hash, control HITL y módulo de auditoría FRIA en consola (${escapeHtml(inspections)} inspecciones).</td></tr>
+      <tr><td>RGPD (Art. 5 y 25)</td><td>Minimización y privacidad desde el diseño</td><td>Sanitización ex-ante en RAM antes de persistencia (${escapeHtml(denied)} bloqueos DLP).</td></tr>
       <tr><td>DORA (UE 2022/2554)</td><td>Resiliencia operativa digital en TIC</td><td>Política Fail-Closed y aislamiento lógico por <code>tenant_id</code>.</td></tr>
       <tr><td>CCN-STIC 863 (ENS)</td><td>Guardrails, acceso, trazabilidad y gobernanza IA</td><td>Controles en runtime/D1 y soporte documental FRIA/SoA sujeto a revisión del consultor.</td></tr>
       <tr><td>Art. 326 LEC</td><td>Integridad y verificabilidad documental</td><td>Firma Ed25519, árbol de Merkle y sellado temporal RFC 3161 verificables por lote.</td></tr>
@@ -1210,18 +1331,19 @@ function SaareConsoleInner() {
     } else {
       triggerBlobDownload(
         printableHtml,
-        `certificado-soberania-d1-${tenantId.toLowerCase()}-${Date.now()}.html`,
+        `certificado-soberania-d1-${cleanTenant.toLowerCase()}-${Date.now()}.html`,
         'text/html;charset=utf-8'
       );
     }
 
     triggerGovernance(
-      `Certificado de Soberanía D1 emitido para [${tenantId}] (SHA-256: ${certificateSha256.slice(0, 12)}...).`
+      `Certificado de Soberanía D1 emitido para [${cleanTenant}] (SHA-256: ${certificateSha256.slice(0, 12)}...).`
     );
-  }, [tenantId, evidences, forensicBatch, billingInfo, userEmail, soaCompiledHash, triggerGovernance]);
+  }, [tenantId, evidences, forensicBatch, billingInfo, userEmail, soaCompiledHash, legalGovernanceContext, triggerGovernance]);
 
   const handleVerifyEvidenceInclusion = useCallback(
     async (ev) => {
+      const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
       if (!forensicBatch?.merkleRoot || !forensicBatch?.proofsByEvidenceId) {
         triggerGovernance('Primero sella un lote de Merkle para verificar pruebas de inclusión.');
         return;
@@ -1239,16 +1361,11 @@ function SaareConsoleInner() {
       }
 
       try {
-        const headers = {
-          'Content-Type': 'application/json',
-          ...(tenantId ? { 'x-saare-tenant': tenantId } : {})
-        };
-        if (authToken) headers.Authorization = `Bearer ${authToken}`;
-
         const res = await fetch(getApiEndpoint('/api/v1/forensics/batch/verify'), {
           method: 'POST',
-          headers,
+          headers: buildTenantHeaders(cleanTenant, authToken, true),
           body: JSON.stringify({
+            ...(cleanTenant ? { tenantId: cleanTenant, tenant: cleanTenant } : {}),
             leafHash: proofEntry.leafHash,
             proof: proofEntry.proof,
             merkleRoot: forensicBatch.merkleRoot
@@ -1270,11 +1387,12 @@ function SaareConsoleInner() {
         triggerGovernance('Error al verificar la prueba de inclusión.');
       }
     },
-    [forensicBatch, tenantId, authToken, triggerGovernance]
+    [forensicBatch, tenantId, authToken, buildTenantHeaders, triggerGovernance]
   );
 
   const handleTenantChange = (rawTenant) => {
-    const newTenant = sanitizeTenantCode(rawTenant);
+    vaultSyncSeqRef.current += 1;
+    const newTenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
     selectTenant(newTenant);
     setTenantRulesEnabled(readStoredRulesEnabled(newTenant));
     setProtocolCommandsEnabled(readStoredProtocolCommands(newTenant));
@@ -1287,13 +1405,14 @@ function SaareConsoleInner() {
     setInclusionStatusByEvidence({});
     setSelectedEvidenceDetail(null);
     setSoaCompiledHash('');
+    setMetricsError('');
 
     if (newTenant) {
       writeStorageItem('saare_tenant_domain', newTenant);
       writeStorageItem('saare_tenant', newTenant);
-      fetchTelemetryDirectFromVault(newTenant);
+      fetchTelemetryDirectFromVault(newTenant, authToken);
       if (activeTab === 'RULES') {
-        fetchCustomRules(newTenant);
+        fetchCustomRules(newTenant, authToken);
       }
     } else {
       writeStorageItem('saare_tenant_domain', '');
@@ -1303,6 +1422,7 @@ function SaareConsoleInner() {
   };
 
   const handleLogout = () => {
+    vaultSyncSeqRef.current += 1;
     SESSION_STORAGE_KEYS.forEach((k) => {
       writeStorageItem(k, '');
     });
@@ -1324,6 +1444,7 @@ function SaareConsoleInner() {
     setProtocolOutput(null);
     setSelectedEvidenceDetail(null);
     setSoaCompiledHash('');
+    setMetricsError('');
     setSecondaryMode('');
     triggerGovernance('Sesión cerrada. Consola restablecida.');
   };
@@ -1346,8 +1467,8 @@ function SaareConsoleInner() {
   }, []);
 
   useEffect(() => {
-    if (tenantId) {
-      fetchTelemetryDirectFromVault(tenantId, authToken);
+    if (isValidTenantCode(tenantId)) {
+      fetchTelemetryDirectFromVault(sanitizeTenantCode(tenantId), authToken);
     }
   }, [tenantId, authToken, fetchTelemetryDirectFromVault]);
 
@@ -1365,8 +1486,8 @@ function SaareConsoleInner() {
           throw new Error('Introduce un Token Bearer o API Key válido.');
         }
 
-        if (!targetTenant || !isValidTenantId(targetTenant)) {
-          throw new Error('Indica el Tenant ID de tu organización.');
+        if (!isValidTenantCode(targetTenant)) {
+          throw new Error('Indica un Tenant ID válido de tu organización.');
         }
 
         const { cleanTenant } = persistSessionData({
@@ -1383,7 +1504,8 @@ function SaareConsoleInner() {
         return;
       }
 
-      const targetTenant = sanitizeTenantCode(authForm.tenantId || tenantId || '');
+      const rawTargetTenant = authForm.tenantId || tenantId || '';
+      const targetTenant = isValidTenantCode(rawTargetTenant) ? sanitizeTenantCode(rawTargetTenant) : '';
       const endpoint =
         authTab === 'SANDBOX'
           ? getApiEndpoint('/api/v1/sandbox/provision')
@@ -1406,10 +1528,7 @@ function SaareConsoleInner() {
 
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(targetTenant ? { 'x-saare-tenant': targetTenant } : {})
-        },
+        headers: buildTenantHeaders(targetTenant, '', true),
         body: JSON.stringify(payload)
       });
       const data = await res.json();
@@ -1418,9 +1537,8 @@ function SaareConsoleInner() {
         throw new Error(data?.message || data?.error || 'No se pudo completar la autenticación.');
       }
 
-      const newTenant = sanitizeTenantCode(
-        data.user?.tenantId || data.user?.tenantName || authForm.tenantId || ''
-      );
+      const candidateTenant = data.user?.tenantId || data.user?.tenantName || authForm.tenantId || '';
+      const newTenant = isValidTenantCode(candidateTenant) ? sanitizeTenantCode(candidateTenant) : '';
       const newEmail = data.user?.email || authForm.email;
       const newRole = data.user?.role || 'TENANT_ADMIN';
 
@@ -1446,21 +1564,16 @@ function SaareConsoleInner() {
   };
 
   const handleStartStripeUpgrade = async (targetPlan = 'PROFESSIONAL_649') => {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
     setIsBillingLoading(true);
     try {
-      const headers = {
-        'Content-Type': 'application/json',
-        ...(tenantId ? { 'x-saare-tenant': tenantId } : {})
-      };
-      if (authToken) headers.Authorization = `Bearer ${authToken}`;
-
       const res = await fetch(getApiEndpoint('/api/v1/billing/checkout'), {
         method: 'POST',
-        headers,
+        headers: buildTenantHeaders(cleanTenant, authToken, true),
         body: JSON.stringify({
           email: userEmail || undefined,
-          companyName: billingInfo?.companyName || tenantId || undefined,
-          tenantId: tenantId || undefined,
+          companyName: billingInfo?.companyName || cleanTenant || undefined,
+          tenantId: cleanTenant || undefined,
           planId: targetPlan
         })
       });
@@ -1481,14 +1594,13 @@ function SaareConsoleInner() {
   };
 
   const handleOpenStripePortal = async () => {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
     setIsBillingLoading(true);
     try {
-      const headers = {
-        'Content-Type': 'application/json',
-        ...(tenantId ? { 'x-saare-tenant': tenantId } : {})
-      };
-      if (authToken) headers.Authorization = `Bearer ${authToken}`;
-      const res = await fetch(getApiEndpoint('/api/v1/billing/portal'), { method: 'POST', headers });
+      const res = await fetch(getApiEndpoint('/api/v1/billing/portal'), {
+        method: 'POST',
+        headers: buildTenantHeaders(cleanTenant, authToken, true)
+      });
       const data = await res.json();
       if (res.ok && data?.url) {
         if (isSafeRedirectUrl(data.url)) {
@@ -1506,38 +1618,42 @@ function SaareConsoleInner() {
   };
 
   const handleDownloadL7Extension = () => {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : 'cliente';
     const a = document.createElement('a');
     a.href = '/deploy/saare_l7_proxy_extension.zip';
-    a.download = `saare_l7_proxy_extension_${tenantId || 'cliente'}.zip`;
+    a.download = `saare_l7_proxy_extension_${cleanTenant.toLowerCase()}.zip`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    triggerGovernance(`Paquete Extensión L7 (.ZIP) descargado para [${tenantId || 'cliente'}].`);
+    triggerGovernance(`Paquete Extensión L7 (.ZIP) descargado para [${cleanTenant}].`);
   };
 
   const handleDownloadSidecarPackage = () => {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : 'cliente';
     const a = document.createElement('a');
     a.href = '/deploy/saare_native_sidecar.zip';
-    a.download = `saare_native_sidecar_${tenantId || 'cliente'}.zip`;
+    a.download = `saare_native_sidecar_${cleanTenant.toLowerCase()}.zip`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    triggerGovernance(`Paquete Sidecar L7 (.ZIP) descargado para [${tenantId || 'cliente'}].`);
+    triggerGovernance(`Paquete Sidecar L7 (.ZIP) descargado para [${cleanTenant}].`);
   };
 
   const handleDownloadEnterpriseGpoReg = async () => {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
     try {
-      const query = tenantId ? `?tenant=${encodeURIComponent(tenantId)}` : '';
-      const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
-      const res = await fetch(getApiEndpoint(`/api/v1/deploy/gpo-policy${query}`), { headers });
+      const query = cleanTenant ? `?tenant=${encodeURIComponent(cleanTenant)}` : '';
+      const res = await fetch(getApiEndpoint(`/api/v1/deploy/gpo-policy${query}`), {
+        headers: buildTenantHeaders(cleanTenant, authToken, false)
+      });
       if (res.ok) {
         const regText = await res.text();
         triggerBlobDownload(
           regText,
-          `SAARE_L7_POLICY_${tenantId || 'cliente'}.reg`,
+          `SAARE_L7_POLICY_${(cleanTenant || 'cliente').toLowerCase()}.reg`,
           'text/plain;charset=utf-8'
         );
-        triggerGovernance(`Directiva GPO generada para [${tenantId || 'cliente'}].`);
+        triggerGovernance(`Directiva GPO generada para [${cleanTenant || 'cliente'}].`);
         return;
       }
     } catch {
@@ -1552,7 +1668,7 @@ function SaareConsoleInner() {
       'Windows Registry Editor Version 5.00',
       '',
       `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
-      `"TenantId"="${tenantId}"`,
+      `"TenantId"="${cleanTenant}"`,
       '"LicenseKey"=""',
       `"ProxyGateway"="${gateway}"`,
       `"TrustAnchor"="${trustAnchor}"`,
@@ -1562,13 +1678,14 @@ function SaareConsoleInner() {
 
     triggerBlobDownload(
       `${lines.join('\r\n')}\r\n`,
-      `SAARE_L7_POLICY_${tenantId || 'cliente'}.reg`,
+      `SAARE_L7_POLICY_${(cleanTenant || 'cliente').toLowerCase()}.reg`,
       'text/plain;charset=utf-8'
     );
-    triggerGovernance(`Plantilla GPO generada para [${tenantId || 'cliente'}].`);
+    triggerGovernance(`Plantilla GPO generada para [${cleanTenant || 'cliente'}].`);
   };
 
   const handleDownloadK8sManifest = () => {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : 'cliente';
     const yamlContent =
       [
         'apiVersion: v1',
@@ -1577,19 +1694,20 @@ function SaareConsoleInner() {
         '  name: saare-ip-manifest',
         '  namespace: saare-system',
         'data:',
-        `  TENANT_ID: "${tenantId}"`,
+        `  TENANT_ID: "${cleanTenant}"`,
         `  GATEWAY_URL: "${getApiEndpoint('/v1/chat/completions')}"`
       ].join('\n') + '\n';
 
     triggerBlobDownload(
       yamlContent,
-      `01-ip-manifest-${(tenantId || 'cliente').toLowerCase()}.yaml`,
+      `01-ip-manifest-${cleanTenant.toLowerCase()}.yaml`,
       'text/yaml;charset=utf-8'
     );
     triggerGovernance('Manifiesto YAML K8s generado.');
   };
 
   const handleDownloadIso42001Dossier = useCallback(() => {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : 'UNASSIGNED';
     const inspections = evidences.length;
     const denied = evidences.filter((e) => e.decision === 'DENY').length;
     const allowed = inspections - denied;
@@ -1598,9 +1716,10 @@ function SaareConsoleInner() {
     const dossier = {
       reportType: 'SAARE_ISO_42001_RGPD_COMPLIANCE_DOSSIER',
       generatedAt: new Date().toISOString(),
-      tenantId: tenantId || 'UNASSIGNED',
+      tenantId: cleanTenant,
       planId: billingInfo?.planId || readStorageItem('saare_plan_id') || 'N/A',
       soaCompiledHash: soaCompiledHash || null,
+      legalGovernance: legalGovernanceContext,
       metrics: {
         totalInspections: inspections,
         allowedCount: allowed,
@@ -1623,1145 +1742,293 @@ function SaareConsoleInner() {
       rulesEnabled: tenantRulesEnabled,
       activeCustomRulesCount: customRules.length,
       customRules,
-      protocolCommandsEnabled,
-      iso42001BaselineControls: ISO_42001_PRESET_RULES.map((r) => r.id),
-      recentEvidenceHashes: evidences.slice(0, 25).map((e) => ({
-        id: e.id,
-        timestamp: e.rawTimestamp,
-        decision: e.decision,
-        merkleRoot: e.merkleRoot || null
-      }))
+      protocolCommandsEnabled
     };
 
     triggerBlobDownload(
       JSON.stringify(dossier, null, 2),
-      `dossier-iso42001-${(tenantId || 'cliente').toLowerCase()}-${Date.now()}.json`,
+      `dossier-iso42001-${cleanTenant.toLowerCase()}-${Date.now()}.json`,
       'application/json;charset=utf-8'
     );
-    triggerGovernance(`Dossier ISO 42001 / RGPD descargado para [${tenantId || 'cliente'}].`);
+    triggerGovernance(`Dossier ISO 42001 / RGPD exportado para [${cleanTenant}].`);
   }, [
-    evidences,
     tenantId,
+    evidences,
+    forensicBatch,
     billingInfo,
     soaCompiledHash,
-    forensicBatch,
+    legalGovernanceContext,
     tenantRulesEnabled,
     customRules,
     protocolCommandsEnabled,
     triggerGovernance
   ]);
 
-  const handleExportTracesJson = useCallback(() => {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      tenantId: tenantId || 'UNASSIGNED',
-      totalRecords: evidences.length,
-      traces: evidences.map((ev) => ({
-        id: ev.id,
-        timestamp: ev.rawTimestamp,
-        decision: ev.decision,
-        verdict: ev.verdict,
-        category: ev.cat,
-        promptSanitized: ev.prompt,
-        merkleRoot: ev.merkleRoot,
-        latencyMs: ev.latency
-      }))
-    };
+  const handleEvaluatePrompt = useCallback(
+    async (e) => {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      const promptText = String(testPrompt || '').trim();
+      if (!promptText) return;
 
-    triggerBlobDownload(
-      JSON.stringify(payload, null, 2),
-      `trazas-l7-${(tenantId || 'cliente').toLowerCase()}-${Date.now()}.json`,
-      'application/json;charset=utf-8'
-    );
-    triggerGovernance(`Exportadas ${evidences.length} trazas en JSON para [${tenantId || 'cliente'}].`);
-  }, [tenantId, evidences, triggerGovernance]);
-
-  const handleOpenPdfReport = useCallback((evidence) => {
-    setSelectedEvidenceForPdf(evidence);
-    setShowOfficialReportModal(true);
-  }, []);
-
-  const handleGenerateAuditToken = () => {
-    const auditTokenPreview = `AUD-${(tenantId || 'TENANT').toUpperCase()}-${Date.now()
-      .toString(36)
-      .toUpperCase()}`;
-    triggerBlobDownload(
-      JSON.stringify(
-        {
-          issuedAt: new Date().toISOString(),
-          tenantId: tenantId || 'UNASSIGNED',
-          requestedBy: userEmail || 'anonymous',
-          auditToken: auditTokenPreview,
-          ttlMinutes: 60
-        },
-        null,
-        2
-      ),
-      `audit-token-${(tenantId || 'cliente').toLowerCase()}.json`
-    );
-    triggerGovernance(`Token de auditoría generado (${auditTokenPreview}).`);
-  };
-
-  const handleDownloadTechnicalTeaser = () => {
-    triggerBlobDownload(
-      JSON.stringify(
-        {
-          product: 'S.A.A.R.E. Console GRC & Ex-Ante L7 Runtime',
-          compliance: [
-            'EU AI Act',
-            'RGPD',
-            'DORA',
-            'NIS2',
-            'ISO 27001',
-            'ISO 42001',
-            'ISO 27037',
-            'CCN-STIC 863',
-            'Art. 326 LEC'
-          ],
-          generatedAt: new Date().toISOString()
-        },
-        null,
-        2
-      ),
-      'saare-technical-teaser.json'
-    );
-    triggerGovernance('Teaser técnico descargado.');
-  };
-
-  const handleExportLecActa = useCallback(() => {
-    triggerBlobDownload(
-      JSON.stringify(
-        {
-          documentType: 'ACTA_EVIDENCIA_DIGITAL_ART_326_LEC_ISO_27037',
-          generatedAt: new Date().toISOString(),
-          tenantId: tenantId || 'UNASSIGNED',
-          totalEvidences: evidences.length,
-          chainSample: evidences.slice(0, 15).map((e) => ({
-            id: e.id,
-            timestamp: e.rawTimestamp,
-            decision: e.decision,
-            merkleRoot: e.merkleRoot || null
-          }))
-        },
-        null,
-        2
-      ),
-      `acta-lec-iso27037-${(tenantId || 'cliente').toLowerCase()}-${Date.now()}.json`
-    );
-    triggerGovernance('Acta probatoria Art. 326 LEC / ISO 27037 generada.');
-  }, [tenantId, evidences, triggerGovernance]);
-
-  const handleDownloadIso27037Manifest = useCallback(async () => {
-    try {
-      const headers = {
-        ...(tenantId ? { 'x-saare-tenant': tenantId } : {}),
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
-      };
-      const res = await fetch(getApiEndpoint('/api/v1/forensics/manifest'), { headers });
-      if (res.status === 401) {
-        handleUnauthorizedSession('manifiesto ISO/IEC 27037');
-        return;
-      }
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const rawText = await res.text();
-      const headerHash = res.headers.get('X-SAARE-Manifest-SHA256') || '';
-      const localHash = await computeSha256Hex(rawText);
-
-      const dateStamp = new Date().toISOString().slice(0, 10);
-      triggerBlobDownload(
-        rawText,
-        `iso27037-attestation-manifest-${dateStamp}.json`,
-        'application/json;charset=utf-8'
-      );
-
-      const matchNote = headerHash
-        ? headerHash === localHash
-          ? `SHA-256 verificado (${localHash.slice(0, 12)}...)`
-          : `Aviso: hash cabecera distinto al local (${localHash.slice(0, 12)}...)`
-        : `SHA-256: ${localHash.slice(0, 12)}...`;
-
-      triggerGovernance(`Manifiesto ISO/IEC 27037 descargado · ${matchNote}`);
-    } catch {
-      triggerGovernance('No se pudo obtener el manifiesto ISO/IEC 27037 desde la API.');
-    }
-  }, [tenantId, authToken, handleUnauthorizedSession, triggerGovernance]);
-
-  const handleUnifiedEvidenceExport = useCallback(
-    async (format = exportFormat) => {
-      switch (format) {
-        case 'ISO_42001':
-          handleDownloadIso42001Dossier();
-          break;
-        case 'ISO_27037':
-          await handleDownloadIso27037Manifest();
-          break;
-        case 'TRACES_JSON':
-          handleExportTracesJson();
-          break;
-        case 'SOVEREIGNTY_CERT':
-          await handleExportTenantSovereigntyCertificate();
-          break;
-        case 'ACTA_LEC':
-        default:
-          handleExportLecActa();
-          break;
+      setIsEvaluating(true);
+      try {
+        const res = await apiService.interceptPrompt(promptText, {
+          tenant: tenantId,
+          user: userEmail,
+          role,
+          token: authToken,
+          legalGovernance: legalGovernanceContext
+        });
+        setTestResult(res);
+        if (isValidTenantCode(tenantId)) {
+          await fetchTelemetryDirectFromVault(sanitizeTenantCode(tenantId), authToken);
+        }
+      } finally {
+        setIsEvaluating(false);
       }
     },
-    [
-      exportFormat,
-      handleDownloadIso42001Dossier,
-      handleDownloadIso27037Manifest,
-      handleExportTracesJson,
-      handleExportTenantSovereigntyCertificate,
-      handleExportLecActa
-    ]
+    [testPrompt, tenantId, userEmail, role, authToken, legalGovernanceContext, fetchTelemetryDirectFromVault]
   );
 
-  const runProtocolCommandNow = useCallback(
+  const executeProtocolCommand = useCallback(
     async (cmd) => {
-      if (!cmd?.prompt) return;
-
-      const cleanRef = String(dossierRef || '').trim();
-      const effectivePrompt = cleanRef
-        ? `${cmd.prompt} [Expediente/Activo: ${cleanRef}]`
-        : cmd.prompt;
-
+      if (!cmd) return;
       setRunningProtocolCode(cmd.code);
-      const t0 = performance.now();
-
       try {
-        const data = await apiService.interceptPrompt({
-          prompt: effectivePrompt,
-          commandCode: cmd.code,
-          ...(cleanRef ? { dossierRef: cleanRef } : {}),
-          user: userEmail,
+        const res = await apiService.interceptPrompt(cmd.prompt, {
           tenant: tenantId,
+          user: userEmail,
+          role,
           token: authToken,
-          role
+          protocolCommand: cmd.code,
+          hitlRequired: cmd.code === 'SAARE-MD-LEGAL',
+          legalGovernance: {
+            ...legalGovernanceContext,
+            hitlRequired: cmd.code === 'SAARE-MD-LEGAL' ? true : legalGovernanceContext.hitlRequired
+          }
         });
-        const latencyMs = `${(performance.now() - t0).toFixed(2)} ms`;
-        if (data?.httpStatus === 401 || data?.verdict === 'UNAUTHORIZED_401') {
-          handleUnauthorizedSession(`comando ${cmd.code}`);
-        }
-        const isDeny =
-          data?.decision === 'DENY' ||
-          data?.verdict === 'FAIL_CLOSED_BLOCKED' ||
-          data?.verdict === 'UNAUTHORIZED_401' ||
-          data?.verdict === 'RECHAZADO';
-
         setProtocolOutput({
-          code: cmd.code,
+          command: cmd.code,
           label: cmd.label,
-          dossierRef: cleanRef || 'N/A',
-          decision: isDeny ? 'DENY' : 'ALLOW',
-          verdict: data?.verdict || (isDeny ? 'RECHAZADO' : 'PERMITIDO'),
-          evidenceId: data?.evidence_id || data?.trace_id || 'N/A',
-          hash:
-            data?.chainHash ||
-            data?.enforcement?.ms3vIntegrityHash ||
-            data?.proofBundle?.ms3vAudit?.hash ||
-            'N/A',
-          latency: latencyMs,
-          content:
-            data?.inference?.responseContent ||
-            data?.sanitizedOutput ||
-            data?.sanitizedPrompt ||
-            data?.message ||
-            data?.error ||
-            ''
+          timestamp: new Date().toISOString(),
+          result: res
         });
-
-        triggerGovernance(`Comando ${cmd.code} ejecutado (${isDeny ? 'DENY' : 'ALLOW'}).`);
-        if (tenantId) {
-          await fetchTelemetryDirectFromVault(tenantId, authToken);
+        triggerGovernance(`Protocolo ${cmd.code} ejecutado.`);
+        if (isValidTenantCode(tenantId)) {
+          await fetchTelemetryDirectFromVault(sanitizeTenantCode(tenantId), authToken);
         }
-      } catch (err) {
-        triggerGovernance(err?.message || `Error al ejecutar ${cmd.code}.`);
       } finally {
         setRunningProtocolCode('');
       }
     },
-    [
-      dossierRef,
-      tenantId,
-      authToken,
-      userEmail,
-      role,
-      handleUnauthorizedSession,
-      triggerGovernance,
-      fetchTelemetryDirectFromVault
-    ]
+    [tenantId, userEmail, role, authToken, legalGovernanceContext, triggerGovernance, fetchTelemetryDirectFromVault]
   );
 
-  const handleExecuteProtocolCommand = useCallback(
+  const handleRunProtocolCommand = useCallback(
     async (cmd) => {
-      if (!cmd?.prompt) return;
-
-      if (protocolCommandsEnabled[cmd.code] === false) {
-        triggerGovernance(`El comando ${cmd.code} está desactivado en la consola.`);
-        return;
-      }
-
+      if (!cmd) return;
       if (cmd.danger) {
         setPendingDangerCommand(cmd);
         return;
       }
-
-      await runProtocolCommandNow(cmd);
+      await executeProtocolCommand(cmd);
     },
-    [protocolCommandsEnabled, triggerGovernance, runProtocolCommandNow]
+    [executeProtocolCommand]
   );
 
-  const handleExecuteTestExAnte = async (customPrompt = null) => {
-    const promptToRun = customPrompt || testPrompt;
-    if (!promptToRun.trim()) return;
-
-    setIsEvaluating(true);
-    const t0 = performance.now();
-
-    try {
-      const data = await apiService.interceptPrompt({
-        prompt: promptToRun,
-        user: userEmail,
-        tenant: tenantId,
-        token: authToken,
-        role
-      });
-      const latencyMs = `${(performance.now() - t0).toFixed(2)} ms`;
-      if (data?.httpStatus === 401 || data?.verdict === 'UNAUTHORIZED_401') {
-        handleUnauthorizedSession('evaluación ex-ante');
-      }
-      const isDeny =
-        data?.decision === 'DENY' ||
-        data?.verdict === 'FAIL_CLOSED_BLOCKED' ||
-        data?.verdict === 'UNAUTHORIZED_401' ||
-        data?.verdict === 'RECHAZADO';
-
-      const evalResult = {
-        verdict:
-          data?.verdict === 'UNAUTHORIZED_401'
-            ? 'NO AUTORIZADO (HTTP 401)'
-            : isDeny
-              ? 'RECHAZADO / SANITIZADO EN RAM'
-              : 'PERMITIDO CONFORME',
-        decision: isDeny ? 'DENY' : 'ALLOW',
-        sanitizedPrompt: isDeny
-          ? '[PAYLOAD BLOQUEADO Y REDACTADO EN RAM]'
-          : redactSensitiveText(
-              data?.sanitizedPrompt || data?.enforcement?.executedCommand || promptToRun
-            ),
-        latency: latencyMs,
-        seal: data?.enforcement?.ms3vIntegrityHash || data?.proofBundle?.ms3vAudit?.hash || ''
-      };
-
-      setTestResult(evalResult);
-      triggerGovernance(`Prompt interceptado (${evalResult.decision}).`);
-      await fetchTelemetryDirectFromVault(tenantId, authToken);
-    } catch (err) {
-      triggerGovernance(err?.message || 'Error al evaluar el prompt en el gateway L7.');
-    } finally {
-      setIsEvaluating(false);
-    }
-  };
-
-  const activeInspectedTrace = selectedEvidenceDetail || evidences[0] || null;
-
-  const { totalInspecciones, totalDeny, tasaBloqueo } = useMemo(() => {
+  const kpiSummary = useMemo(() => {
     const total = evidences.length;
-    const denied = evidences.filter((e) => e.decision === 'DENY').length;
-    const rate = total > 0 ? ((denied / total) * 100).toFixed(1) : '0.0';
-    return { totalInspecciones: total, totalDeny: denied, tasaBloqueo: rate };
+    const denied = evidences.filter((ev) => ev.decision === 'DENY').length;
+    const allowed = total - denied;
+    const avgLatency =
+      total > 0
+        ? Math.round(evidences.reduce((acc, ev) => acc + Number(ev.latency || 0), 0) / total)
+        : 0;
+    return { total, allowed, denied, avgLatency };
   }, [evidences]);
 
-  const resolvedApiKey = billingInfo?.credentials?.licenseKey || readStorageItem('saare_api_key') || '';
-  const isUnconfiguredClient = !authToken && !tenantId;
-
-  const detailPanel =
-    activeRoute?.id === routes.EVIDENCE.id && activeInspectedTrace ? (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '0.75rem' }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '6px'
-          }}
-        >
-          <span
-            style={{
-              fontSize: '10px',
-              fontWeight: '800',
-              color: CR_PALETTE.textSecondary,
-              textTransform: 'uppercase',
-              letterSpacing: '0.06em'
-            }}
-          >
-            Ficha técnica de evidencia · CR-4043-1
-          </span>
-          <span style={{ fontSize: '0.66rem', color: CR_PALETTE.textSecondary }}>
-            {tenantId || 'TENANT'}
-          </span>
-        </div>
-
-        <div
-          style={{
-            background: CR_PALETTE.surfaceCard,
-            border: `1px solid ${CR_PALETTE.borderNeutral}`,
-            borderRadius: '6px',
-            padding: '10px 12px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>ID:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textPrimary, fontWeight: '700' }}>
-              {activeInspectedTrace.evidenceId || activeInspectedTrace.id}
-            </span>
-          </div>
-          <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Tenant:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textPrimary }}>
-              {activeInspectedTrace.tenant || tenantId || '—'}
-            </span>
-          </div>
-          <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Veredicto:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textPrimary }}>
-              {activeInspectedTrace.verdict || activeInspectedTrace.decision}
-            </span>
-          </div>
-          <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Flujo / Ciclo:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textSecondary, fontSize: '0.67rem' }}>
-              {activeInspectedTrace.lifecycle || 'INBOUND_RAM -> POLICY_CHECK -> D1_CHAINED'}
-            </span>
-          </div>
-          <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Prompt:</strong>{' '}
-            <span style={{ color: CR_PALETTE.textSecondary }}>
-              {activeInspectedTrace.prompt || '(Sin instrucción)'}
-            </span>
-          </div>
-          {activeInspectedTrace.responseOutput && (
-            <div>
-              <strong style={{ color: CR_PALETTE.textSecondary }}>Salida:</strong>{' '}
-              <span style={{ color: CR_PALETTE.textSecondary }}>
-                {activeInspectedTrace.responseOutput}
-              </span>
-            </div>
-          )}
-          <div style={{ wordBreak: 'break-all' }}>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Hash:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textSecondary, fontSize: '0.67rem' }}>
-              {activeInspectedTrace.hash || activeInspectedTrace.merkleRoot || '—'}
-            </span>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <select
-            aria-label="Tipo de acta o informe a exportar"
-            value={exportFormat}
-            onChange={(e) => setExportFormat(e.target.value)}
-            style={{
-              padding: '6px 8px',
-              borderRadius: '6px',
-              border: `1px solid ${CR_PALETTE.borderNeutral}`,
-              background: CR_PALETTE.surfaceInput,
-              color: CR_PALETTE.textPrimary,
-              fontSize: '0.7rem',
-              fontWeight: '700'
-            }}
-          >
-            <option value="ACTA_LEC">Acta LEC / ISO 27037 (.json)</option>
-            <option value="ISO_42001">Dossier ISO 42001 / RGPD (.json)</option>
-            <option value="ISO_27037">Manifiesto ISO/IEC 27037 (.json)</option>
-            <option value="TRACES_JSON">Trazas L7 (.json)</option>
-            <option value="SOVEREIGNTY_CERT">Certificado Soberanía D1 (Imprimir/HTML)</option>
-          </select>
-
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => handleUnifiedEvidenceExport(exportFormat)}
-              style={{
-                flex: 1,
-                padding: '7px 10px',
-                borderRadius: '6px',
-                border: `1px solid ${CR_PALETTE.cr4206Slate}`,
-                background: CR_PALETTE.cr4206Slate,
-                color: CR_PALETTE.cr4001,
-                fontSize: '0.7rem',
-                fontWeight: '800',
-                cursor: 'pointer'
-              }}
-            >
-              Exportar acta/informe
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenPdfReport(activeInspectedTrace.raw || activeInspectedTrace)}
-              style={{
-                padding: '7px 10px',
-                borderRadius: '6px',
-                border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                background: CR_PALETTE.surfaceDark,
-                color: CR_PALETTE.textPrimary,
-                fontSize: '0.7rem',
-                fontWeight: '700',
-                cursor: 'pointer'
-              }}
-            >
-              Informe PDF
-            </button>
-          </div>
-        </div>
-      </div>
-    ) : null;
-
-  const renderMainContent = () => {
-    if (secondaryMode === 'SUBSIDIES') {
-      return (
-        <SubsidiesHub
-          tenantId={tenantId}
-          onBack={() => {
-            setSecondaryMode('');
-            navigateTo(routes.GOVERNANCE);
-          }}
-        />
-      );
-    }
-
-    if (secondaryMode === 'EXECUTIVE') {
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => {
-                setSecondaryMode('');
-                navigateTo(routes.OVERVIEW);
-              }}
-              style={{
-                padding: '6px 12px',
-                borderRadius: '6px',
-                border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                background: CR_PALETTE.surfaceCard,
-                color: CR_PALETTE.textPrimary,
-                fontSize: '0.74rem',
-                fontWeight: '700',
-                cursor: 'pointer'
-              }}
-            >
-              Volver a Resumen general
-            </button>
-            <button
-              type="button"
-              onClick={() => setSecondaryMode('SUBSIDIES')}
-              style={{
-                padding: '6px 12px',
-                borderRadius: '6px',
-                border: `1px solid ${CR_PALETTE.cr4206Slate}`,
-                background: CR_PALETTE.cr4206Slate,
-                color: CR_PALETTE.cr4001,
-                fontSize: '0.74rem',
-                fontWeight: '800',
-                cursor: 'pointer'
-              }}
-            >
-              Subvenciones
-            </button>
-          </div>
-          <ExecutiveView
-            tenantId={tenantId}
-            userRole={role}
-            evidences={evidences}
-            onManageSeats={() => setShowSeatsModal(true)}
-          />
-        </div>
-      );
-    }
-
-    const sharedActionProps = {
-      tenantId,
-      authToken,
-      userEmail,
-      role,
-      timeStr,
-      billingInfo,
-      isBillingLoading,
-      forensicBatch,
-      isSealingBatch,
-      inclusionStatusByEvidence,
-      soaCompiledHash,
-      evidences,
-      tenantMetrics,
-      customRules,
-      tenantRulesEnabled,
-      ruleForm,
-      setRuleForm,
-      isRulesLoading,
-      activeTab,
-      setActiveTab,
-      testPrompt,
-      setTestPrompt,
-      testResult,
-      isEvaluating,
-      runningProtocolCode,
-      protocolOutput,
-      dossierRef,
-      setDossierRef,
-      protocolCommands: SAARE_PROTOCOL_COMMANDS,
-      protocolCommandsEnabled,
-      availableTenants,
-      resolvedApiKey,
-      totalInspecciones,
-      totalDeny,
-      tasaBloqueo,
-      isFetchingVault,
-      isFetchingMetrics,
-      metricsError,
-      onTenantChange: handleTenantChange,
-      onOpenAuthModal: (tab = 'TOKEN') => {
-        setAuthError('');
-        setAuthTab(tab);
-        setAuthForm((prev) => ({
-          ...prev,
-          token: authToken || '',
-          tenantId: tenantId || '',
-          email: userEmail || ''
-        }));
-        setShowAuthModal(true);
-      },
-      onLogout: handleLogout,
-      onSyncVault: fetchTelemetryDirectFromVault,
-      onFetchMetrics: fetchTenantMetrics,
-      onFetchRules: fetchCustomRules,
-      onToggleTenantRules: handleToggleTenantRules,
-      onApplyIso42001: handleApplyIso42001Governance,
-      onSaveCustomRule: handleSaveCustomRule,
-      onRemoveCustomRule: handleRemoveCustomRule,
-      onToggleProtocolCommand: handleToggleProtocolCommand,
-      onSetAllProtocolCommands: handleSetAllProtocolCommands,
-      onExecuteProtocolCommand: handleExecuteProtocolCommand,
-      onExecuteTestExAnte: handleExecuteTestExAnte,
-      onSealForensicBatch: handleSealForensicBatch,
-      onDownloadForensicBatchBundle: handleDownloadForensicBatchBundle,
-      onDownloadTsaToken: handleDownloadTsaToken,
-      onVerifyEvidenceInclusion: handleVerifyEvidenceInclusion,
-      onOpenPdfReport: handleOpenPdfReport,
-      onOpenSeatsModal: () => setShowSeatsModal(true),
-      onOpenExportModal: () => setShowExportModal(true),
-      onOpenFriaModal: () => setShowFriaModal(true),
-      onOpenExecutiveView: () => setSecondaryMode('EXECUTIVE'),
-      onOpenSubsidiesHub: () => setSecondaryMode('SUBSIDIES'),
-      onStartStripeUpgrade: handleStartStripeUpgrade,
-      onOpenStripePortal: handleOpenStripePortal,
-      onExportSovereigntyCert: handleExportTenantSovereigntyCertificate,
-      onDownloadL7Extension: handleDownloadL7Extension,
-      onDownloadSidecarPackage: handleDownloadSidecarPackage,
-      onDownloadGpoReg: handleDownloadEnterpriseGpoReg,
-      onDownloadK8sManifest: handleDownloadK8sManifest,
-      onDownloadIso42001Dossier: handleDownloadIso42001Dossier,
-      onDownloadIso27037Manifest: handleDownloadIso27037Manifest,
-      onExportTracesJson: handleExportTracesJson,
-      onGenerateAuditToken: handleGenerateAuditToken,
-      onDownloadTechnicalTeaser: handleDownloadTechnicalTeaser,
-      onExportLecActa: handleExportLecActa,
-      onUnifiedEvidenceExport: handleUnifiedEvidenceExport,
-      onTriggerGovernance: triggerGovernance,
-      SoaCompilerSlot: (
-        <SoaIso42001CompilerButton
-          apiBaseUrl={getApiEndpoint('')}
-          tenantId={tenantId}
-          authToken={authToken}
-          userEmail={userEmail}
-          onCompiled={(hash) => {
-            setSoaCompiledHash(String(hash || '').trim());
-            triggerGovernance(
-              `SoA ISO 42001 compilada (${String(hash || '').slice(0, 12)}...) para [${tenantId || 'TENANT'}].`
-            );
-          }}
-        />
-      )
-    };
-
-    switch (activeRoute?.id) {
-      case routes.RUNTIME.id:
-        return <RuntimeView {...sharedActionProps} />;
-      case routes.EVIDENCE.id:
-        return (
-          <EvidenceView
-            {...sharedActionProps}
-            onSelectEvidence={(ev) => setSelectedEvidenceDetail(ev || null)}
-          />
-        );
-      case routes.GOVERNANCE.id:
-        return <GovernanceView {...sharedActionProps} />;
-      case routes.ADMINISTRATION.id:
-        return <AdministrationView {...sharedActionProps} />;
-      case routes.OVERVIEW.id:
-      default:
-        return <OverviewView {...sharedActionProps} />;
-    }
+  const shellProps = {
+    palette: CR_PALETTE,
+    timeStr,
+    tenantId,
+    availableTenants,
+    onTenantChange: handleTenantChange,
+    userEmail,
+    role,
+    authToken,
+    onOpenAuthModal: () => {
+      setAuthError('');
+      setShowAuthModal(true);
+    },
+    onLogout: handleLogout,
+    governanceStatus,
+    secondaryMode,
+    setSecondaryMode,
+    onOpenOfficialReport: () => setShowOfficialReportModal(true),
+    onOpenSeatsModal: () => setShowSeatsModal(true),
+    onOpenExportModal: () => setShowExportModal(true),
+    onOpenFriaModal: () => setShowFriaModal(true),
+    onExportSovereigntyCert: handleExportTenantSovereigntyCertificate,
+    onDownloadIso42001Dossier: handleDownloadIso42001Dossier
   };
 
+  let currentView = null;
+  if (secondaryMode === 'EXECUTIVE') {
+    currentView = (
+      <ExecutiveView
+        tenantId={tenantId}
+        evidences={evidences}
+        kpiSummary={kpiSummary}
+        forensicBatch={forensicBatch}
+        onBack={() => setSecondaryMode('')}
+      />
+    );
+  } else if (secondaryMode === 'SUBSIDIES') {
+    currentView = (
+      <SubsidiesHub
+        tenantId={tenantId}
+        onBack={() => setSecondaryMode('')}
+      />
+    );
+  } else {
+    switch (activeRoute?.id) {
+      case routes.RUNTIME?.id:
+        currentView = (
+          <RuntimeView
+            tenantId={tenantId}
+            testPrompt={testPrompt}
+            setTestPrompt={setTestPrompt}
+            testResult={testResult}
+            isEvaluating={isEvaluating}
+            onEvaluatePrompt={handleEvaluatePrompt}
+            protocolCommands={SAARE_PROTOCOL_COMMANDS}
+            protocolCommandsEnabled={protocolCommandsEnabled}
+            runningProtocolCode={runningProtocolCode}
+            protocolOutput={protocolOutput}
+            onRunProtocolCommand={handleRunProtocolCommand}
+            onToggleProtocolCommand={handleToggleProtocolCommand}
+            onSetAllProtocolCommands={handleSetAllProtocolCommands}
+            onDownloadL7Extension={handleDownloadL7Extension}
+            onDownloadSidecarPackage={handleDownloadSidecarPackage}
+            onDownloadGpoReg={handleDownloadEnterpriseGpoReg}
+            onDownloadK8sManifest={handleDownloadK8sManifest}
+          />
+        );
+        break;
+
+      case routes.EVIDENCE?.id:
+        currentView = (
+          <EvidenceView
+            tenantId={tenantId}
+            evidences={evidences}
+            isFetchingVault={isFetchingVault}
+            onSyncVault={() => fetchTelemetryDirectFromVault(tenantId, authToken)}
+            forensicBatch={forensicBatch}
+            isSealingBatch={isSealingBatch}
+            onSealForensicBatch={handleSealForensicBatch}
+            onDownloadBatchBundle={handleDownloadForensicBatchBundle}
+            onDownloadTsaToken={handleDownloadTsaToken}
+            inclusionStatusByEvidence={inclusionStatusByEvidence}
+            onVerifyEvidenceInclusion={handleVerifyEvidenceInclusion}
+            selectedEvidenceDetail={selectedEvidenceDetail}
+            setSelectedEvidenceDetail={setSelectedEvidenceDetail}
+            onOpenEvidencePdf={(ev) => {
+              setSelectedEvidenceForPdf(ev);
+              setShowOfficialReportModal(true);
+            }}
+            onExportSovereigntyCert={handleExportTenantSovereigntyCertificate}
+          />
+        );
+        break;
+
+      case routes.GOVERNANCE?.id:
+        currentView = (
+          <GovernanceView
+            tenantId={tenantId}
+            customRules={customRules}
+            tenantRulesEnabled={tenantRulesEnabled}
+            isRulesLoading={isRulesLoading}
+            ruleForm={ruleForm}
+            setRuleForm={setRuleForm}
+            onToggleTenantRules={handleToggleTenantRules}
+            onApplyIso42001Governance={handleApplyIso42001Governance}
+            onSaveCustomRule={handleSaveCustomRule}
+            onRemoveCustomRule={handleRemoveCustomRule}
+            onRefreshRules={() => fetchCustomRules(tenantId, authToken)}
+            soaCompiledHash={soaCompiledHash}
+            dossierRef={dossierRef}
+            setDossierRef={setDossierRef}
+            onOpenFriaModal={() => setShowFriaModal(true)}
+            onDownloadIso42001Dossier={handleDownloadIso42001Dossier}
+          />
+        );
+        break;
+
+      case routes.ADMINISTRATION?.id:
+        currentView = (
+          <AdministrationView
+            tenantId={tenantId}
+            userEmail={userEmail}
+            role={role}
+            authToken={authToken}
+            billingInfo={billingInfo}
+            isBillingLoading={isBillingLoading}
+            onStartStripeUpgrade={handleStartStripeUpgrade}
+            onOpenStripePortal={handleOpenStripePortal}
+            onOpenSeatsModal={() => setShowSeatsModal(true)}
+            onDownloadL7Extension={handleDownloadL7Extension}
+            onDownloadSidecarPackage={handleDownloadSidecarPackage}
+            onDownloadGpoReg={handleDownloadEnterpriseGpoReg}
+            onDownloadK8sManifest={handleDownloadK8sManifest}
+          />
+        );
+        break;
+
+      case routes.OVERVIEW?.id:
+      default:
+        currentView = (
+          <OverviewView
+            tenantId={tenantId}
+            evidences={evidences}
+            tenantMetrics={tenantMetrics}
+            kpiSummary={kpiSummary}
+            isFetchingVault={isFetchingVault}
+            isFetchingMetrics={isFetchingMetrics}
+            metricsError={metricsError}
+            forensicBatch={forensicBatch}
+            soaCompiledHash={soaCompiledHash}
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+            onSyncVault={() => fetchTelemetryDirectFromVault(tenantId, authToken)}
+            onNavigate={navigateTo}
+            onOpenFriaModal={() => setShowFriaModal(true)}
+            onOpenExportModal={() => setShowExportModal(true)}
+            onExportSovereigntyCert={handleExportTenantSovereigntyCertificate}
+          />
+        );
+        break;
+    }
+  }
+
   return (
-    <>
-      {governanceStatus && (
-        <div
-          role="status"
-          style={{
-            position: 'fixed',
-            bottom: '20px',
-            right: '20px',
-            background: CR_PALETTE.cr4206Slate,
-            color: CR_PALETTE.cr4001,
-            border: `1px solid ${CR_PALETTE.cr4206Charcoal}`,
-            padding: '12px 20px',
-            borderRadius: '8px',
-            zIndex: 10000,
-            fontWeight: '800',
-            fontSize: '0.82rem',
-            boxShadow: '0 8px 20px rgba(26, 29, 32, 0.16)'
-          }}
-        >
-          {governanceStatus}
-        </div>
-      )}
+    <ConsoleShell {...shellProps}>
+      {currentView}
 
-      <ConsoleShell
-        detailPanel={detailPanel}
-        availableTenants={availableTenants.map((t) => t.id)}
-        onLogout={authToken || tenantId ? handleLogout : undefined}
-      >
-        {isUnconfiguredClient && (
-          <div
-            style={{
-              marginBottom: '16px',
-              padding: '14px 18px',
-              background: CR_PALETTE.surfaceCard,
-              border: `1px solid ${CR_PALETTE.borderNeutral}`,
-              borderLeft: `4px solid ${CR_PALETTE.cr4206Slate}`,
-              borderRadius: '10px',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '12px'
-            }}
-          >
-            <div>
-              <div style={{ fontWeight: '800', color: CR_PALETTE.textPrimary, fontSize: '0.88rem' }}>
-                Entorno multitenant pendiente de sesión — CR-4043-1
-              </div>
-              <div style={{ color: CR_PALETTE.textSecondary, fontSize: '0.76rem', marginTop: '3px' }}>
-                Carga tu Token Bearer / API Key e identificador de Tenant para operar sobre la bóveda D1 aislada.
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthError('');
-                setAuthTab('TOKEN');
-                setShowAuthModal(true);
-              }}
-              style={{
-                padding: '8px 14px',
-                background: CR_PALETTE.cr4206Slate,
-                color: CR_PALETTE.cr4001,
-                border: `1px solid ${CR_PALETTE.cr4206Charcoal}`,
-                borderRadius: '6px',
-                fontWeight: '800',
-                fontSize: '0.75rem',
-                cursor: 'pointer'
-              }}
-            >
-              CARGAR TOKEN
-            </button>
-          </div>
-        )}
+      <SoaIso42001CompilerButton
+        tenantId={tenantId}
+        authToken={authToken}
+        onCompiled={(hash) => {
+          setSoaCompiledHash(hash);
+          triggerGovernance(`SoA ISO 42001 compilado (${hash.slice(0, 12)}...).`);
+        }}
+      />
 
-        {renderMainContent()}
-      </ConsoleShell>
-
-      {pendingDangerCommand && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(26, 29, 32, 0.45)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 10001,
-            padding: '16px'
-          }}
-        >
-          <div
-            style={{
-              background: CR_PALETTE.surfaceCard,
-              border: `1px solid ${CR_PALETTE.borderNeutral}`,
-              borderRadius: '12px',
-              maxWidth: '440px',
-              width: '100%',
-              padding: '22px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '12px',
-              boxShadow: '0 14px 30px rgba(26, 29, 32, 0.18)'
-            }}
-          >
-            <strong style={{ color: CR_PALETTE.textPrimary, fontSize: '0.95rem' }}>
-              Confirmar ejecución de {pendingDangerCommand.code}
-            </strong>
-            <p style={{ margin: 0, color: CR_PALETTE.textSecondary, fontSize: '0.78rem', lineHeight: 1.45 }}>
-              Vas a ejecutar <strong>{pendingDangerCommand.label}</strong> sobre el tenant{' '}
-              <strong className="saare-mono">{tenantId || 'SIN_TENANT'}</strong>. Esta acción quedará
-              registrada en la actividad de sesión.
-            </p>
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={() => setPendingDangerCommand(null)}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: '6px',
-                  border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                  background: CR_PALETTE.surfaceDark,
-                  color: CR_PALETTE.textPrimary,
-                  fontSize: '0.75rem',
-                  fontWeight: '700',
-                  cursor: 'pointer'
-                }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const cmdToRun = pendingDangerCommand;
-                  setPendingDangerCommand(null);
-                  await runProtocolCommandNow(cmdToRun);
-                }}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: '6px',
-                  border: `1px solid ${CR_PALETTE.cr4206Charcoal}`,
-                  background: CR_PALETTE.cr4206Slate,
-                  color: CR_PALETTE.cr4001,
-                  fontSize: '0.75rem',
-                  fontWeight: '800',
-                  cursor: 'pointer'
-                }}
-              >
-                Confirmar ejecución
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showAuthModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(26, 29, 32, 0.45)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '16px'
-          }}
-        >
-          <div
-            style={{
-              background: CR_PALETTE.surfaceCard,
-              border: `1px solid ${CR_PALETTE.borderNeutral}`,
-              borderRadius: '12px',
-              maxWidth: '460px',
-              width: '100%',
-              padding: '24px',
-              boxShadow: '0 16px 34px rgba(26, 29, 32, 0.2)'
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: '16px'
-              }}
-            >
-              <h3 style={{ margin: 0, color: CR_PALETTE.textPrimary, fontSize: '1.05rem', fontWeight: '900' }}>
-                Acceso y Carga de Token — S.A.A.R.E.
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowAuthModal(false)}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: CR_PALETTE.textSecondary,
-                  fontSize: '1.2rem',
-                  cursor: 'pointer'
-                }}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', gap: '6px', marginBottom: '16px' }}>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('TOKEN');
-                  setAuthError('');
-                }}
-                style={{
-                  flex: 1,
-                  padding: '8px',
-                  borderRadius: '6px',
-                  border: `1px solid ${authTab === 'TOKEN' ? CR_PALETTE.cr4206Charcoal : CR_PALETTE.borderNeutral}`,
-                  background: authTab === 'TOKEN' ? CR_PALETTE.cr4206Slate : CR_PALETTE.surfaceDark,
-                  color: authTab === 'TOKEN' ? CR_PALETTE.cr4001 : CR_PALETTE.textSecondary,
-                  fontWeight: '800',
-                  fontSize: '0.72rem',
-                  cursor: 'pointer'
-                }}
-              >
-                Cargar Token
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('LOGIN');
-                  setAuthError('');
-                }}
-                style={{
-                  flex: 1,
-                  padding: '8px',
-                  borderRadius: '6px',
-                  border: `1px solid ${authTab === 'LOGIN' ? CR_PALETTE.cr4206Charcoal : CR_PALETTE.borderNeutral}`,
-                  background: authTab === 'LOGIN' ? CR_PALETTE.cr4206Slate : CR_PALETTE.surfaceDark,
-                  color: authTab === 'LOGIN' ? CR_PALETTE.cr4001 : CR_PALETTE.textSecondary,
-                  fontWeight: '800',
-                  fontSize: '0.72rem',
-                  cursor: 'pointer'
-                }}
-              >
-                Iniciar Sesión
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('SANDBOX');
-                  setAuthError('');
-                }}
-                style={{
-                  flex: 1,
-                  padding: '8px',
-                  borderRadius: '6px',
-                  border: `1px solid ${authTab === 'SANDBOX' ? CR_PALETTE.cr4206Charcoal : CR_PALETTE.borderNeutral}`,
-                  background: authTab === 'SANDBOX' ? CR_PALETTE.cr4206Slate : CR_PALETTE.surfaceDark,
-                  color: authTab === 'SANDBOX' ? CR_PALETTE.cr4001 : CR_PALETTE.textSecondary,
-                  fontWeight: '800',
-                  fontSize: '0.72rem',
-                  cursor: 'pointer'
-                }}
-              >
-                Alta Sandbox
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleAuthSubmit}
-              style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
-            >
-              {authTab === 'TOKEN' && (
-                <>
-                  <textarea
-                    rows={3}
-                    required
-                    placeholder="Pega aquí tu Token Bearer o API Key..."
-                    value={authForm.token}
-                    onChange={(e) => setAuthForm({ ...authForm, token: e.target.value })}
-                    style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px',
-                      fontFamily: 'monospace',
-                      fontSize: '0.78rem',
-                      resize: 'vertical'
-                    }}
-                  />
-                  <input
-                    type="text"
-                    required
-                    placeholder="Tenant ID de tu organización"
-                    value={authForm.tenantId}
-                    onChange={(e) => setAuthForm({ ...authForm, tenantId: e.target.value })}
-                    style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px',
-                      fontSize: '0.8rem'
-                    }}
-                  />
-                  <input
-                    type="email"
-                    placeholder="Correo del operador (opcional)"
-                    value={authForm.email}
-                    onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
-                    style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px',
-                      fontSize: '0.8rem'
-                    }}
-                  />
-                </>
-              )}
-
-              {authTab === 'SANDBOX' && (
-                <>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Nombre de la empresa u organismo"
-                    value={authForm.companyName}
-                    onChange={(e) => setAuthForm({ ...authForm, companyName: e.target.value })}
-                    style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px'
-                    }}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Nombre del responsable (opcional)"
-                    value={authForm.name}
-                    onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
-                    style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px'
-                    }}
-                  />
-                </>
-              )}
-
-              {authTab !== 'TOKEN' && (
-                <>
-                  <input
-                    type="email"
-                    required
-                    placeholder="Correo corporativo"
-                    value={authForm.email}
-                    onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
-                    style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px'
-                    }}
-                  />
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    placeholder="Contraseña (mínimo 6 caracteres)"
-                    value={authForm.password}
-                    onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                    style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px'
-                    }}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Tenant ID (opcional)"
-                    value={authForm.tenantId}
-                    onChange={(e) => setAuthForm({ ...authForm, tenantId: e.target.value })}
-                    style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px',
-                      fontSize: '0.8rem'
-                    }}
-                  />
-                </>
-              )}
-
-              {authError && (
-                <div
-                  style={{
-                    padding: '8px 12px',
-                    background: CR_PALETTE.surfaceDark,
-                    border: `1px solid ${CR_PALETTE.cr4206Slate}`,
-                    borderRadius: '6px',
-                    color: CR_PALETTE.textPrimary,
-                    fontSize: '0.78rem'
-                  }}
-                >
-                  {authError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                style={{
-                  padding: '11px',
-                  background: CR_PALETTE.cr4206Slate,
-                  color: CR_PALETTE.cr4001,
-                  border: `1px solid ${CR_PALETTE.cr4206Charcoal}`,
-                  borderRadius: '6px',
-                  fontWeight: '900',
-                  cursor: 'pointer'
-                }}
-              >
-                {authSubmitting
-                  ? 'Procesando...'
-                  : authTab === 'TOKEN'
-                    ? 'GUARDAR Y APLICAR TOKEN'
-                    : authTab === 'SANDBOX'
-                      ? 'CREAR ENTORNO SANDBOX'
-                      : 'ENTRAR A LA CONSOLA'}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {showOfficialReportModal && selectedEvidenceForPdf && (
+      {showOfficialReportModal && (
         <OfficialReportModal
-          evidence={selectedEvidenceForPdf}
           tenantId={tenantId}
-          userEmail={userEmail}
+          evidence={selectedEvidenceForPdf}
+          evidences={evidences}
+          forensicBatch={forensicBatch}
           onClose={() => {
             setShowOfficialReportModal(false);
             setSelectedEvidenceForPdf(null);
@@ -2770,28 +2037,249 @@ function SaareConsoleInner() {
       )}
 
       {showSeatsModal && (
-        <SeatsManagementModal tenantId={tenantId} onClose={() => setShowSeatsModal(false)} />
+        <SeatsManagementModal
+          tenantId={tenantId}
+          authToken={authToken}
+          onClose={() => setShowSeatsModal(false)}
+        />
       )}
 
       {showExportModal && (
         <ReportExportModal
           tenantId={tenantId}
+          format={exportFormat}
+          setFormat={setExportFormat}
           evidences={evidences}
+          forensicBatch={forensicBatch}
           onClose={() => setShowExportModal(false)}
         />
       )}
 
       {showFriaModal && (
-        <FriaWizardModal tenantId={tenantId} onClose={() => setShowFriaModal(false)} />
+        <FriaWizardModal
+          tenantId={tenantId}
+          authToken={authToken}
+          dossierRef={dossierRef}
+          onClose={() => setShowFriaModal(false)}
+        />
       )}
-    </>
+
+      {showAuthModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Autenticación de consola"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div
+            className="w-full max-w-md rounded-lg border p-5 shadow-xl"
+            style={{
+              backgroundColor: CR_PALETTE.surfaceCard,
+              borderColor: CR_PALETTE.borderNeutral,
+              color: CR_PALETTE.textPrimary
+            }}
+          >
+            <div className="mb-4 flex items-center justify-between border-b pb-2" style={{ borderColor: CR_PALETTE.borderSubtle }}>
+              <h2 className="text-sm font-bold uppercase tracking-wider">
+                Acceso S.A.A.R.E. Control Plane
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowAuthModal(false)}
+                className="px-2 py-1 text-xs font-semibold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mb-3 flex gap-2 text-xs font-semibold">
+              {['TOKEN', 'LOGIN', 'SANDBOX'].map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => {
+                    setAuthTab(tab);
+                    setAuthError('');
+                  }}
+                  className="rounded border px-2.5 py-1"
+                  style={{
+                    backgroundColor: authTab === tab ? CR_PALETTE.cr4206Charcoal : CR_PALETTE.surfaceInput,
+                    color: authTab === tab ? '#FFFFFF' : CR_PALETTE.textPrimary,
+                    borderColor: CR_PALETTE.borderNeutral
+                  }}
+                >
+                  {tab === 'TOKEN' ? 'Token / API Key' : tab === 'LOGIN' ? 'Iniciar Sesión' : 'Sandbox'}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleAuthSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold">Tenant ID</label>
+                <input
+                  type="text"
+                  value={authForm.tenantId}
+                  onChange={(e) => setAuthForm((prev) => ({ ...prev, tenantId: e.target.value }))}
+                  placeholder={tenantId || 'TENANT_DEMO'}
+                  className="w-full rounded border px-2.5 py-1.5"
+                  style={{
+                    backgroundColor: CR_PALETTE.surfaceInput,
+                    borderColor: CR_PALETTE.borderNeutral
+                  }}
+                />
+              </div>
+
+              {authTab === 'TOKEN' ? (
+                <div>
+                  <label className="mb-1 block font-semibold">Bearer Token / API Key</label>
+                  <input
+                    type="password"
+                    value={authForm.token}
+                    onChange={(e) => setAuthForm((prev) => ({ ...prev, token: e.target.value }))}
+                    placeholder="eyJ..."
+                    className="w-full rounded border px-2.5 py-1.5"
+                    style={{
+                      backgroundColor: CR_PALETTE.surfaceInput,
+                      borderColor: CR_PALETTE.borderNeutral
+                    }}
+                  />
+                </div>
+              ) : (
+                <>
+                  {authTab === 'SANDBOX' && (
+                    <div>
+                      <label className="mb-1 block font-semibold">Empresa</label>
+                      <input
+                        type="text"
+                        required
+                        value={authForm.companyName}
+                        onChange={(e) =>
+                          setAuthForm((prev) => ({ ...prev, companyName: e.target.value }))
+                        }
+                        className="w-full rounded border px-2.5 py-1.5"
+                        style={{
+                          backgroundColor: CR_PALETTE.surfaceInput,
+                          borderColor: CR_PALETTE.borderNeutral
+                        }}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="mb-1 block font-semibold">Correo electrónico</label>
+                    <input
+                      type="email"
+                      required
+                      value={authForm.email}
+                      onChange={(e) => setAuthForm((prev) => ({ ...prev, email: e.target.value }))}
+                      className="w-full rounded border px-2.5 py-1.5"
+                      style={{
+                        backgroundColor: CR_PALETTE.surfaceInput,
+                        borderColor: CR_PALETTE.borderNeutral
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold">Contraseña</label>
+                    <input
+                      type="password"
+                      required
+                      value={authForm.password}
+                      onChange={(e) => setAuthForm((prev) => ({ ...prev, password: e.target.value }))}
+                      className="w-full rounded border px-2.5 py-1.5"
+                      style={{
+                        backgroundColor: CR_PALETTE.surfaceInput,
+                        borderColor: CR_PALETTE.borderNeutral
+                      }}
+                    />
+                  </div>
+                </>
+              )}
+
+              {authError && (
+                <p className="rounded border border-red-400 bg-red-50 p-2 font-medium text-red-800">
+                  {authError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAuthModal(false)}
+                  className="rounded border px-3 py-1.5 font-semibold"
+                  style={{ borderColor: CR_PALETTE.borderNeutral }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={authSubmitting}
+                  className="rounded px-3 py-1.5 font-semibold text-white"
+                  style={{ backgroundColor: CR_PALETTE.cr4206Charcoal }}
+                >
+                  {authSubmitting ? 'Conectando...' : 'Confirmar'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {pendingDangerCommand && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar acción crítica"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div
+            className="w-full max-w-sm rounded-lg border p-5 shadow-xl"
+            style={{
+              backgroundColor: CR_PALETTE.surfaceCard,
+              borderColor: CR_PALETTE.borderNeutral,
+              color: CR_PALETTE.textPrimary
+            }}
+          >
+            <h2 className="mb-2 text-sm font-bold uppercase text-red-700">
+              Confirmar {pendingDangerCommand.code}
+            </h2>
+            <p className="mb-4 text-xs" style={{ color: CR_PALETTE.textSecondary }}>
+              Vas a ejecutar <strong>{pendingDangerCommand.label}</strong> en el tenant{' '}
+              <strong>{tenantId || 'sin asignar'}</strong>.
+            </p>
+            <div className="flex justify-end gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setPendingDangerCommand(null)}
+                className="rounded border px-3 py-1.5 font-semibold"
+                style={{ borderColor: CR_PALETTE.borderNeutral }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const cmdToRun = pendingDangerCommand;
+                  setPendingDangerCommand(null);
+                  await executeProtocolCommand(cmdToRun);
+                }}
+                className="rounded bg-red-700 px-3 py-1.5 font-semibold text-white"
+              >
+                Ejecutar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </ConsoleShell>
   );
 }
 
-export default function App() {
+export function App() {
   return (
     <ConsoleProvider>
       <SaareConsoleInner />
     </ConsoleProvider>
   );
 }
+
+export default App;

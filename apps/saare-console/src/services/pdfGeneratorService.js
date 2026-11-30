@@ -1,6 +1,7 @@
 // saare-console/src/services/pdfGeneratorService.js — Servicio de Generación de Informes PDF S.A.A.R.E. (v10.0 / SGP 1.0)
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
+import { sanitizeTenantCode, isValidTenantCode } from './apiService';
 
 /**
  * Genera y descarga un archivo PDF a partir del contenido de un elemento HTML del DOM.
@@ -17,8 +18,15 @@ export const generatePdfFromElement = async (elementId, options = {}) => {
   }
 
   const opts = typeof options === 'string' ? { filename: options } : (options || {});
-  const rawFilename = String(opts.filename || 'INFORME_OFICIAL_SAARE').trim();
-  const cleanFilename = rawFilename.endsWith('.pdf') ? rawFilename : `${rawFilename}.pdf`;
+  const cleanTenant = isValidTenantCode(opts.tenantId) ? sanitizeTenantCode(opts.tenantId) : '';
+  const baseFilename = String(opts.filename || 'INFORME_OFICIAL_SAARE')
+    .trim()
+    .replace(/\.pdf$/i, '');
+  const withTenant =
+    cleanTenant && !baseFilename.toUpperCase().includes(cleanTenant)
+      ? `${baseFilename}_${cleanTenant.toLowerCase()}`
+      : baseFilename;
+  const cleanFilename = `${withTenant}.pdf`;
   const element = document.getElementById(elementId);
 
   if (!element) {

@@ -1,25 +1,44 @@
-// apps/saare-console/src/components/HeaderTenantSelector.jsx
-import React from 'react';
-import { useTenant } from '../context/TenantContext';
+// saare-console/src/components/HeaderTenantSelector.jsx
+import React, { useMemo } from 'react';
+import { useConsole, normalizeConsoleTenantId } from '../context/ConsoleContext';
 
 export const HeaderTenantSelector = ({ availableTenants = [] }) => {
-  const { activeTenant, updateTenant } = useTenant();
+  const { tenantId, selectTenant } = useConsole();
+  const activeId = normalizeConsoleTenantId(tenantId || '');
 
-  const normalizedTenants = Array.isArray(availableTenants) ? availableTenants : [];
-  const hasActiveOption = normalizedTenants.some((t) => t.id === activeTenant);
-  const options = !hasActiveOption && activeTenant
-    ? [{ id: activeTenant, name: activeTenant }, ...normalizedTenants]
-    : normalizedTenants;
+  const options = useMemo(() => {
+    const list = Array.isArray(availableTenants) ? availableTenants : [];
+    const normalizedList = list
+      .map((item) => {
+        if (typeof item === 'string') {
+          const id = normalizeConsoleTenantId(item);
+          return id ? { id, name: id } : null;
+        }
+        const id = normalizeConsoleTenantId(item?.id || item?.tenantId || item?.tenant_id || '');
+        if (!id) return null;
+        return { id, name: item?.name || id };
+      })
+      .filter(Boolean);
+
+    const hasActiveOption = normalizedList.some((t) => t.id === activeId);
+    return !hasActiveOption && activeId
+      ? [{ id: activeId, name: activeId }, ...normalizedList]
+      : normalizedList;
+  }, [availableTenants, activeId]);
 
   return (
     <div className="bg-slate-900 border border-slate-800 p-3 rounded-lg flex flex-col">
-      <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">
+      <label
+        htmlFor="header-tenant-select"
+        className="text-xs text-slate-400 font-bold uppercase tracking-wider"
+      >
         Tenant / Organismo Activo
-      </span>
+      </label>
       <select
-        value={activeTenant || ''}
-        onChange={(e) => updateTenant(e.target.value)}
-        disabled={options.length === 0}
+        id="header-tenant-select"
+        value={activeId}
+        onChange={(e) => selectTenant(e.target.value)}
+        disabled={options.length === 0 && !activeId}
         className="bg-transparent text-emerald-400 font-semibold mt-1 focus:outline-none cursor-pointer disabled:opacity-60"
       >
         {options.length === 0 ? (
@@ -29,7 +48,7 @@ export const HeaderTenantSelector = ({ availableTenants = [] }) => {
         ) : (
           options.map((t) => (
             <option key={t.id} value={t.id} className="bg-slate-900 text-white">
-              {t.name ? `${t.name} (${t.id})` : t.id}
+              {t.name && t.name !== t.id ? `${t.name} (${t.id})` : t.id}
             </option>
           ))
         )}
@@ -37,3 +56,5 @@ export const HeaderTenantSelector = ({ availableTenants = [] }) => {
     </div>
   );
 };
+
+export default HeaderTenantSelector;

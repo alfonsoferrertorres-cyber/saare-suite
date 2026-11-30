@@ -2,6 +2,110 @@
 import { EnterpriseKeyManager, computeSha256 } from "./keyManager.js";
 import { TimestampingEngine } from "./timestampingEngine.js";
 
+export const LEGAL_RESPONSIBILITY_CHAIN = [
+  "ABOGADO_PROFESIONAL",
+  "DESPACHO_EMPRESA",
+  "PROVEEDOR_DESARROLLADOR",
+  "CLIENTE_USUARIO"
+];
+
+export const LEGAL_PRECEDENTS_REFERENCE = [
+  "MATA_V_AVIANCA_2023",
+  "PARK_V_KIM_2024",
+  "MOFFATT_V_AIR_CANADA_2024"
+];
+
+export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId = "DEFAULT_TENANT") {
+  const safeEvidence = rawEvidence && typeof rawEvidence === "object" ? rawEvidence : {};
+  const incomingGov =
+    safeEvidence.legalGovernance && typeof safeEvidence.legalGovernance === "object"
+      ? safeEvidence.legalGovernance
+      : {};
+
+  const categoryUpper = String(
+    safeEvidence.category || safeEvidence.scenarioId || ""
+  ).toUpperCase();
+  const cmdUpper = String(
+    safeEvidence.commandCode ||
+      safeEvidence.executedCommand ||
+      safeEvidence.ms3vAudit?.executedCommand ||
+      ""
+  ).toUpperCase();
+
+  const isLegalContext =
+    incomingGov.isLegalContext === true ||
+    categoryUpper.includes("LEGAL") ||
+    categoryUpper.includes("JURID") ||
+    categoryUpper.includes("FRIA") ||
+    categoryUpper.includes("COMPLIANCE") ||
+    cmdUpper.includes("LEGAL");
+
+  const hitlRequired =
+    typeof incomingGov.hitlRequired === "boolean"
+      ? incomingGov.hitlRequired
+      : Boolean(isLegalContext || safeEvidence.hitlRequired);
+
+  const rawStatus = String(
+    incomingGov.hitlStatus ||
+      safeEvidence.hitlStatus ||
+      (hitlRequired ? "PENDING_HUMAN_VERIFICATION" : "NOT_REQUIRED")
+  )
+    .trim()
+    .toUpperCase();
+
+  const hitlStatus = ["NOT_REQUIRED", "PENDING_HUMAN_VERIFICATION", "HUMAN_VERIFIED", "REJECTED"].includes(
+    rawStatus
+  )
+    ? rawStatus
+    : hitlRequired
+      ? "PENDING_HUMAN_VERIFICATION"
+      : "NOT_REQUIRED";
+
+  const defaultChecks = {
+    officialSourceVerified: false,
+    citationLiteralTextVerified: false,
+    jurisdictionValidityDateChecked: false,
+    confidentialDataProtected: true,
+    humanFinalSignOff: false
+  };
+
+  const mergedChecks = {
+    ...defaultChecks,
+    ...(incomingGov.hitlChecklist && typeof incomingGov.hitlChecklist === "object"
+      ? incomingGov.hitlChecklist
+      : {}),
+    ...(safeEvidence.hitlChecklist && typeof safeEvidence.hitlChecklist === "object"
+      ? safeEvidence.hitlChecklist
+      : {})
+  };
+
+  return {
+    tenantId,
+    isLegalContext,
+    aiIsResponsibleSubject: false,
+    responsibilityChain: Array.isArray(incomingGov.responsibilityChain) && incomingGov.responsibilityChain.length > 0
+      ? incomingGov.responsibilityChain
+      : LEGAL_RESPONSIBILITY_CHAIN,
+    hitlRequired,
+    hitlStatus,
+    hitlChecklist: {
+      officialSourceVerified: Boolean(mergedChecks.officialSourceVerified),
+      citationLiteralTextVerified: Boolean(mergedChecks.citationLiteralTextVerified),
+      jurisdictionValidityDateChecked: Boolean(mergedChecks.jurisdictionValidityDateChecked),
+      confidentialDataProtected: Boolean(mergedChecks.confidentialDataProtected),
+      humanFinalSignOff: Boolean(mergedChecks.humanFinalSignOff)
+    },
+    verifiedBy: incomingGov.verifiedBy || safeEvidence.hitlVerifiedBy || null,
+    verifiedAt: incomingGov.verifiedAt || safeEvidence.hitlVerifiedAt || null,
+    precedentsReference: Array.isArray(incomingGov.precedentsReference) && incomingGov.precedentsReference.length > 0
+      ? incomingGov.precedentsReference
+      : LEGAL_PRECEDENTS_REFERENCE,
+    governancePrinciple:
+      incomingGov.governancePrinciple ||
+      "La IA genera propuestas y no es sujeto responsable por sí sola; la verificación en fuente oficial, vigencia/jurisdicción y firma final corresponden al responsable humano o entidad del tenant."
+  };
+}
+
 export async function generateProofBundle(rawEvidence = {}, env = {}) {
   const safeEvidence = rawEvidence && typeof rawEvidence === "object" ? rawEvidence : {};
   const tenantId = String(safeEvidence.tenant_id || safeEvidence.tenant || "DEFAULT_TENANT")
@@ -83,6 +187,8 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
   const traceId =
     safeEvidence.trace_id || `tr_${Date.now()}_${crypto.randomUUID().substring(0, 8)}`;
 
+  const legalGovernance = buildLegalGovernanceMetadata(safeEvidence, tenantId);
+
   const keyManager = new EnterpriseKeyManager(env);
   const canonicalSignPayload = `${tenantId}|${verdictId}|${traceId}|${payloadHash}|${signTimestamp}`;
   const ed25519Signature =
@@ -122,6 +228,9 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
     verdictId,
     decision: isDeny ? "DENY" : "ALLOW",
     verdict: isDeny ? "RECHAZADO" : "PERMITIDO",
+    hitlRequired: legalGovernance.hitlRequired,
+    hitlStatus: legalGovernance.hitlStatus,
+    legalGovernance,
     cryptoSeal: ed25519Signature,
     proofBundle: {
       tenantId,
@@ -139,6 +248,9 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
       runtimeVersion: "SGP-1.0-v8.5",
       systemId: safeEvidence.systemId || "SYS-L7-CORE",
       claimLevel,
+      hitlRequired: legalGovernance.hitlRequired,
+      hitlStatus: legalGovernance.hitlStatus,
+      legalGovernance,
       auditStandard:
         "ISO/IEC 27037:2012 / EU AI Act Art. 12 & 14 / DORA UE 2022/2554"
     },

@@ -967,7 +967,7 @@ async function ensureD1TablesExist(db) {
   for (const altSql of alterStatements) {
     try {
       await db.prepare(altSql).run();
-    } catch (_altErr) {
+    } catch {
       // Columna ya existente
     }
   }
@@ -1515,7 +1515,7 @@ function unauthorizedResponse(corsHeaders, message = "Autenticación requerida."
 async function hashPasswordPbkdf2(password) {
   const iterations = 100000;
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const saltHex = Array.from(salt).map(b => b.toString(16).padStart(2, "0")).join("");
+  const saltHex = Array.from(salt).map((b) => b.toString(16).padStart(2, "0")).join("");
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
   const derived = await crypto.subtle.deriveBits(
@@ -1523,7 +1523,7 @@ async function hashPasswordPbkdf2(password) {
     key,
     256
   );
-  const hashHex = Array.from(new Uint8Array(derived)).map(b => b.toString(16).padStart(2, "0")).join("");
+  const hashHex = Array.from(new Uint8Array(derived)).map((b) => b.toString(16).padStart(2, "0")).join("");
   return `pbkdf2$${iterations}$${saltHex}$${hashHex}`;
 }
 
@@ -1542,7 +1542,7 @@ async function verifyPassword(stored, candidate) {
     const saltMatches = saltHex.match(/.{1,2}/g);
     if (!saltMatches) return false;
 
-    const salt = new Uint8Array(saltMatches.map(byte => parseInt(byte, 16)));
+    const salt = new Uint8Array(saltMatches.map((byte) => parseInt(byte, 16)));
     const encoder = new TextEncoder();
     const key = await crypto.subtle.importKey("raw", encoder.encode(candidate), "PBKDF2", false, ["deriveBits"]);
     const derived = await crypto.subtle.deriveBits(
@@ -1550,7 +1550,7 @@ async function verifyPassword(stored, candidate) {
       key,
       256
     );
-    const actualHex = Array.from(new Uint8Array(derived)).map(b => b.toString(16).padStart(2, "0")).join("");
+    const actualHex = Array.from(new Uint8Array(derived)).map((b) => b.toString(16).padStart(2, "0")).join("");
 
     if (expectedHex.length !== actualHex.length) return false;
     let result = 0;
@@ -3711,7 +3711,7 @@ export default {
           client_profile: profileContext.clientProfile
         }));
 
-        const isoControls = [...new Set((detoxResult.findings || []).map(f => f.iso42001_control).filter(Boolean))];
+        const isoControls = [...new Set((detoxResult.findings || []).map((f) => f.iso42001_control).filter(Boolean))];
         const alarmSeverity = strictHighRisk ? "CRITICAL" : (standardPiiRisk ? "HIGH" : "INFO");
 
         return jsonResponse({
@@ -3925,7 +3925,7 @@ export default {
           "SELECT DISTINCT tenant_id FROM consolidated_traces WHERE anchored = 0 LIMIT 100"
         ).all();
         if (results && results.length > 0) {
-          targetTenants = results.map(r => r.tenant_id).filter(Boolean);
+          targetTenants = results.map((r) => r.tenant_id).filter(Boolean);
         }
       }
     } catch (cronReadErr) {

@@ -1,4 +1,4 @@
-// saare-console/src/services/apiService.js — Cliente API multitenant para S.A.A.R.E. Control Plane
+// saare-console/src/services/apiService.js — Cliente API multitenant endurecido para S.A.A.R.E. Control Plane
 import { SAARE_CONFIG } from '../config/saareState';
 import {
   EXECUTION_STATUS,
@@ -17,41 +17,21 @@ const TENANT_KEYS = ['saare_tenant_domain', 'saare_tenant'];
 const USER_KEYS = ['saare_user_email'];
 const ROLE_KEYS = ['saare_user_role'];
 
-const readStorage = (keys = []) => {
-  if (typeof window === 'undefined') return '';
-  for (const key of keys) {
+let onUnauthorizedCallback = null;
+
+export function setUnauthorizedHandler(handler) {
+  onUnauthorizedCallback = typeof handler === 'function' ? handler : null;
+}
+
+function notifyUnauthorized(endpoint = '') {
+  if (typeof onUnauthorizedCallback === 'function') {
     try {
-      const fromSession = window.sessionStorage?.getItem(key);
-      if (fromSession) return fromSession;
-      const fromLocal = window.localStorage?.getItem(key);
-      if (fromLocal) return fromLocal;
+      onUnauthorizedCallback({ status: 401, endpoint });
     } catch {
-      // Ignorar restricciones de almacenamiento
+      // Ignorar errores en callback externo
     }
   }
-  return '';
-};
-
-const writeStorage = (key, value) => {
-  if (typeof window === 'undefined') return;
-  try {
-    if (value) {
-      window.localStorage?.setItem(key, value);
-      window.sessionStorage?.setItem(key, value);
-    } else {
-      window.localStorage?.removeItem(key);
-      window.sessionStorage?.removeItem(key);
-    }
-  } catch {
-    // Ignorar restricciones de almacenamiento
-  }
-};
-
-const writeStorageKeys = (keys = [], value = '') => {
-  for (const key of keys) {
-    writeStorage(key, value);
-  }
-};
+}
 
 export function sanitizeTenantCode(rawTenant = '') {
   return String(rawTenant || '')
@@ -59,6 +39,82 @@ export function sanitizeTenantCode(rawTenant = '') {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '_')
     .slice(0, 32);
+}
+
+export function isValidTenantCode(rawTenant = '') {
+  const clean = sanitizeTenantCode(rawTenant);
+  return clean.length >= 2 && !String(rawTenant || '').includes('@');
+}
+
+function buildTenantLegalGovernance(cleanTenant = '', extraGov = null) {
+  const baseGov = SAARE_CONFIG?.GOVERNANCE || {};
+  const incoming = extraGov && typeof extraGov === 'object' ? extraGov : {};
+  return {
+    tenantId: cleanTenant || null,
+    aiIsResponsibleSubject: false,
+    hitlRequired:
+      typeof incoming.hitlRequired === 'boolean'
+        ? incoming.hitlRequired
+        : Boolean(baseGov.HITL_REQUIRED_BY_DEFAULT ?? true),
+    hitlStatus: incoming.hitlStatus || 'PENDING_HUMAN_VERIFICATION',
+    responsibilityChain:
+      Array.isArray(incoming.responsibilityChain) && incoming.responsibilityChain.length > 0
+        ? incoming.responsibilityChain
+        : baseGov.RESPONSIBILITY_CHAIN || [
+            'ABOGADO_PROFESIONAL',
+            'DESPACHO_EMPRESA',
+            'PROVEEDOR_DESARROLLADOR',
+            'CLIENTE_USUARIO'
+          ],
+    precedentsReference:
+      Array.isArray(incoming.precedentsReference) && incoming.precedentsReference.length > 0
+        ? incoming.precedentsReference
+        : baseGov.PRECEDENTS_REFERENCE || [
+            'MATA_V_AVIANCA_2023',
+            'PARK_V_KIM_2024',
+            'MOFFATT_V_AIR_CANADA_2024'
+          ],
+    governancePrinciple:
+      incoming.governancePrinciple ||
+      'La IA genera propuestas y no es sujeto responsable por sí sola; la verificación en fuente oficial, vigencia/jurisdicción y firma final corresponden al responsable humano o entidad del tenant.'
+  };
+}
+
+function readStorage(keys = []) {
+  if (typeof window === 'undefined') return '';
+  for (const key of keys) {
+    try {
+      const fromSession = window.sessionStorage?.getItem(key);
+      if (fromSession && String(fromSession).trim()) return String(fromSession).trim();
+      const fromLocal = window.localStorage?.getItem(key);
+      if (fromLocal && String(fromLocal).trim()) return String(fromLocal).trim();
+    } catch {
+      // Ignorar restricciones de almacenamiento del navegador
+    }
+  }
+  return '';
+}
+
+function writeStorage(key, value) {
+  if (typeof window === 'undefined') return;
+  try {
+    const cleanVal = String(value || '').trim();
+    if (cleanVal) {
+      window.localStorage?.setItem(key, cleanVal);
+      window.sessionStorage?.setItem(key, cleanVal);
+    } else {
+      window.localStorage?.removeItem(key);
+      window.sessionStorage?.removeItem(key);
+    }
+  } catch {
+    // Ignorar restricciones de almacenamiento del navegador
+  }
+}
+
+function writeStorageKeys(keys = [], value = '') {
+  for (const key of keys) {
+    writeStorage(key, value);
+  }
 }
 
 function resolveLocalSidecarUrl() {
@@ -96,7 +152,8 @@ function normalizeControlPlaneEndpoint(endpoint = '') {
 
 export function getAuthContext() {
   const token = readStorage(TOKEN_KEYS).replace(/^Bearer\s+/i, '').trim();
-  const tenant = sanitizeTenantCode(readStorage(TENANT_KEYS));
+  const rawTenant = readStorage(TENANT_KEYS);
+  const tenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
   const user = readStorage(USER_KEYS).trim();
   const role = readStorage(ROLE_KEYS).trim();
   const cleanRoot = resolveControlPlaneRoot();
@@ -112,7 +169,7 @@ function hasBinaryAttachment(payload = {}) {
     candidate &&
       typeof candidate === 'object' &&
       (('size' in candidate && typeof candidate.text === 'function') ||
-        candidate instanceof Blob)
+        (typeof Blob !== 'undefined' && candidate instanceof Blob))
   );
 }
 
@@ -146,9 +203,13 @@ export async function saareFetch(endpoint, options = {}) {
   )
     .replace(/^Bearer\s+/i, '')
     .trim();
-  const activeTenant = sanitizeTenantCode(
-    options.overrideTenant !== undefined ? options.overrideTenant : tenant
-  );
+
+  const rawTenantOverride =
+    options.overrideTenant !== undefined ? options.overrideTenant : tenant;
+  const activeTenant = isValidTenantCode(rawTenantOverride)
+    ? sanitizeTenantCode(rawTenantOverride)
+    : '';
+
   const activeUser = String(
     options.overrideUser !== undefined ? options.overrideUser : user
   ).trim();
@@ -173,13 +234,31 @@ export async function saareFetch(endpoint, options = {}) {
 
   const { overrideTenant, overrideUser, overrideRole, overrideToken, ...fetchOptions } = options;
 
-  return await fetch(url, {
+  const response = await fetch(url, {
     ...fetchOptions,
     headers: baseHeaders
   });
+
+  if (response && response.status === 401) {
+    notifyUnauthorized(normalizedEndpoint);
+  }
+
+  return response;
 }
 
 export const apiService = {
+  setUnauthorizedHandler,
+
+  setTenant(nextTenant = '') {
+    const clean = isValidTenantCode(nextTenant) ? sanitizeTenantCode(nextTenant) : '';
+    writeStorageKeys(TENANT_KEYS, clean);
+    return clean;
+  },
+
+  setActiveTenant(nextTenant = '') {
+    return this.setTenant(nextTenant);
+  },
+
   getCurrentUser() {
     const { user, tenant, role } = getAuthContext();
     return {
@@ -198,11 +277,12 @@ export const apiService = {
     writeStorage('saare_api_key', '');
     writeStorage('saare_plan_id', '');
     writeStorage('saare_consent_accepted', '');
+    writeStorage(ROUTE_MODE_KEY, '');
   },
 
   async login(email, password, tenantId = '') {
     const cleanEmail = String(email || '').trim().toLowerCase();
-    const cleanTenant = sanitizeTenantCode(tenantId);
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
     const { cleanRoot } = getAuthContext();
 
     const res = await fetch(`${cleanRoot}/api/v1/auth/login`, {
@@ -230,11 +310,13 @@ export const apiService = {
     const token = String(data?.token || data?.access_token || '')
       .replace(/^Bearer\s+/i, '')
       .trim();
-    const resolvedTenant = sanitizeTenantCode(
-      data?.user?.tenantId || data?.tenantId || cleanTenant
-    );
-    const resolvedEmail = String(data?.user?.email || cleanEmail).trim();
-    const resolvedRole = String(data?.user?.role || '').trim();
+    const candidateTenant = data?.user?.tenantId || data?.tenantId || cleanTenant;
+    const resolvedTenant = isValidTenantCode(candidateTenant)
+      ? sanitizeTenantCode(candidateTenant)
+      : '';
+    const resolvedEmail = String(data?.user?.email || cleanEmail).trim().toLowerCase();
+    const preservedRole = readStorage(ROLE_KEYS).trim();
+    const resolvedRole = String(data?.user?.role || preservedRole || '').trim();
 
     if (token) writeStorageKeys(TOKEN_KEYS, token);
     if (resolvedTenant) writeStorageKeys(TENANT_KEYS, resolvedTenant);
@@ -285,9 +367,8 @@ export const apiService = {
 
   downloadNativeSidecar(overrideTenant) {
     const { tenant, cleanRoot } = getAuthContext();
-    const targetTenant = sanitizeTenantCode(
-      overrideTenant !== undefined ? overrideTenant : tenant
-    );
+    const rawTarget = overrideTenant !== undefined ? overrideTenant : tenant;
+    const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
     const query = targetTenant ? `?tenant=${encodeURIComponent(targetTenant)}` : '';
@@ -303,9 +384,8 @@ export const apiService = {
 
   async getKpis(startDate, endDate, overrideTenant) {
     const { tenant } = getAuthContext();
-    const activeTenant = sanitizeTenantCode(
-      overrideTenant !== undefined ? overrideTenant : tenant
-    );
+    const rawTarget = overrideTenant !== undefined ? overrideTenant : tenant;
+    const activeTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
     if (!activeTenant) return null;
 
     const params = new URLSearchParams();
@@ -355,9 +435,9 @@ export const apiService = {
         Number.isFinite(parsedLimit) && parsedLimit > 0
           ? Math.min(Math.floor(parsedLimit), 500)
           : 100;
-      const activeTenant = sanitizeTenantCode(
-        params.tenant !== undefined ? params.tenant : tenant
-      );
+
+      const rawTenant = params.tenant !== undefined ? params.tenant : tenant;
+      const activeTenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
       if (!activeTenant) return [];
 
       const activeUser = String(
@@ -386,10 +466,13 @@ export const apiService = {
         const list = Array.isArray(data)
           ? data
           : data.traces || data.evidences || data.runs || [];
+
         return list
           .filter((item) => {
-            const itemTenant = sanitizeTenantCode(item?.tenant_id || item?.tenant || activeTenant);
-            return !itemTenant || itemTenant === activeTenant;
+            const explicitTenant = sanitizeTenantCode(
+              item?.tenant_id || item?.tenant || item?.raw?.tenant_id || item?.raw?.tenant || ''
+            );
+            return explicitTenant === activeTenant;
           })
           .map((item) => normalizeTraceRecord(item, activeTenant));
       }
@@ -401,9 +484,8 @@ export const apiService = {
 
   async getNodeStatus(overrideTenant) {
     const { tenant } = getAuthContext();
-    const activeTenant = sanitizeTenantCode(
-      overrideTenant !== undefined ? overrideTenant : tenant
-    );
+    const rawTarget = overrideTenant !== undefined ? overrideTenant : tenant;
+    const activeTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
     try {
       const res = await saareFetch('/health', {
         method: 'GET',
@@ -466,17 +548,31 @@ export const apiService = {
     );
     const activeToken = bodyData.token !== undefined ? bodyData.token : token;
     const { token: _omitToken, ...rawBody } = bodyData;
-    const resolvedTenant = sanitizeTenantCode(
-      rawBody.tenant !== undefined ? rawBody.tenant : tenant
-    );
+    const candidateTenant = rawBody.tenant !== undefined ? rawBody.tenant : tenant;
+    const resolvedTenant = isValidTenantCode(candidateTenant)
+      ? sanitizeTenantCode(candidateTenant)
+      : '';
+
+    if (!resolvedTenant) {
+      return normalizeVerdictResponse(
+        {
+          decision: 'DENY',
+          verdict: 'TENANT_REQUIRED',
+          error: 'TENANT_REQUIRED',
+          message: 'Se requiere un identificador de tenant válido para interceptar prompts.'
+        },
+        { simulation: isSimulation, tenantId: '' }
+      );
+    }
+
+    const legalGovernance = buildTenantLegalGovernance(resolvedTenant, rawBody.legalGovernance);
+
     const cleanBody = {
       ...rawBody,
-      ...(resolvedTenant
-        ? {
-            tenant: resolvedTenant,
-            tenant_id: sanitizeTenantCode(rawBody.tenant_id || resolvedTenant)
-          }
-        : {})
+      tenant: resolvedTenant,
+      tenant_id: resolvedTenant,
+      hitlRequired: legalGovernance.hitlRequired,
+      legalGovernance
     };
 
     const profileHeaders = {
@@ -495,16 +591,16 @@ export const apiService = {
           headers: {
             'Content-Type': 'application/json',
             ...profileHeaders,
-            ...(cleanBody.tenant
-              ? { 'x-saare-tenant': cleanBody.tenant, 'X-SAARE-Tenant': cleanBody.tenant }
-              : {}),
+            'x-saare-tenant': resolvedTenant,
+            'X-SAARE-Tenant': resolvedTenant,
             ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {})
           },
           body: JSON.stringify({
             prompt: cleanBody.prompt || '',
             scenario: cleanBody.scenarioId || cleanBody.scenario || 'DEFAULT',
-            tenant_id: cleanBody.tenant || '',
-            simulation: isSimulation
+            tenant_id: resolvedTenant,
+            simulation: isSimulation,
+            legalGovernance
           })
         });
 
@@ -517,7 +613,8 @@ export const apiService = {
             ...localData,
             success: !isDeny,
             route: 'LOCAL_SIDECAR_RAM',
-            tenant: sanitizeTenantCode(localData?.tenant_id || cleanBody.tenant || ''),
+            tenant: resolvedTenant,
+            legalGovernance,
             evidence_id: localData?.evidence_hash
               ? `EV-${String(localData.evidence_hash).slice(0, 10).toUpperCase()}`
               : '',
@@ -526,6 +623,7 @@ export const apiService = {
               verdict: isDeny ? 'DENY' : 'ALLOW',
               sanitizedInRam: true,
               piiDetected: Boolean(localData?.threat_detected),
+              hitlRequired: legalGovernance.hitlRequired,
               ms3vIntegrityHash: localData?.evidence_hash || '',
               latencyMs: localData?.latency_ms ?? 0
             },
@@ -534,7 +632,7 @@ export const apiService = {
               responseContent: isDeny ? '' : localData?.clean_prompt || ''
             }
           },
-          { simulation: isSimulation, tenantId: cleanBody.tenant }
+          { simulation: isSimulation, tenantId: resolvedTenant }
         );
       } catch (e) {
         return normalizeVerdictResponse(
@@ -544,7 +642,7 @@ export const apiService = {
             error: e.message,
             message: e.message
           },
-          { simulation: isSimulation, tenantId: cleanBody.tenant }
+          { simulation: isSimulation, tenantId: resolvedTenant }
         );
       }
     }
@@ -558,7 +656,7 @@ export const apiService = {
       const res = await saareFetch('/chat/completions', {
         method: 'POST',
         headers: profileHeaders,
-        overrideTenant: cleanBody.tenant,
+        overrideTenant: resolvedTenant,
         overrideUser: cleanBody.user,
         overrideRole: cleanBody.role,
         overrideToken: activeToken,
@@ -567,10 +665,16 @@ export const apiService = {
 
       const data = await res?.json().catch(() => ({}));
       if (res && res.ok) {
-        return normalizeVerdictResponse(data, {
-          simulation: isSimulation,
-          tenantId: cleanBody.tenant
-        });
+        return normalizeVerdictResponse(
+          {
+            ...data,
+            legalGovernance: data?.legalGovernance || legalGovernance
+          },
+          {
+            simulation: isSimulation,
+            tenantId: resolvedTenant
+          }
+        );
       }
 
       const isAuthError = res?.status === 401;
@@ -590,7 +694,7 @@ export const apiService = {
           error: errMsg,
           message: errMsg
         },
-        { simulation: isSimulation, tenantId: cleanBody.tenant }
+        { simulation: isSimulation, tenantId: resolvedTenant }
       );
     } catch (e) {
       return normalizeVerdictResponse(
@@ -600,13 +704,18 @@ export const apiService = {
           error: e.message,
           message: e.message
         },
-        { simulation: isSimulation, tenantId: cleanBody.tenant }
+        { simulation: isSimulation, tenantId: resolvedTenant }
       );
     }
   },
 
   async verifyEvidenceSignature(hash = '', extra = {}) {
     const cleanHash = String(hash || '').trim();
+    const { tenant } = getAuthContext();
+    const targetTenant = isValidTenantCode(extra?.tenantId || extra?.tenant || tenant)
+      ? sanitizeTenantCode(extra?.tenantId || extra?.tenant || tenant)
+      : '';
+
     if (!cleanHash) {
       return normalizeSignatureVerifyResponse(
         { verified: false, error: 'Hash vacío o no especificado.' },
@@ -617,10 +726,12 @@ export const apiService = {
     try {
       const res = await saareFetch('/evidence/verify', {
         method: 'POST',
+        overrideTenant: targetTenant,
         body: JSON.stringify({
           proof: extra.proof || 'SHA256_RFC3161_VALIDATED',
           leafHash: cleanHash,
           merkleRoot: extra.merkleRoot || cleanHash,
+          ...(targetTenant ? { tenantId: targetTenant, tenant: targetTenant } : {}),
           ...extra
         })
       });
@@ -646,18 +757,30 @@ export const apiService = {
 
   async sealMerkleBatch(params = {}) {
     const { tenant } = getAuthContext();
-    const targetTenant = sanitizeTenantCode(
-      params.tenantId || params.tenant || tenant || ''
-    );
+    const rawTarget = params.tenantId || params.tenant || tenant || '';
+    const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
+
+    if (!targetTenant) {
+      return normalizeBatchSealResponse(
+        {
+          tsaStatus: EXECUTION_STATUS.FAILED,
+          error: 'Se requiere un Tenant ID válido para sellar el lote Merkle.'
+        },
+        ''
+      );
+    }
+
+    const legalGovernance = buildTenantLegalGovernance(targetTenant, params.legalGovernance);
 
     try {
       const res = await saareFetch('/forensics/batch/seal', {
         method: 'POST',
         overrideTenant: targetTenant,
         body: JSON.stringify({
+          ...params,
           tenantId: targetTenant,
           enable2of3Custody: params.enable2of3Custody !== false,
-          ...params
+          legalGovernance
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -671,7 +794,13 @@ export const apiService = {
           targetTenant
         );
       }
-      return normalizeBatchSealResponse(data, targetTenant);
+      return normalizeBatchSealResponse(
+        {
+          ...data,
+          legalGovernance: data?.legalGovernance || legalGovernance
+        },
+        targetTenant
+      );
     } catch (e) {
       return normalizeBatchSealResponse(
         {
@@ -685,9 +814,16 @@ export const apiService = {
 
   async syncVault(overrideTenant) {
     const { tenant } = getAuthContext();
-    const activeTenant = sanitizeTenantCode(
-      overrideTenant !== undefined ? overrideTenant : tenant
-    );
+    const rawTarget = overrideTenant !== undefined ? overrideTenant : tenant;
+    const activeTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
+    if (!activeTenant) {
+      return {
+        ok: false,
+        status: EXECUTION_STATUS.FAILED,
+        error: 'Se requiere un Tenant ID válido para sincronizar la bóveda.'
+      };
+    }
+
     try {
       let res = await saareFetch('/vault/sync', {
         method: 'GET',
@@ -705,18 +841,21 @@ export const apiService = {
         return {
           ...data,
           ok: true,
+          tenant: activeTenant,
           status: EXECUTION_STATUS.VERIFIED
         };
       }
       return {
         ...data,
         ok: false,
+        tenant: activeTenant,
         status: EXECUTION_STATUS.FAILED,
         httpStatus: res?.status || 0
       };
     } catch (e) {
       return {
         ok: false,
+        tenant: activeTenant,
         status: EXECUTION_STATUS.FAILED,
         error: e.message
       };

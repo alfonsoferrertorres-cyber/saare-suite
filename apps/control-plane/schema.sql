@@ -1,10 +1,8 @@
 -- ============================================================================
 -- ESQUEMA UNIFICADO PARA CLOUDFLARE D1 (SQLITE) - PRODUCCIÓN MULTITENANT
--- Alineado con worker.js (SGP 1.0 / MS3V / Control Plane)
+-- Alineado con schema_3.sql y worker_3.js (SGP 1.0 / MS3V / Control Plane + HITL)
 -- ============================================================================
 
--- Nota: Se mantiene compatibilidad con escrituras directas sin fallo por orden
--- de inserción entre tenants y trazas/evidencias en tiempo real.
 PRAGMA foreign_keys = OFF;
 
 -- 1. Tenants (aislamiento principal, cuotas y planes)
@@ -91,7 +89,7 @@ CREATE TABLE IF NOT EXISTS evaluation_requests (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- 7. Trazas consolidadas y cadena de integridad por tenant
+-- 7. Trazas consolidadas, cadena de integridad y control HITL por tenant
 CREATE TABLE IF NOT EXISTS consolidated_traces (
   trace_id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
@@ -108,12 +106,17 @@ CREATE TABLE IF NOT EXISTS consolidated_traces (
   ms3v_hash TEXT NOT NULL DEFAULT '',
   ms3v_timestamp_ns TEXT NOT NULL DEFAULT '',
   anchored INTEGER NOT NULL DEFAULT 0,
+  hitl_required INTEGER NOT NULL DEFAULT 0,
+  hitl_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED',
+  hitl_verified_by TEXT,
+  hitl_verified_at TEXT,
+  governance_json TEXT,
   metadata_json TEXT,
   timestamp TEXT NOT NULL DEFAULT (datetime('now')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- 8. Evidencias detalladas (runs)
+-- 8. Evidencias detalladas (runs) con trazabilidad HITL
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   evidence_id TEXT UNIQUE NOT NULL,
@@ -125,6 +128,11 @@ CREATE TABLE IF NOT EXISTS runs (
   tenant TEXT NOT NULL DEFAULT '',
   prompt TEXT NOT NULL DEFAULT '',
   responseOutput TEXT NOT NULL DEFAULT '',
+  hitl_required INTEGER NOT NULL DEFAULT 0,
+  hitl_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED',
+  hitl_verified_by TEXT,
+  hitl_verified_at TEXT,
+  governance_json TEXT,
   payload_json TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -212,8 +220,14 @@ CREATE INDEX IF NOT EXISTS idx_consolidated_traces_tenant_created
 CREATE INDEX IF NOT EXISTS idx_consolidated_traces_tenant_anchored
   ON consolidated_traces(tenant_id, anchored, timestamp);
 
+CREATE INDEX IF NOT EXISTS idx_consolidated_traces_tenant_hitl
+  ON consolidated_traces(tenant_id, hitl_status, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_runs_tenant_created
   ON runs(tenant, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_runs_tenant_hitl
+  ON runs(tenant, hitl_status, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_merkle_anchors_tenant_created
   ON merkle_anchors(tenant_id, created_at);
