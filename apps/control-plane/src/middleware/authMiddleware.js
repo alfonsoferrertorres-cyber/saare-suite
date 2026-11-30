@@ -66,9 +66,11 @@ export class AuthMiddleware {
     const secret = this._resolveSecret(this.env);
     const header = { alg: "HS256", typ: "JWT" };
     const now = Math.floor(Date.now() / 1000);
+    const normalizedTenant = normalizeTenantKey(payload?.tenantId || payload?.tenant_id || "");
+
     const fullPayload = {
       ...payload,
-      tenantId: normalizeTenantKey(payload?.tenantId || payload?.tenant_id || "") || undefined,
+      tenantId: normalizedTenant || null,
       iat: now,
       exp: now + expiresInSeconds,
       iss: "saare-control-plane"
@@ -98,9 +100,7 @@ export class AuthMiddleware {
       throw new Error("[AUTH_ERROR] Token o API Key no proporcionada");
     }
 
-    const cleanToken = token.startsWith("Bearer ")
-      ? token.replace(/^Bearer\s+/i, "").trim()
-      : token.trim();
+    const cleanToken = String(token).replace(/^Bearer\s+/i, "").trim();
 
     if (!cleanToken) {
       throw new Error("[AUTH_ERROR] Token o API Key vacío");
@@ -113,7 +113,7 @@ export class AuthMiddleware {
       let resolvedTenant = "";
       let resolvedProfile = null;
       let resolvedPlan = "SANDBOX_FREE";
-      let resolvedRole = "TENANT_ADMIN";
+      const resolvedRole = "TENANT_ADMIN";
       let resolvedStatus = "ACTIVE";
 
       if (kv) {
@@ -170,7 +170,9 @@ export class AuthMiddleware {
         clientProfile: resolvedProfile,
         role: resolvedRole,
         planId: resolvedPlan,
-        isApiKey: true
+        isApiKey: true,
+        isMasterLogin: false,
+        unrestrictedAccess: false
       };
     }
 
@@ -188,8 +190,8 @@ export class AuthMiddleware {
       throw new Error("[AUTH_ERROR] Cabecera JWT inválida");
     }
 
-    if (header.alg !== "HS256") {
-      throw new Error(`[AUTH_ERROR] Algoritmo JWT no permitido: ${header.alg || "desconocido"}`);
+    if (header?.alg !== "HS256") {
+      throw new Error(`[AUTH_ERROR] Algoritmo JWT no permitido: ${header?.alg || "desconocido"}`);
     }
 
     const secret = this._resolveSecret(runtimeEnv);
@@ -229,7 +231,11 @@ export class AuthMiddleware {
       throw new Error("[AUTH_ERROR] Imposible decodificar o parsear el JSON del payload");
     }
 
-    if (payload.exp && Date.now() / 1000 >= payload.exp + 5) {
+    if (!payload || typeof payload !== "object") {
+      throw new Error("[AUTH_ERROR] Payload JWT inválido");
+    }
+
+    if (typeof payload.exp === "number" && Date.now() / 1000 >= payload.exp + 5) {
       throw new Error("[AUTH_ERROR] Token JWT expirado");
     }
 
@@ -248,12 +254,14 @@ export class AuthMiddleware {
     return {
       sub: payload.sub || payload.email || "",
       email: sanitizeEmail(payload.email || payload.sub || ""),
-      tenantId: normalizedTenant || undefined,
+      tenantId: normalizedTenant || null,
       browserProfile: payload.browserProfile || null,
       clientProfile: payload.clientProfile || null,
       role: assignedRole,
-      planId: payload.planId || undefined,
-      isApiKey: false
+      planId: payload.planId || null,
+      isApiKey: false,
+      isMasterLogin: Boolean(payload.isMasterLogin),
+      unrestrictedAccess: Boolean(payload.unrestrictedAccess || payload.isMasterTest)
     };
   }
 }

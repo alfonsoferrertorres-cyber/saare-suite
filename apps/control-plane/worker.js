@@ -313,15 +313,18 @@ function tenantRequiredResponse(corsHeaders, message = null) {
   });
 }
 
-function tenantConflictResponse(corsHeaders, headerTenant, bodyTenant, message = null) {
+function tenantConflictResponse(corsHeaders, headerTenant, bodyTenant, message = null, conflictReason = "TENANT_MISMATCH") {
   return jsonResponse({
     error: "TENANT_MISMATCH",
-    message: message || `Conflicto de aislamiento multitenant: cabecera (${headerTenant || "NONE"}) vs cuerpo (${bodyTenant || "NONE"}).`,
+    conflictReason,
+    message: message || `Conflicto de aislamiento multitenant (${conflictReason}): solicitado (${headerTenant || "NONE"}) vs autorizado/cuerpo (${bodyTenant || "NONE"}).`,
     success: false,
     decision: "DENY",
     verdict: "RECHAZADO",
     headerTenant: headerTenant || null,
-    bodyTenant: bodyTenant || null
+    bodyTenant: bodyTenant || null,
+    boundTenant: bodyTenant || null,
+    requestedTenant: headerTenant || null
   }, 403, corsHeaders, {
     "X-SAARE-Verdict": "DENY"
   });
@@ -333,14 +336,20 @@ function resolveTargetTenant({ isGlobalAdmin, boundTenant, requestedTenant, fall
   const cleanFallback = normalizeTenantCode(fallbackTenant || "");
 
   if (cleanBound && cleanRequested && cleanBound !== cleanRequested && !isGlobalAdmin) {
-    return { conflict: true, boundTenant: cleanBound, requestedTenant: cleanRequested, tenantId: "" };
+    return {
+      conflict: true,
+      conflictReason: "TOKEN_TENANT_MISMATCH",
+      boundTenant: cleanBound,
+      requestedTenant: cleanRequested,
+      tenantId: ""
+    };
   }
 
   if (isGlobalAdmin) {
-    return { conflict: false, tenantId: cleanRequested || cleanBound || cleanFallback };
+    return { conflict: false, conflictReason: null, tenantId: cleanRequested || cleanBound || cleanFallback };
   }
 
-  return { conflict: false, tenantId: cleanBound || cleanRequested || cleanFallback };
+  return { conflict: false, conflictReason: null, tenantId: cleanBound || cleanRequested || cleanFallback };
 }
 
 function resolveClientProfileContext(request, payloadBody = {}, identity = null, cfIdentity = null) {
@@ -1406,17 +1415,20 @@ async function checkTenantQuotaAndStatus(db, tenantId, fallbackPlan, unrestricte
 
 async function getOrCreateTenantLicenseKey(tenantId, env) {
   try {
+    const cleanTenant = normalizeTenantCode(tenantId || "");
     const kv = getKvBinding(env);
-    let licenseKey = kv ? await kv.get(`license:${tenantId}`) : null;
+    let licenseKey = kv && cleanTenant ? await kv.get(`license:${cleanTenant}`) : null;
 
-    if (!licenseKey) {
-      licenseKey = `sk_saare_live_${(await computeSha256(`${tenantId}:${getJwtSecret(env)}`)).slice(0, 28)}`;
+    if (!licenseKey && cleanTenant) {
+      licenseKey = `sk_saare_live_${(await computeSha256(`${cleanTenant}:${getJwtSecret(env)}`)).slice(0, 28)}`;
       if (kv) {
-        await kv.put(`license:${tenantId}`, licenseKey).catch((e) => console.error("[KV license put]", e?.message || e));
-        await kv.put(`token_tenant:${licenseKey}`, tenantId).catch((e) => console.error("[KV token_tenant put]", e?.message || e));
+        await kv.put(`license:${cleanTenant}`, licenseKey).catch((e) => console.error("[KV license put]", e?.message || e));
       }
     }
-    return licenseKey;
+    if (kv && cleanTenant && licenseKey) {
+      await kv.put(`token_tenant:${licenseKey}`, cleanTenant).catch((e) => console.error("[KV token_tenant put]", e?.message || e));
+    }
+    return licenseKey || `sk_saare_fallback_${cleanTenant}`;
   } catch (err) {
     console.error("[getOrCreateTenantLicenseKey] Fallback de clave:", err?.message || err);
     return `sk_saare_fallback_${tenantId}`;
@@ -1741,7 +1753,9 @@ export default {
         return tenantConflictResponse(
           corsHeaders,
           tenantResolution.requestedTenant,
-          tenantResolution.boundTenant
+          tenantResolution.boundTenant,
+          `El tenant solicitado (${tenantResolution.requestedTenant}) no coincide con el tenant vinculado a la credencial (${tenantResolution.boundTenant}).`,
+          tenantResolution.conflictReason || "TOKEN_TENANT_MISMATCH"
         );
       }
 
@@ -2043,7 +2057,7 @@ export default {
           fallbackTenant: scopedTenantId
         });
         if (targetRes.conflict) {
-          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
         }
         const targetTenant = targetRes.tenantId;
         if (!targetTenant) {
@@ -2162,7 +2176,7 @@ export default {
           fallbackTenant: scopedTenantId
         });
         if (targetRes.conflict) {
-          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
         }
         const targetTenant = targetRes.tenantId;
 
@@ -2220,7 +2234,7 @@ export default {
           fallbackTenant: scopedTenantId
         });
         if (targetRes.conflict) {
-          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
         }
         const targetTenant = targetRes.tenantId;
         if (!targetTenant) {
@@ -2297,7 +2311,7 @@ export default {
           fallbackTenant: scopedTenantId
         });
         if (targetRes.conflict) {
-          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
         }
         const targetTenant = targetRes.tenantId;
         if (!targetTenant) {
@@ -2343,7 +2357,7 @@ export default {
           fallbackTenant: scopedTenantId
         });
         if (targetRes.conflict) {
-          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
         }
         const targetTenant = targetRes.tenantId;
         if (!targetTenant) {
@@ -2499,7 +2513,7 @@ export default {
           fallbackTenant: tenantId
         });
         if (targetRes.conflict) {
-          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
         }
         const targetTenant = targetRes.tenantId;
         if (!targetTenant) {
@@ -2538,11 +2552,11 @@ export default {
         }
 
         if (boundTenant && headerTenantRaw && headerTenantRaw !== boundTenant) {
-          return tenantConflictResponse(corsHeaders, headerTenantRaw, boundTenant);
+          return tenantConflictResponse(corsHeaders, headerTenantRaw, boundTenant, null, "TOKEN_TENANT_MISMATCH");
         }
 
         if (boundTenant && bodyTenantRaw && bodyTenantRaw !== boundTenant) {
-          return tenantConflictResponse(corsHeaders, boundTenant, bodyTenantRaw);
+          return tenantConflictResponse(corsHeaders, bodyTenantRaw, boundTenant, null, "TOKEN_TENANT_MISMATCH");
         }
 
         const profileContext = resolveClientProfileContext(request, body, identity, cfIdentity);
@@ -3167,7 +3181,7 @@ export default {
           fallbackTenant: tenantId
         });
         if (targetRes.conflict) {
-          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant);
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
         }
         const activeTenant = targetRes.tenantId;
         if (!activeTenant) {
@@ -3308,16 +3322,18 @@ export default {
             corsHeaders,
             headerTenantExplicit,
             boundTenant,
-            `El tenant de cabecera (${headerTenantExplicit}) no coincide con el tenant autorizado de la sesión (${boundTenant}).`
+            `El tenant de cabecera (${headerTenantExplicit}) no coincide con el tenant autorizado de la sesión (${boundTenant}).`,
+            "TOKEN_TENANT_MISMATCH"
           );
         }
 
         if (boundTenant && bodyTenantExplicit && bodyTenantExplicit !== boundTenant) {
           return tenantConflictResponse(
             corsHeaders,
-            boundTenant,
             bodyTenantExplicit,
-            `El tenant del cuerpo (${bodyTenantExplicit}) no coincide con el tenant autorizado de la sesión (${boundTenant}).`
+            boundTenant,
+            `El tenant del cuerpo (${bodyTenantExplicit}) no coincide con el tenant autorizado de la sesión (${boundTenant}).`,
+            "TOKEN_TENANT_MISMATCH"
           );
         }
 
@@ -3849,7 +3865,16 @@ export default {
         const userRole = isMasterLogin ? "CISO_ADMIN" : (userRecord.role || "DPO_GRC_LEVEL_2");
         const requestedLoginTenant = normalizeTenantCode(body.tenant || body.tenantId || "");
         const userBoundTenant = normalizeTenantCode(userRecord.company || "");
-        const tenantName = (isMasterLogin || userRole === "CISO_ADMIN")
+        const canSwitchTenant = isMasterLogin || userRole === "CISO_ADMIN";
+
+        if (!canSwitchTenant && userBoundTenant && requestedLoginTenant && requestedLoginTenant !== userBoundTenant) {
+          return jsonResponse({
+            error: "TENANT_FORBIDDEN",
+            message: `El usuario pertenece al tenant ${userBoundTenant} y no puede iniciar sesión en ${requestedLoginTenant}.`
+          }, 403, corsHeaders);
+        }
+
+        const tenantName = canSwitchTenant
           ? (requestedLoginTenant || userBoundTenant || configuredDefaultTenant)
           : (userBoundTenant || requestedLoginTenant || configuredDefaultTenant);
 
@@ -3866,6 +3891,12 @@ export default {
           ? PLAN_IDS.ENTERPRISE_1990
           : sanitizePlanId(tenantRow?.plan_id || PLAN_IDS.PROFESSIONAL_649);
         const realApiKey = tenantName ? await getOrCreateTenantLicenseKey(tenantName, env) : "";
+
+        if (realApiKey && tenantName && kv) {
+          await kv.put(`token_tenant:${realApiKey}`, tenantName).catch((e) =>
+            console.error("[auth/login] Error registrando token_tenant:", e?.message || e)
+          );
+        }
 
         const auth = new AuthMiddleware(getJwtSecret(env), env);
         const jwtToken = await auth.signToken({

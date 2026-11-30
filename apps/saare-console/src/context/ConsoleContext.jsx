@@ -116,8 +116,12 @@ function readInitialSession() {
 
   const hasSessionToken = Boolean(rawToken);
   const currentUser = hasSessionToken ? apiService?.getCurrentUser?.() || {} : {};
-  const finalTenant = normalizeConsoleTenantId(rawTenant || (hasSessionToken ? currentUser.tenantId : '') || '');
-  const finalUser = toSafeText(rawEmail || (hasSessionToken ? currentUser.email : '')).trim().toLowerCase();
+  const finalTenant = normalizeConsoleTenantId(
+    rawTenant || (hasSessionToken ? currentUser.tenantId : '') || ''
+  );
+  const finalUser = toSafeText(rawEmail || (hasSessionToken ? currentUser.email : ''))
+    .trim()
+    .toLowerCase();
 
   const detectedRole =
     rawRole ||

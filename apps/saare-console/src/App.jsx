@@ -122,8 +122,11 @@ const SESSION_STORAGE_KEYS = [
   'saare_user_role',
   'saare_session',
   'saare_session_user',
-  'saare_consent_accepted'
+  'saare_consent_accepted',
+  'SAARE_ROUTE_MODE'
 ];
+
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
 
 const escapeHtml = (value = '') =>
   String(value ?? '')
@@ -174,6 +177,15 @@ const writeStorageItem = (key = '', value = '') => {
     }
   } catch {
     // Ignorar restricciones de almacenamiento
+  }
+};
+
+const clearUrlQueryParams = () => {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    window.history.replaceState({}, document.title, window.location.pathname || '/');
+  } catch {
+    // Ignorar si no es posible mutar el historial
   }
 };
 
@@ -336,6 +348,7 @@ function SaareConsoleInner() {
     setUserEmail,
     role,
     setRole,
+    clearSession,
     pushActivity
   } = useConsole();
 
@@ -431,6 +444,7 @@ function SaareConsoleInner() {
 
   const toastTimerRef = useRef(null);
   const vaultSyncSeqRef = useRef(0);
+  const loggedOutRef = useRef(readStorageItem(LOGGED_OUT_FLAG_KEY) === '1');
 
   const legalGovernanceContext = useMemo(() => {
     const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
@@ -534,6 +548,7 @@ function SaareConsoleInner() {
   ]);
 
   useEffect(() => {
+    if (loggedOutRef.current) return;
     if (urlTenant && urlTenant !== tenantId) {
       selectTenant(urlTenant);
     }
@@ -558,6 +573,9 @@ function SaareConsoleInner() {
       const cleanTenant = isValidTenantCode(tenant) ? sanitizeTenantCode(tenant) : '';
       const cleanEmail = String(email || '').trim().toLowerCase();
       const cleanRole = toSafeDisplayText(nextRole).trim();
+
+      loggedOutRef.current = false;
+      writeStorageItem(LOGGED_OUT_FLAG_KEY, '');
 
       if (cleanToken) {
         writeStorageItem('saare_token', cleanToken);
@@ -1518,6 +1536,10 @@ function SaareConsoleInner() {
   const handleTenantChange = (rawTenant) => {
     vaultSyncSeqRef.current += 1;
     const newTenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
+    if (newTenant) {
+      loggedOutRef.current = false;
+      writeStorageItem(LOGGED_OUT_FLAG_KEY, '');
+    }
     selectTenant(newTenant);
     setTenantRulesEnabled(readStoredRulesEnabled(newTenant));
     setProtocolCommandsEnabled(readStoredProtocolCommands(newTenant));
@@ -1548,16 +1570,29 @@ function SaareConsoleInner() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     vaultSyncSeqRef.current += 1;
+    loggedOutRef.current = true;
+    writeStorageItem(LOGGED_OUT_FLAG_KEY, '1');
+
     SESSION_STORAGE_KEYS.forEach((k) => {
       writeStorageItem(k, '');
     });
 
+    if (typeof apiService?.clearSession === 'function') {
+      apiService.clearSession();
+    }
+
+    if (typeof clearSession === 'function') {
+      clearSession('Sesión cerrada desde la consola.');
+    } else {
+      setAuthToken('');
+      setUserEmail('');
+      setRole('READ_ONLY');
+      selectTenant('');
+    }
+
     setAuthToken('');
-    setUserEmail('');
-    setRole('READ_ONLY');
-    selectTenant('');
     setAvailableTenants([]);
     setEvidences([]);
     setTenantMetrics([]);
@@ -1573,16 +1608,17 @@ function SaareConsoleInner() {
     setSoaCompiledHash('');
     setMetricsError('');
     setSecondaryMode('');
+    clearUrlQueryParams();
     triggerGovernance('Sesión cerrada. Consola restablecida.');
-  };
+  }, [clearSession, selectTenant, setRole, setUserEmail, triggerGovernance]);
 
   useEffect(() => {
-    if (checkoutStatus === 'success' && urlTenant) {
+    if (checkoutStatus === 'success' && urlTenant && !loggedOutRef.current) {
       writeStorageItem('saare_tenant_domain', urlTenant);
       writeStorageItem('saare_tenant', urlTenant);
       selectTenant(urlTenant);
       triggerGovernance(`Suscripción activada para [${urlTenant}].`);
-      window.history.replaceState({}, document.title, window.location.pathname);
+      clearUrlQueryParams();
     }
   }, [checkoutStatus, urlTenant, selectTenant, triggerGovernance]);
 
