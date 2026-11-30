@@ -1,5 +1,13 @@
 // saare-console/src/context/ConsoleContext.jsx
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef
+} from 'react';
 import {
   CONSOLE_ROUTES,
   ROUTE_LIST,
@@ -81,6 +89,17 @@ function readStoredValue(keys = [], { isToken = false } = {}) {
   return '';
 }
 
+function readParsedSessionStorage() {
+  const raw = readStoredValue(['saare_session']);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 function writeStoredValue(keys = [], value = '') {
   if (typeof window === 'undefined') return;
   const clean = toSafeText(value).trim();
@@ -109,10 +128,17 @@ function syncApiTenant(tenant = '') {
 }
 
 function readInitialSession() {
-  const rawTenant = readStoredValue(TENANT_STORAGE_KEYS);
-  const rawToken = readStoredValue(TOKEN_STORAGE_KEYS, { isToken: true });
-  const rawEmail = readStoredValue([USER_STORAGE_KEY]);
-  const rawRole = readStoredValue([ROLE_STORAGE_KEY]);
+  const storedSession = readParsedSessionStorage();
+  const rawTenant =
+    readStoredValue(TENANT_STORAGE_KEYS) ||
+    toSafeText(storedSession.tenantId || storedSession.tenant || '');
+  const rawToken =
+    readStoredValue(TOKEN_STORAGE_KEYS, { isToken: true }) ||
+    sanitizeTokenString(storedSession.token || '');
+  const rawEmail =
+    readStoredValue([USER_STORAGE_KEY]) || toSafeText(storedSession.email || '');
+  const rawRole =
+    readStoredValue([ROLE_STORAGE_KEY]) || toSafeText(storedSession.role || '');
 
   const hasSessionToken = Boolean(rawToken);
   const currentUser = hasSessionToken ? apiService?.getCurrentUser?.() || {} : {};
@@ -205,7 +231,10 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   }, [initialRole]);
 
   const syncSessionTokenState = useCallback(() => {
-    const token = readStoredValue(TOKEN_STORAGE_KEYS, { isToken: true });
+    const storedSession = readParsedSessionStorage();
+    const token =
+      readStoredValue(TOKEN_STORAGE_KEYS, { isToken: true }) ||
+      sanitizeTokenString(storedSession.token || '');
     const present = Boolean(token);
     setHasSessionToken(present);
     return present;
@@ -546,6 +575,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       loadingNode,
       refreshNodeStatus,
       lastVerification,
+      setLastVerification,
       activityLog,
       pushActivity,
       clearActivityLog

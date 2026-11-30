@@ -423,7 +423,7 @@ export function normalizeVerdictResponse(raw = {}, options = {}) {
   );
 
   const rawVerdictUpper = String(raw.verdict || enforcement.verdict || '').trim().toUpperCase();
-  const httpStatus = Number(raw.httpStatus ?? 0) || 0;
+  const httpStatus = Number(raw.httpStatus ?? raw.status ?? 0) || 0;
   const isTransportOrAuthFailure =
     httpStatus === 401 ||
     httpStatus >= 500 ||

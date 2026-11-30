@@ -3,31 +3,32 @@ import { CryptoService } from './cryptoService';
 
 export class ProofEngine {
   static buildProofBundle(evidenceData = {}) {
+    const safeData = evidenceData && typeof evidenceData === 'object' ? evidenceData : {};
     const isDeny =
-      evidenceData.decision === 'DENY' ||
-      evidenceData.verdict === 'RECHAZADO' ||
-      evidenceData.verdict === 'REJECTED' ||
-      evidenceData.final_decision === 'DENY';
+      safeData.decision === 'DENY' ||
+      safeData.verdict === 'RECHAZADO' ||
+      safeData.verdict === 'REJECTED' ||
+      safeData.final_decision === 'DENY';
 
     const payloadHash = String(
-      evidenceData.payloadHash ||
-        evidenceData.payload_hash ||
-        evidenceData.merkleRoot ||
-        evidenceData.merkle_root ||
+      safeData.payloadHash ||
+        safeData.payload_hash ||
+        safeData.merkleRoot ||
+        safeData.merkle_root ||
         ''
     ).trim();
 
     const merkleRoot = String(
-      evidenceData.merkleRoot ||
-        evidenceData.merkle_root ||
-        evidenceData.chainHash ||
+      safeData.merkleRoot ||
+        safeData.merkle_root ||
+        safeData.chainHash ||
         ''
     ).trim();
 
     const ed25519Signature = String(
-      evidenceData.cryptoSeal ||
-        evidenceData.ed25519Signature ||
-        evidenceData.proof_block?.proof_chain?.ed25519_sig ||
+      safeData.cryptoSeal ||
+        safeData.ed25519Signature ||
+        safeData.proof_block?.proof_chain?.ed25519_sig ||
         ''
     ).trim();
 
@@ -37,12 +38,12 @@ export class ProofEngine {
     return {
       version: '8.2.0',
       spec: 'SAARE Canonical Structural Resilience Standard',
-      verdictId: evidenceData.verdictId || evidenceData.id || '',
+      verdictId: String(safeData.verdictId || safeData.id || '').trim(),
       payloadHash,
       ed25519Signature,
       merkleRoot,
-      rfc3161Timestamp: evidenceData.timestamp || new Date().toISOString(),
-      claimLevel: evidenceData.claimLevel || defaultLevel,
+      rfc3161Timestamp: safeData.timestamp || new Date().toISOString(),
+      claimLevel: safeData.claimLevel || defaultLevel,
       verificationGraph: {
         hashAlgorithm: 'SHA-256',
         signatureAlgorithm: 'Ed25519 (RFC 8032)',
@@ -76,7 +77,8 @@ export class ProofEngine {
     if (!merkleRoot && !signature && !payloadHash) {
       return {
         status: 'FAIL',
-        reason: 'Proof Bundle incompleto: faltan Merkle Root, firma Ed25519 y hash de carga.'
+        reason:
+          'Proof Bundle incompleto: faltan Merkle Root, firma Ed25519 y hash de carga.'
       };
     }
 
@@ -84,7 +86,8 @@ export class ProofEngine {
     if (!cryptoCheck.isValid) {
       return {
         status: 'FAIL',
-        reason: cryptoCheck.reason || 'Fallo en la validación de integridad criptográfica.'
+        reason:
+          cryptoCheck.reason || 'Fallo en la validación de integridad criptográfica.'
       };
     }
 

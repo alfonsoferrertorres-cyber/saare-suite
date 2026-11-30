@@ -3,13 +3,27 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../utils/api';
 import pdfGeneratorService, { generatePdfFromElement } from '../services/pdfGeneratorService';
 
-export default function FriaReportModal({ onClose, onGenerate, friaData }) {
+const normalizeTenant = (val = '') =>
+  String(val || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .slice(0, 32);
+
+export default function FriaReportModal({ onClose, onGenerate, friaData, tenantId: propTenantId }) {
   const currentUser = api?.getCurrentUser?.() || {};
   const userEmail = currentUser.email || '';
-  const tenantDomain = currentUser.tenantId || friaData?.tenantId || 'TENANT_NO_ESPECIFICADO';
+  const tenantDomain = normalizeTenant(
+    propTenantId ||
+      friaData?.tenantId ||
+      currentUser.tenantId ||
+      currentUser.tenantName ||
+      window.sessionStorage?.getItem('saare_tenant_domain') ||
+      window.localStorage?.getItem('saare_tenant_domain') ||
+      ''
+  );
 
   const [downloading, setDownloading] = useState(false);
-
   const [useCaseName, setUseCaseName] = useState('');
   const [department, setDepartment] = useState('');
   const [aiModel, setAiModel] = useState('');
@@ -43,7 +57,8 @@ export default function FriaReportModal({ onClose, onGenerate, friaData }) {
 
   const handleDownloadPdf = async () => {
     setDownloading(true);
-    const filename = `FRIA_${tenantDomain.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}`;
+    const safeTenant = tenantDomain || 'SIN_TENANT';
+    const filename = `FRIA_${safeTenant.replace(/[^a-zA-Z0-9_-]/g, '_')}_${Date.now()}`;
 
     try {
       if (pdfGeneratorService && typeof pdfGeneratorService.generateFromElement === 'function') {
@@ -76,7 +91,7 @@ export default function FriaReportModal({ onClose, onGenerate, friaData }) {
   if (typeof onGenerate === 'function' && !friaData) {
     return (
       <div
-        onClick={(e) => e.target === e.currentTarget && onClose()}
+        onClick={(e) => e.target === e.currentTarget && onClose?.()}
         style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(2, 6, 23, 0.85)', backdropFilter: 'blur(6px)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 10000, padding: '16px' }}
       >
         <div style={{ background: '#0b0f19', border: '1px solid #1e293b', borderRadius: '12px', width: '100%', maxWidth: '600px', padding: '24px', color: '#f8fafc' }}>
@@ -147,7 +162,7 @@ export default function FriaReportModal({ onClose, onGenerate, friaData }) {
             </p>
           </div>
           <div style={{ textAlign: 'left', fontSize: '0.72rem', fontFamily: 'monospace', color: '#475569', backgroundColor: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0', lineHeight: '1.5' }}>
-            <div><strong style={{ color: '#1e293b' }}>Tenant:</strong> {tenantDomain}</div>
+            <div><strong style={{ color: '#1e293b' }}>Tenant:</strong> {tenantDomain || 'No especificado'}</div>
             <div><strong style={{ color: '#1e293b' }}>Evaluador:</strong> {userEmail || 'No especificado'}</div>
             <div><strong style={{ color: '#1e293b' }}>Fecha:</strong> {new Date().toLocaleDateString()}</div>
           </div>

@@ -1,29 +1,21 @@
-import React, { useState, useEffect } from "react";
+// saare-console/src/components/SoaIso42001CompilerButton.jsx
+import React, { useState, useEffect, useMemo } from "react";
 
 const ISO_42001_ANNEX_A_BASE = [
-  // A.2 Políticas relacionadas con la IA
   { id: "A.2.2", block: "A.2 Políticas IA", title: "Política de IA", requirement: "Documentar y aprobar una política formal sobre el desarrollo o uso responsable de la IA.", defaultApplicable: true, evidenceHint: "Política SGIA aprobada + reglas activas en Control Plane (/custom-rules)", aiActRef: "Gobernanza y cumplimiento" },
   { id: "A.2.3", block: "A.2 Políticas IA", title: "Alineación con otras políticas organizacionales", requirement: "Asegurar que la política de IA encaja con seguridad de la información, privacidad y calidad.", defaultApplicable: true, evidenceHint: "Matriz RGPD/NIS2/ISO 27001 + preset ISO_42001 DLP", aiActRef: "Gestión de riesgos y datos" },
   { id: "A.2.4", block: "A.2 Políticas IA", title: "Revisión de la política de IA", requirement: "Revisar y actualizar la política en intervalos planificados o ante cambios relevantes.", defaultApplicable: true, evidenceHint: "Acta de revisión periódica + control de versiones", aiActRef: "Mantenimiento continuo" },
-
-  // A.3 Organización interna
   { id: "A.3.2", block: "A.3 Organización interna", title: "Roles y responsabilidades de IA", requirement: "Asignar claramente quién responde por cada sistema, quién supervisa riesgos y quién aprueba su uso.", defaultApplicable: true, evidenceHint: "Matriz RACI + gestión de asientos (/executive/seats)", aiActRef: "Supervisión organizativa" },
   { id: "A.3.3", block: "A.3 Organización interna", title: "Reporte de preocupaciones", requirement: "Habilitar un canal interno para reportar fallos, sesgos o riesgos detectados en la IA.", defaultApplicable: true, evidenceHint: "Canal interno + registro de alarmas/webhooks S.A.A.R.E.", aiActRef: "Reporte y escalado" },
-
-  // A.4 Recursos para sistemas de IA
   { id: "A.4.2", block: "A.4 Recursos IA", title: "Documentación de recursos", requirement: "Mantener un inventario detallado de todos los recursos necesarios para operar cada sistema de IA.", defaultApplicable: true, evidenceHint: "Inventario técnico del tenant y activos conectados", aiActRef: "Documentación técnica" },
   { id: "A.4.3", block: "A.4 Recursos IA", title: "Recursos de datos", requirement: "Documentar qué conjuntos de datos se utilizan y cómo se gestionan.", defaultApplicable: true, evidenceHint: "Flujos RAM Zero-Disk y políticas DLP por tenant", aiActRef: "Gobernanza de datos" },
   { id: "A.4.4", block: "A.4 Recursos IA", title: "Recursos de herramientas", requirement: "Listar librerías, algoritmos, plataformas y modelos de IA empleados.", defaultApplicable: true, evidenceHint: "Catálogo de proveedores LLM agnósticos en gateway L7", aiActRef: "Transparencia técnica" },
   { id: "A.4.5", block: "A.4 Recursos IA", title: "Recursos del sistema y computación", requirement: "Documentar la infraestructura técnica (servidores, nube, capacidad de cómputo).", defaultApplicable: true, evidenceHint: "Arquitectura Edge/D1/KV y estado /resilience/check", aiActRef: "Resiliencia y seguridad" },
   { id: "A.4.6", block: "A.4 Recursos IA", title: "Recursos humanos", requirement: "Definir perfiles, competencias y formación exigida a quienes desarrollan, usan o supervisan la IA.", defaultApplicable: true, evidenceHint: "Plan de formación IA + asignación de roles RBAC", aiActRef: "Competencia en supervisión" },
-
-  // A.5 Evaluación de impactos
   { id: "A.5.2", block: "A.5 Evaluación de impactos", title: "Proceso de evaluación de impacto", requirement: "Establecer una metodología formal para evaluar consecuencias antes de poner en marcha la IA.", defaultApplicable: true, evidenceHint: "Metodología FRIA / evaluación ex-ante L7", aiActRef: "FRIA / Evaluación de derechos" },
   { id: "A.5.3", block: "A.5 Evaluación de impactos", title: "Documentación de evaluaciones de impacto", requirement: "Guardar por escrito los resultados de cada evaluación realizada.", defaultApplicable: true, evidenceHint: "Expedientes firmados + evidencias en bóveda D1", aiActRef: "Conservación documental" },
   { id: "A.5.4", block: "A.5 Evaluación de impactos", title: "Impacto en individuos o grupos", requirement: "Analizar si la IA puede afectar a derechos, privacidad, seguridad o discriminar.", defaultApplicable: true, evidenceHint: "EIPD/RGPD + detección/saneamiento PII en tránsito", aiActRef: "Protección derechos fundamentales" },
   { id: "A.5.5", block: "A.5 Evaluación de impactos", title: "Impactos sociales", requirement: "Evaluar efectos más amplios sobre la sociedad, el entorno laboral o el medio ambiente.", defaultApplicable: true, evidenceHint: "Evaluación de impacto organizativo y social", aiActRef: "Riesgos sociales/sistémicos" },
-
-  // A.6 Ciclo de vida del sistema de IA
   { id: "A.6.1.2", block: "A.6 Ciclo de vida IA", title: "Objetivos para el desarrollo responsable", requirement: "Fijar metas medibles de seguridad, equidad y fiabilidad antes de diseñar o integrar una IA.", defaultApplicable: true, evidenceHint: "KPIs de bloqueo, latencia y delta estructural SGP 1.0", aiActRef: "Calidad y fiabilidad" },
   { id: "A.6.1.3", block: "A.6 Ciclo de vida IA", title: "Procesos para el diseño y desarrollo responsable", requirement: "Definir reglas y fases obligatorias para construir o configurar sistemas de IA.", defaultApplicable: true, evidenceHint: "SDLC seguro y pipeline de despliegue controlado", aiActRef: "Desarrollo conforme" },
   { id: "A.6.2.2", block: "A.6 Ciclo de vida IA", title: "Requisitos y especificación del sistema", requirement: "Documentar qué debe hacer exactamente el sistema de IA y bajo qué límites técnicos.", defaultApplicable: true, evidenceHint: "Especificación funcional SGP 1.0 y límites fail-closed", aiActRef: "Documentación técnica" },
@@ -33,33 +25,32 @@ const ISO_42001_ANNEX_A_BASE = [
   { id: "A.6.2.6", block: "A.6 Ciclo de vida IA", title: "Operación y monitoreo", requirement: "Vigilar continuamente el rendimiento del sistema en funcionamiento.", defaultApplicable: true, evidenceHint: "Telemetría SSE (/telemetry/stream) y /metrics/tenants", aiActRef: "Monitoreo post-comercialización" },
   { id: "A.6.2.7", block: "A.6 Ciclo de vida IA", title: "Documentación técnica del sistema", requirement: "Mantener un manual técnico actualizado con funcionamiento, capacidades y limitaciones.", defaultApplicable: true, evidenceHint: "Manual técnico operativo y ficha de sistema", aiActRef: "Documentación técnica Art. 11" },
   { id: "A.6.2.8", block: "A.6 Ciclo de vida IA", title: "Registro de eventos (Logs)", requirement: "Configurar el registro automático de actividad técnica para garantizar trazabilidad.", defaultApplicable: true, evidenceHint: "Trazas WORM encadenadas SHA-256 (/traces) y proofBundle", aiActRef: "Registro de logs Art. 12" },
-
-  // A.7 Datos para sistemas de IA
   { id: "A.7.2", block: "A.7 Datos IA", title: "Datos para el desarrollo y mejora", requirement: "Definir qué datos están permitidos y cuáles prohibidos para entrenar, ajustar o alimentar la IA.", defaultApplicable: true, evidenceHint: "Política de datos prohibidos + reglas bloqueo/sanitización", aiActRef: "Gobernanza de datos" },
   { id: "A.7.3", block: "A.7 Datos IA", title: "Adquisición de datos", requirement: "Documentar fuentes de obtención de datos, licencias y base legal.", defaultApplicable: false, evidenceHint: "Excluido si el tenant no entrena modelos propios (solo inferencia)", aiActRef: "Procedencia y licitud" },
   { id: "A.7.4", block: "A.7 Datos IA", title: "Calidad de los datos", requirement: "Establecer criterios para verificar exactitud, completitud y ausencia de sesgos graves.", defaultApplicable: false, evidenceHint: "Excluido si no hay entrenamiento propio; activar si se usan datasets propios", aiActRef: "Calidad de datasets" },
   { id: "A.7.5", block: "A.7 Datos IA", title: "Procedencia de los datos (Linaje)", requirement: "Mantener trazabilidad sobre el origen y transformaciones de los datos.", defaultApplicable: true, evidenceHint: "Trazabilidad de hashes entrada/sanitizado en gateway L7", aiActRef: "Trazabilidad de transformaciones" },
   { id: "A.7.6", block: "A.7 Datos IA", title: "Preparación de datos", requirement: "Documentar los métodos empleados para limpiar, etiquetar o estructurar datos antes de la IA.", defaultApplicable: true, evidenceHint: "SemanticDetoxEngine + enmascarado PII en RAM", aiActRef: "Preprocesamiento y saneamiento" },
-
-  // A.8 Información para partes interesadas
   { id: "A.8.2", block: "A.8 Partes interesadas", title: "Documentación del sistema e información para usuarios", requirement: "Informar claramente a los usuarios de que interactúan con una IA, cómo usarla y sus limitaciones.", defaultApplicable: true, evidenceHint: "Avisos de transparencia en interfaz y guía de uso", aiActRef: "Transparencia Art. 50" },
   { id: "A.8.3", block: "A.8 Partes interesadas", title: "Informe externo", requirement: "Habilitar un canal para que terceros externos reporten impactos adversos o fallos.", defaultApplicable: true, evidenceHint: "Canal público de soporte/incidencias y registro", aiActRef: "Reclamaciones y reportes" },
   { id: "A.8.4", block: "A.8 Partes interesadas", title: "Comunicación de incidentes", requirement: "Tener un plan definido para notificar rápidamente incidentes graves.", defaultApplicable: true, evidenceHint: "Plan de respuesta + alertas automáticas CPaaS/Webhook", aiActRef: "Notificación incidentes graves" },
   { id: "A.8.5", block: "A.8 Partes interesadas", title: "Información para otras partes interesadas", requirement: "Determinar qué información técnica o de riesgos se entrega a reguladores, auditores o socios.", defaultApplicable: true, evidenceHint: "Exportación de evidencias y endpoint /verify/:hash", aiActRef: "Cooperación con autoridades" },
-
-  // A.9 Uso de sistemas de IA
   { id: "A.9.2", block: "A.9 Uso de sistemas IA", title: "Procesos para el uso responsable", requirement: "Definir procedimientos operativos sobre cómo interactuar con la IA (incluida supervisión humana).", defaultApplicable: true, evidenceHint: "SOP operativo + decisión humana SANITIZE_AND_SEND / BLOCK", aiActRef: "Supervisión humana Art. 14" },
   { id: "A.9.3", block: "A.9 Uso de sistemas IA", title: "Objetivos para el uso responsable", requirement: "Establecer criterios claros que guíen el uso ético y seguro de las herramientas de IA.", defaultApplicable: true, evidenceHint: "Directrices corporativas de uso aceptable por tenant", aiActRef: "Uso responsable" },
   { id: "A.9.4", block: "A.9 Uso de sistemas IA", title: "Uso previsto del sistema", requirement: "Garantizar que la IA solo se usa para la finalidad diseñada, bloqueando usos no autorizados.", defaultApplicable: true, evidenceHint: "PEP L7 BLOCK LOGIC, políticas por tenant y Kill-Switch", aiActRef: "Finalidad prevista" },
-
-  // A.10 Relaciones con terceros y clientes
   { id: "A.10.2", block: "A.10 Terceros y clientes", title: "Asignación de responsabilidades", requirement: "Repartir por contrato qué obligaciones asume la empresa y cuáles el proveedor o cliente.", defaultApplicable: true, evidenceHint: "Contratos, SLA y DPA firmados", aiActRef: "Cadena de valor Art. 25" },
   { id: "A.10.3", block: "A.10 Terceros y clientes", title: "Proveedores", requirement: "Evaluar y exigir garantías a proveedores de modelos/IA (no entrenamiento con datos, seguridad).", defaultApplicable: true, evidenceHint: "Homologación de proveedores LLM/Cloud + cláusulas zero-retention", aiActRef: "Obligaciones con proveedores" },
   { id: "A.10.4", block: "A.10 Terceros y clientes", title: "Clientes", requirement: "Asegurar que los clientes reciben información y soporte para usar la IA de forma segura.", defaultApplicable: true, evidenceHint: "Documentación de despliegue cliente (GPO, extensión, sidecar)", aiActRef: "Información a desplegadores" }
 ];
 
+const normalizeTenant = (val = "") =>
+  String(val || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "_")
+    .slice(0, 32);
+
 function buildInitialControls(roleType = "INTEGRADOR_DESARROLLADOR") {
-  return ISO_42001_ANNEX_A_BASE.map(item => {
+  return ISO_42001_ANNEX_A_BASE.map((item) => {
     const isUserOnly = roleType === "SOLO_USUARIO_TERCEROS";
     const autoExcludeUserOnly = ["A.6.1.2", "A.6.1.3", "A.6.2.3", "A.7.3", "A.7.4"].includes(item.id);
     const applicable = isUserOnly ? !autoExcludeUserOnly : item.defaultApplicable;
@@ -80,13 +71,26 @@ function buildInitialControls(roleType = "INTEGRADOR_DESARROLLADOR") {
 }
 
 export default function SoaIso42001CompilerButton({
-  apiBaseUrl = "https://api.saare.es",
+  apiBaseUrl = "",
   tenantId = "",
   authToken = "",
   userEmail = "",
   onCompiled = null
 }) {
-  const effectiveTenant = String(tenantId || "").trim() || "DEMO_ENTERPRISE";
+  const effectiveTenant = normalizeTenant(
+    tenantId ||
+      window.sessionStorage?.getItem("saare_tenant_domain") ||
+      window.localStorage?.getItem("saare_tenant_domain") ||
+      ""
+  );
+  const cleanToken = String(authToken || "")
+    .replace(/^Bearer\s+/i, "")
+    .trim() ||
+    window.sessionStorage?.getItem("saare_token") ||
+    window.localStorage?.getItem("saare_token") ||
+    "";
+  const cleanBaseUrl = String(apiBaseUrl || "").trim().replace(/\/+$/, "");
+
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [compiling, setCompiling] = useState(false);
@@ -99,25 +103,38 @@ export default function SoaIso42001CompilerButton({
   const [compiledMeta, setCompiledMeta] = useState(null);
   const [filterBlock, setFilterBlock] = useState("ALL");
 
-  const headers = {
-    "Content-Type": "application/json",
-    "x-saare-tenant": effectiveTenant,
-    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-    ...(userEmail ? { "x-saare-user": userEmail } : {})
-  };
+  const headers = useMemo(() => {
+    const h = { "Content-Type": "application/json" };
+    if (effectiveTenant) h["x-saare-tenant"] = effectiveTenant;
+    if (cleanToken) h.Authorization = `Bearer ${cleanToken}`;
+    if (userEmail) h["x-saare-user"] = userEmail;
+    return h;
+  }, [effectiveTenant, cleanToken, userEmail]);
 
   useEffect(() => {
     if (!open) return;
+    setOrganizationName(effectiveTenant);
+    setApproverEmail(userEmail || "");
+
+    if (!effectiveTenant) {
+      setStatusMessage("Selecciona o autentica un tenant válido para consultar o compilar la SoA.");
+      return;
+    }
+
     let cancelled = false;
     setLoading(true);
     setStatusMessage("");
-    fetch(`${apiBaseUrl.replace(/\/$/, "")}/api/v1/soa/iso42001?tenant=${encodeURIComponent(effectiveTenant)}`, {
+    fetch(`${cleanBaseUrl}/api/v1/soa/iso42001?tenant=${encodeURIComponent(effectiveTenant)}`, {
       method: "GET",
       headers
     })
-      .then(r => r.json())
-      .then(data => {
+      .then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }))
+      .then(({ ok, status, data }) => {
         if (cancelled) return;
+        if (!ok) {
+          setStatusMessage(data?.message || data?.error || `Error ${status} al consultar SoA.`);
+          return;
+        }
         if (data?.soa && Array.isArray(data.soa.controls) && data.soa.controls.length > 0) {
           setRoleType(data.soa.roleType || "INTEGRADOR_DESARROLLADOR");
           setAiActScope(data.soa.aiActScope || "ALTO_RIESGO_Y_TRANSPARENCIA");
@@ -129,8 +146,6 @@ export default function SoaIso42001CompilerButton({
             updatedAt: data.soa.updatedAt
           });
         } else {
-          setOrganizationName(effectiveTenant);
-          setApproverEmail(userEmail || "");
           setControls(buildInitialControls("INTEGRADOR_DESARROLLADOR"));
           setCompiledMeta(null);
         }
@@ -143,10 +158,11 @@ export default function SoaIso42001CompilerButton({
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+
     return () => {
       cancelled = true;
     };
-  }, [open, effectiveTenant, authToken, userEmail, apiBaseUrl]);
+  }, [open, effectiveTenant, userEmail, cleanBaseUrl, headers]);
 
   const handleRolePresetChange = (nextRole) => {
     setRoleType(nextRole);
@@ -154,26 +170,30 @@ export default function SoaIso42001CompilerButton({
   };
 
   const updateControlField = (id, field, value) => {
-    setControls(prev => prev.map(c => (c.id === id ? { ...c, [field]: value } : c)));
+    setControls((prev) => prev.map((c) => (c.id === id ? { ...c, [field]: value } : c)));
   };
 
   const handleCompileAndSave = async () => {
+    if (!effectiveTenant) {
+      setStatusMessage("Se requiere un tenant activo para compilar y guardar la SoA.");
+      return;
+    }
     setCompiling(true);
     setStatusMessage("");
     try {
-      const res = await fetch(`${apiBaseUrl.replace(/\/$/, "")}/api/v1/soa/iso42001`, {
+      const res = await fetch(`${cleanBaseUrl}/api/v1/soa/iso42001`, {
         method: "POST",
         headers,
         body: JSON.stringify({
           tenant: effectiveTenant,
           roleType,
           aiActScope,
-          organizationName,
+          organizationName: organizationName || effectiveTenant,
           approverEmail,
           controls
         })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
       }
@@ -196,9 +216,9 @@ export default function SoaIso42001CompilerButton({
   };
 
   const handleExportHtmlReport = () => {
-    const applicableCount = controls.filter(c => c.applicable).length;
+    const applicableCount = controls.filter((c) => c.applicable).length;
     const excludedCount = controls.length - applicableCount;
-    const rowsHtml = controls.map(c => `
+    const rowsHtml = controls.map((c) => `
       <tr>
         <td><strong>${c.id}</strong><br/><small>${c.block}</small></td>
         <td><strong>${c.title}</strong><br/><small>${c.requirement}</small></td>
@@ -227,7 +247,7 @@ export default function SoaIso42001CompilerButton({
 <body>
   <h1>DECLARACIÓN DE APLICABILIDAD (SoA) — ISO/IEC 42001:2023</h1>
   <div class="meta">
-    <strong>Organización / Tenant:</strong> ${organizationName || effectiveTenant} (${effectiveTenant})<br/>
+    <strong>Organización / Tenant:</strong> ${organizationName || effectiveTenant} (${effectiveTenant || "N/A"})<br/>
     <strong>Perfil Operativo:</strong> ${roleType} | <strong>Alcance EU AI Act:</strong> ${aiActScope}<br/>
     <strong>Aprobador / Responsable:</strong> ${approverEmail || "No especificado"}<br/>
     <strong>Resumen Anexo A (38 controles):</strong> ${applicableCount} Aplican / ${excludedCount} Excluidos<br/>
@@ -255,14 +275,14 @@ export default function SoaIso42001CompilerButton({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `SoA_ISO42001_${effectiveTenant}_${new Date().toISOString().slice(0, 10)}.html`;
+    a.download = `SoA_ISO42001_${effectiveTenant || "TENANT"}_${new Date().toISOString().slice(0, 10)}.html`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const blocks = ["ALL", ...new Set(ISO_42001_ANNEX_A_BASE.map(b => b.block))];
-  const visibleControls = filterBlock === "ALL" ? controls : controls.filter(c => c.block === filterBlock);
-  const applicableTotal = controls.filter(c => c.applicable).length;
+  const blocks = ["ALL", ...new Set(ISO_42001_ANNEX_A_BASE.map((b) => b.block))];
+  const visibleControls = filterBlock === "ALL" ? controls : controls.filter((c) => c.block === filterBlock);
+  const applicableTotal = controls.filter((c) => c.applicable).length;
 
   return (
     <>
@@ -280,7 +300,7 @@ export default function SoaIso42001CompilerButton({
           cursor: "pointer"
         }}
       >
-        SOA ISO 42001 ({effectiveTenant})
+        SOA ISO 42001 ({effectiveTenant || "SIN TENANT"})
       </button>
 
       {open && (
@@ -310,14 +330,13 @@ export default function SoaIso42001CompilerButton({
               overflow: "hidden"
             }}
           >
-            {/* Cabecera */}
             <div style={{ padding: "16px 20px", borderBottom: "1px solid #1e293b", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: "17px" }}>
                   Compilador Declaración de Aplicabilidad (SoA) — ISO/IEC 42001:2023
                 </h2>
                 <span style={{ fontSize: "12px", color: "#94a3b8" }}>
-                  Tenant activo: <strong>{effectiveTenant}</strong> · {applicableTotal} de {controls.length} controles marcados como APLICA
+                  Tenant activo: <strong>{effectiveTenant || "Sin tenant"}</strong> · {applicableTotal} de {controls.length} controles marcados como APLICA
                 </span>
               </div>
               <button
@@ -329,13 +348,12 @@ export default function SoaIso42001CompilerButton({
               </button>
             </div>
 
-            {/* Configuración del Tenant */}
             <div style={{ padding: "12px 20px", background: "#1e293b", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "10px", fontSize: "12px" }}>
               <label style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
                 <span>Organización / Razón Social</span>
                 <input
                   value={organizationName}
-                  onChange={e => setOrganizationName(e.target.value)}
+                  onChange={(e) => setOrganizationName(e.target.value)}
                   style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid #475569", background: "#0f172a", color: "#fff" }}
                 />
               </label>
@@ -344,7 +362,7 @@ export default function SoaIso42001CompilerButton({
                 <span>Perfil Operativo IA (Plantilla base)</span>
                 <select
                   value={roleType}
-                  onChange={e => handleRolePresetChange(e.target.value)}
+                  onChange={(e) => handleRolePresetChange(e.target.value)}
                   style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid #475569", background: "#0f172a", color: "#fff" }}
                 >
                   <option value="INTEGRADOR_DESARROLLADOR">Integrador / Desarrollador IA (36 aplican)</option>
@@ -357,7 +375,7 @@ export default function SoaIso42001CompilerButton({
                 <span>Cruce EU AI Act</span>
                 <select
                   value={aiActScope}
-                  onChange={e => setAiActScope(e.target.value)}
+                  onChange={(e) => setAiActScope(e.target.value)}
                   style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid #475569", background: "#0f172a", color: "#fff" }}
                 >
                   <option value="ALTO_RIESGO_Y_TRANSPARENCIA">Alto Riesgo + Transparencia (Art. 9-15 y 50)</option>
@@ -370,16 +388,15 @@ export default function SoaIso42001CompilerButton({
                 <span>Responsable / Aprobador</span>
                 <input
                   value={approverEmail}
-                  onChange={e => setApproverEmail(e.target.value)}
+                  onChange={(e) => setApproverEmail(e.target.value)}
                   placeholder="ciso@empresa.com"
                   style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid #475569", background: "#0f172a", color: "#fff" }}
                 />
               </label>
             </div>
 
-            {/* Filtro de bloques */}
             <div style={{ padding: "8px 20px", borderBottom: "1px solid #1e293b", display: "flex", gap: "6px", flexWrap: "wrap" }}>
-              {blocks.map(b => (
+              {blocks.map((b) => (
                 <button
                   key={b}
                   type="button"
@@ -399,7 +416,6 @@ export default function SoaIso42001CompilerButton({
               ))}
             </div>
 
-            {/* Tabla editable */}
             <div style={{ flex: 1, overflowY: "auto", padding: "12px 20px" }}>
               {loading ? (
                 <p style={{ color: "#94a3b8" }}>Cargando SoA del tenant {effectiveTenant}...</p>
@@ -416,7 +432,7 @@ export default function SoaIso42001CompilerButton({
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleControls.map(ctrl => (
+                    {visibleControls.map((ctrl) => (
                       <tr key={ctrl.id} style={{ borderBottom: "1px solid #1e293b" }}>
                         <td style={{ padding: "8px", verticalAlign: "top" }}>
                           <strong>{ctrl.id}</strong>
@@ -429,7 +445,7 @@ export default function SoaIso42001CompilerButton({
                         <td style={{ padding: "8px", verticalAlign: "top" }}>
                           <select
                             value={ctrl.applicable ? "YES" : "NO"}
-                            onChange={e => updateControlField(ctrl.id, "applicable", e.target.value === "YES")}
+                            onChange={(e) => updateControlField(ctrl.id, "applicable", e.target.value === "YES")}
                             style={{
                               padding: "4px 6px",
                               borderRadius: "6px",
@@ -447,7 +463,7 @@ export default function SoaIso42001CompilerButton({
                           <textarea
                             rows={2}
                             value={ctrl.justification}
-                            onChange={e => updateControlField(ctrl.id, "justification", e.target.value)}
+                            onChange={(e) => updateControlField(ctrl.id, "justification", e.target.value)}
                             style={{ width: "100%", padding: "5px", borderRadius: "6px", border: "1px solid #334155", background: "#020617", color: "#f8fafc", fontSize: "11px" }}
                           />
                         </td>
@@ -455,14 +471,14 @@ export default function SoaIso42001CompilerButton({
                           <textarea
                             rows={2}
                             value={ctrl.evidence}
-                            onChange={e => updateControlField(ctrl.id, "evidence", e.target.value)}
+                            onChange={(e) => updateControlField(ctrl.id, "evidence", e.target.value)}
                             style={{ width: "100%", padding: "5px", borderRadius: "6px", border: "1px solid #334155", background: "#020617", color: "#f8fafc", fontSize: "11px" }}
                           />
                         </td>
                         <td style={{ padding: "8px", verticalAlign: "top" }}>
                           <input
                             value={ctrl.owner}
-                            onChange={e => updateControlField(ctrl.id, "owner", e.target.value)}
+                            onChange={(e) => updateControlField(ctrl.id, "owner", e.target.value)}
                             style={{ width: "100%", padding: "5px", borderRadius: "6px", border: "1px solid #334155", background: "#020617", color: "#f8fafc", fontSize: "11px" }}
                           />
                         </td>
@@ -473,7 +489,6 @@ export default function SoaIso42001CompilerButton({
               )}
             </div>
 
-            {/* Pie con compilación y descarga */}
             <div style={{ padding: "12px 20px", borderTop: "1px solid #1e293b", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
               <div style={{ fontSize: "11px", color: "#94a3b8" }}>
                 {statusMessage && <div style={{ color: "#38bdf8", fontWeight: 700, marginBottom: "2px" }}>{statusMessage}</div>}
@@ -504,7 +519,7 @@ export default function SoaIso42001CompilerButton({
                 </button>
                 <button
                   type="button"
-                  disabled={compiling}
+                  disabled={compiling || !effectiveTenant}
                   onClick={handleCompileAndSave}
                   style={{
                     padding: "8px 14px",
@@ -514,7 +529,8 @@ export default function SoaIso42001CompilerButton({
                     color: "#022c22",
                     fontWeight: 700,
                     fontSize: "12px",
-                    cursor: "pointer"
+                    cursor: compiling || !effectiveTenant ? "not-allowed" : "pointer",
+                    opacity: compiling || !effectiveTenant ? 0.6 : 1
                   }}
                 >
                   {compiling ? "Compilando..." : "Guardar y Compilar SoA"}

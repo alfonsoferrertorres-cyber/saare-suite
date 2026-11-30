@@ -157,10 +157,10 @@ function triggerJsonDownload(filename, payload) {
   URL.revokeObjectURL(url);
 }
 
-async function readJsonOrThrow(res, label) {
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.message || data?.error || `Error HTTP ${res.status} en ${label}`);
+function unwrapResponseOrThrow(res, label) {
+  const data = res?.data && typeof res.data === 'object' ? res.data : res || {};
+  if (!res?.ok) {
+    throw new Error(data?.message || data?.error || res?.error || `Error HTTP ${res?.status || 'desconocido'} en ${label}`);
   }
   return data;
 }
@@ -180,7 +180,7 @@ export default function GovernanceView({
   onOpenSubsidiesHub,
   SoaCompilerSlot = null
 }) {
-  const { tenantId, user, can, pushActivity } = useConsole();
+  const { tenantId, userEmail, can, pushActivity } = useConsole();
 
   const [busyKey, setBusyKey] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -194,16 +194,16 @@ export default function GovernanceView({
   const canManageRules = can(CONSOLE_ACTIONS.TOGGLE_TENANT_RULES);
 
   const [hitlChecklist, setHitlChecklist] = useState(DEFAULT_HITL_CHECKLIST);
-  const [hitlReviewer, setHitlReviewer] = useState(user?.email || '');
+  const [hitlReviewer, setHitlReviewer] = useState(userEmail || '');
   const [hitlStatus, setHitlStatus] = useState('PENDING_HUMAN_VERIFICATION');
 
   useEffect(() => {
     setHitlChecklist(DEFAULT_HITL_CHECKLIST);
     setHitlStatus('PENDING_HUMAN_VERIFICATION');
-    if (user?.email) {
-      setHitlReviewer((prev) => prev || user.email);
+    if (userEmail) {
+      setHitlReviewer((prev) => prev || userEmail);
     }
-  }, [cleanTenant, user?.email]);
+  }, [cleanTenant, userEmail]);
 
   const activeRuleForm = externalRuleForm || localRuleForm;
   const updateRuleForm = externalSetRuleForm || setLocalRuleForm;
@@ -256,7 +256,7 @@ export default function GovernanceView({
   };
 
   const handleConfirmHumanVerification = () => {
-    const reviewer = String(hitlReviewer || user?.email || '').trim();
+    const reviewer = String(hitlReviewer || userEmail || '').trim();
     if (!reviewer) {
       setFeedback('Indica el responsable humano (email o identidad) que valida el control HITL.', 'error');
       return;
@@ -332,7 +332,7 @@ export default function GovernanceView({
           method: 'GET',
           overrideTenant: cleanTenant || undefined
         });
-        const raw = await readJsonOrThrow(res, 'FRIA / SoA ISO 42001');
+        const raw = unwrapResponseOrThrow(res, 'FRIA / SoA ISO 42001');
         exportedData = {
           tenantId: cleanTenant || null,
           generatedAt: new Date().toISOString(),
@@ -348,7 +348,7 @@ export default function GovernanceView({
           method: 'GET',
           overrideTenant: cleanTenant || undefined
         });
-        const matrix = await readJsonOrThrow(res, 'matriz normativa GRC');
+        const matrix = unwrapResponseOrThrow(res, 'matriz normativa GRC');
         exportedData = {
           tenantId: cleanTenant || null,
           generatedAt: new Date().toISOString(),
@@ -370,7 +370,7 @@ export default function GovernanceView({
             legalGovernance: legalGovernanceSnapshot
           })
         });
-        const raw = await readJsonOrThrow(res, 'dossier de subvenciones');
+        const raw = unwrapResponseOrThrow(res, 'dossier de subvenciones');
         exportedData = {
           tenantId: cleanTenant || null,
           generatedAt: new Date().toISOString(),
@@ -406,7 +406,7 @@ export default function GovernanceView({
           method: 'GET',
           overrideTenant: cleanTenant || undefined
         });
-        const raw = await readJsonOrThrow(res, 'manifiesto técnico');
+        const raw = unwrapResponseOrThrow(res, 'manifiesto técnico');
         exportedData = {
           tenantId: cleanTenant || null,
           generatedAt: new Date().toISOString(),

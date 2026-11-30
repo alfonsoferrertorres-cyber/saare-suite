@@ -96,7 +96,11 @@ export default function RuntimeView({
     }
 
     if (typeof onExecuteTestExAnte === 'function') {
-      await onExecuteTestExAnte(trimmed);
+      try {
+        await onExecuteTestExAnte(trimmed);
+      } catch (err) {
+        setLocalError(err?.message || 'Error al ejecutar la evaluación ex-ante.');
+      }
     }
   };
 
@@ -110,7 +114,11 @@ export default function RuntimeView({
     }
 
     if (typeof onExecuteProtocolCommand === 'function') {
-      await onExecuteProtocolCommand(cmd);
+      try {
+        await onExecuteProtocolCommand(cmd);
+      } catch (err) {
+        setLocalError(err?.message || `Error al ejecutar el comando ${cmd.code}.`);
+      }
     }
   };
 

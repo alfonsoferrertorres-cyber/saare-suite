@@ -365,7 +365,6 @@ function SaareConsoleInner() {
     () => readStorageItem('saare_token') || readStorageItem('saare_auth_token') || ''
   );
 
-  // Virginizado en producción: no preselecciona tenants demo automáticamente sin sesión o selección explícita
   const [availableTenants, setAvailableTenants] = useState([]);
 
   const [secondaryMode, setSecondaryMode] = useState('');
@@ -509,10 +508,10 @@ function SaareConsoleInner() {
 
   useEffect(() => {
     setSecondaryMode('');
-    if (activeRoute?.id !== routes.EVIDENCE.id) {
+    if (activeRoute?.id !== routes?.EVIDENCE?.id) {
       setSelectedEvidenceDetail(null);
     }
-  }, [activeRoute?.id, routes.EVIDENCE.id]);
+  }, [activeRoute?.id, routes?.EVIDENCE?.id]);
 
   useEffect(() => {
     const hasOpenModal =
@@ -1027,7 +1026,9 @@ function SaareConsoleInner() {
       .filter((item) => {
         if (!item || typeof item !== 'object') return false;
         const raw = item.raw && typeof item.raw === 'object' ? item.raw : item;
-        const itemTenant = isValidTenantCode(item.tenantId || item.tenant || raw.tenant_id || raw.tenant)
+        const itemTenant = isValidTenantCode(
+          item.tenantId || item.tenant || raw.tenant_id || raw.tenant
+        )
           ? sanitizeTenantCode(item.tenantId || item.tenant || raw.tenant_id || raw.tenant)
           : '';
         return !activeTenantId || itemTenant === activeTenantId;
@@ -1084,7 +1085,9 @@ function SaareConsoleInner() {
         const resolvedTs =
           item.timestamp || raw.timestamp || raw.created_at || new Date().toISOString();
 
-        const resolvedTenant = isValidTenantCode(item.tenantId || item.tenant || raw.tenant_id || raw.tenant)
+        const resolvedTenant = isValidTenantCode(
+          item.tenantId || item.tenant || raw.tenant_id || raw.tenant
+        )
           ? sanitizeTenantCode(item.tenantId || item.tenant || raw.tenant_id || raw.tenant)
           : activeTenantId;
 
@@ -1093,7 +1096,11 @@ function SaareConsoleInner() {
             item.evidenceId || item.id || raw.trace_id || raw.evidence_id || `EV-L7-${1000 + idx}`
           ),
           evidenceId: toSafeDisplayText(
-            item.evidenceId || raw.evidence_id || raw.trace_id || item.id || `EV-L7-${1000 + idx}`
+            item.evidenceId ||
+              raw.evidence_id ||
+              raw.trace_id ||
+              item.id ||
+              `EV-L7-${1000 + idx}`
           ),
           time: new Date(resolvedTs).toLocaleTimeString(),
           rawTimestamp: resolvedTs,
@@ -1102,8 +1109,12 @@ function SaareConsoleInner() {
           prompt: safePrompt,
           responseOutput: isDeny
             ? '[BLOQUEADO EX-ANTE]'
-            : redactSensitiveText(toSafeDisplayText(raw.responseOutput || raw.response || item.responseOutput || '')),
-          verdict: toSafeDisplayText(item.verdict || raw.verdict || (isDeny ? 'RECHAZADO' : 'PERMITIDO')),
+            : redactSensitiveText(
+                toSafeDisplayText(raw.responseOutput || raw.response || item.responseOutput || '')
+              ),
+          verdict: toSafeDisplayText(
+            item.verdict || raw.verdict || (isDeny ? 'RECHAZADO' : 'PERMITIDO')
+          ),
           decision: isDeny ? 'DENY' : 'ALLOW',
           lifecycle: isDeny
             ? 'INBOUND_RAM -> POLICY_DENY -> FAIL_CLOSED -> D1_SEALED'
@@ -1296,12 +1307,14 @@ function SaareConsoleInner() {
         data.timestampSeal?.status ||
         (data.isQualifiedEidas ? 'eIDAS Cualificado' : data.assuranceLevel);
       triggerGovernance(`Lote ${data.batchId} sellado (${sealLabel}).`);
-      pushActivity({
-        module: 'EVIDENCE',
-        action: 'SEAL_MERKLE_BATCH',
-        status: 'VERIFIED',
-        summary: `Lote ${data.batchId} sellado (${sealLabel}).`
-      });
+      if (typeof pushActivity === 'function') {
+        pushActivity({
+          module: 'EVIDENCE',
+          action: 'SEAL_MERKLE_BATCH',
+          status: 'VERIFIED',
+          summary: `Lote ${data.batchId} sellado (${sealLabel}).`
+        });
+      }
     } catch (err) {
       triggerGovernance(err?.message || 'Error al sellar el lote forense.');
     } finally {
@@ -1350,11 +1363,18 @@ function SaareConsoleInner() {
     const denied = evidences.filter((e) => e.decision === 'DENY').length;
     const allowed = inspections - denied;
     const blockRate = inspections > 0 ? ((denied / inspections) * 100).toFixed(1) : '0.0';
-    const latestHash = forensicBatch?.merkleRoot || evidences[0]?.merkleRoot || 'SIN_TRAZAS_SELLADAS';
+    const latestHash =
+      forensicBatch?.merkleRoot || evidences[0]?.merkleRoot || 'SIN_TRAZAS_SELLADAS';
     const companyLabel = toSafeDisplayText(billingInfo?.companyName, cleanTenant);
-    const planLabel = toSafeDisplayText(billingInfo?.planId || readStorageItem('saare_plan_id'), 'STANDARD');
+    const planLabel = toSafeDisplayText(
+      billingInfo?.planId || readStorageItem('saare_plan_id'),
+      'STANDARD'
+    );
     const latestBatchLabel = toSafeDisplayText(forensicBatch?.batchId, 'Sin lote sellado');
-    const tsaStatusLabel = toSafeDisplayText(forensicBatch?.timestampSeal?.status, 'PENDING_BATCH_SEAL');
+    const tsaStatusLabel = toSafeDisplayText(
+      forensicBatch?.timestampSeal?.status,
+      'PENDING_BATCH_SEAL'
+    );
     const tsaRefLabel = toSafeDisplayText(forensicBatch?.timestampSeal?.tsaReference, 'N/A');
 
     const canonicalPayload = {
@@ -1415,19 +1435,27 @@ function SaareConsoleInner() {
 <body>
   <div class="header">
     <h1>CERTIFICADO DE ANCLAJE TÉCNICO Y SOBERANÍA D1 (SGP 1.0)</h1>
-    <div class="sub">Emitido por S.A.A.R.E. Control Plane · Perfil CR-4043-1 · Fecha UTC: <strong>${escapeHtml(issuedAt)}</strong></div>
+    <div class="sub">Emitido por S.A.A.R.E. Control Plane · Perfil CR-4043-1 · Fecha UTC: <strong>${escapeHtml(
+      issuedAt
+    )}</strong></div>
   </div>
 
   <div class="box">
-    <strong>Entidad / Tenant Auditado:</strong> ${escapeHtml(companyLabel)} (<code>${escapeHtml(cleanTenant)}</code>) &nbsp;|&nbsp;
+    <strong>Entidad / Tenant Auditado:</strong> ${escapeHtml(companyLabel)} (<code>${escapeHtml(
+      cleanTenant
+    )}</code>) &nbsp;|&nbsp;
     <strong>Plan:</strong> ${escapeHtml(planLabel)}
   </div>
 
   <h2>1. Acreditación de Infraestructura, Aislamiento Multitenant y Gobernanza Jurídica</h2>
   <p style="font-size:12px;">
     Este documento acredita los parámetros técnicos, el control humano (HITL) y el estado criptográfico registrados para el inquilino
-    <strong>${escapeHtml(cleanTenant)}</strong>. La IA propone y no es sujeto responsable por sí sola; la verificación en fuente oficial,
-    vigencia y firma final corresponden a la cadena de responsabilidad del tenant (${escapeHtml(legalGovernanceContext.responsibilityChain.join(' -> '))}).
+    <strong>${escapeHtml(
+      cleanTenant
+    )}</strong>. La IA propone y no es sujeto responsable por sí sola; la verificación en fuente oficial,
+    vigencia y firma final corresponden a la cadena de responsabilidad del tenant (${escapeHtml(
+      legalGovernanceContext.responsibilityChain.join(' -> ')
+    )}).
   </p>
 
   <h2>2. Sello de Metadatos Criptográficos e Integridad (SHA-256)</h2>
@@ -1448,8 +1476,12 @@ function SaareConsoleInner() {
       <tr><th>Marco</th><th>Requisito Técnico</th><th>Mecanismo Implementado en Tenant</th></tr>
     </thead>
     <tbody>
-      <tr><td>EU AI Act (Art. 12, 14 y 27)</td><td>Trazabilidad, supervisión humana (HITL) y FRIA</td><td>Registro encadenado por hash, control HITL y módulo de auditoría FRIA en consola (${escapeHtml(inspections)} inspecciones).</td></tr>
-      <tr><td>RGPD (Art. 5 y 25)</td><td>Minimización y privacidad desde el diseño</td><td>Sanitización ex-ante en RAM antes de persistencia (${escapeHtml(denied)} bloqueos DLP).</td></tr>
+      <tr><td>EU AI Act (Art. 12, 14 y 27)</td><td>Trazabilidad, supervisión humana (HITL) y FRIA</td><td>Registro encadenado por hash, control HITL y módulo de auditoría FRIA en consola (${escapeHtml(
+        inspections
+      )} inspecciones).</td></tr>
+      <tr><td>RGPD (Art. 5 y 25)</td><td>Minimización y privacidad desde el diseño</td><td>Sanitización ex-ante en RAM antes de persistencia (${escapeHtml(
+        denied
+      )} bloqueos DLP).</td></tr>
       <tr><td>DORA (UE 2022/2554)</td><td>Resiliencia operativa digital en TIC</td><td>Política Fail-Closed y aislamiento lógico por <code>tenant_id</code>.</td></tr>
       <tr><td>CCN-STIC 863 (ENS)</td><td>Guardrails, acceso, trazabilidad y gobernanza IA</td><td>Controles en runtime/D1 y soporte documental FRIA/SoA sujeto a revisión del consultor.</td></tr>
       <tr><td>Art. 326 LEC</td><td>Integridad y verificabilidad documental</td><td>Firma Ed25519, árbol de Merkle y sellado temporal RFC 3161 verificables por lote.</td></tr>
@@ -1480,9 +1512,21 @@ function SaareConsoleInner() {
     }
 
     triggerGovernance(
-      `Certificado de Soberanía D1 emitido para [${cleanTenant}] (SHA-256: ${certificateSha256.slice(0, 12)}...).`
+      `Certificado de Soberanía D1 emitido para [${cleanTenant}] (SHA-256: ${certificateSha256.slice(
+        0,
+        12
+      )}...).`
     );
-  }, [tenantId, evidences, forensicBatch, billingInfo, userEmail, soaCompiledHash, legalGovernanceContext, triggerGovernance]);
+  }, [
+    tenantId,
+    evidences,
+    forensicBatch,
+    billingInfo,
+    userEmail,
+    soaCompiledHash,
+    legalGovernanceContext,
+    triggerGovernance
+  ]);
 
   const handleVerifyEvidenceInclusion = useCallback(
     async (ev) => {
@@ -1499,7 +1543,9 @@ function SaareConsoleInner() {
 
       if (!proofEntry) {
         setInclusionStatusByEvidence((prev) => ({ ...prev, [ev.id]: 'NO_IN_BATCH' }));
-        triggerGovernance(`La evidencia ${ev.id} no está incluida en el lote ${forensicBatch.batchId}.`);
+        triggerGovernance(
+          `La evidencia ${ev.id} no está incluida en el lote ${forensicBatch.batchId}.`
+        );
         return;
       }
 
@@ -1668,7 +1714,9 @@ function SaareConsoleInner() {
       }
 
       const rawTargetTenant = authForm.tenantId || tenantId || '';
-      const targetTenant = isValidTenantCode(rawTargetTenant) ? sanitizeTenantCode(rawTargetTenant) : '';
+      const targetTenant = isValidTenantCode(rawTargetTenant)
+        ? sanitizeTenantCode(rawTargetTenant)
+        : '';
       const endpoint =
         authTab === 'SANDBOX'
           ? getApiEndpoint('/api/v1/sandbox/provision')
@@ -1700,8 +1748,11 @@ function SaareConsoleInner() {
         throw new Error(data?.message || data?.error || 'No se pudo completar la autenticación.');
       }
 
-      const candidateTenant = data.user?.tenantId || data.user?.tenantName || authForm.tenantId || '';
-      const newTenant = isValidTenantCode(candidateTenant) ? sanitizeTenantCode(candidateTenant) : '';
+      const candidateTenant =
+        data.user?.tenantId || data.user?.tenantName || authForm.tenantId || '';
+      const newTenant = isValidTenantCode(candidateTenant)
+        ? sanitizeTenantCode(candidateTenant)
+        : '';
       const newEmail = toSafeDisplayText(data.user?.email || authForm.email);
       const newRole = toSafeDisplayText(data.user?.role || 'TENANT_ADMIN');
 
@@ -1830,7 +1881,9 @@ function SaareConsoleInner() {
     const lines = [
       'Windows Registry Editor Version 5.00',
       '',
-      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
+      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${
+        extensionId || 'SAARE_EXTENSION'
+      }\\policy]`,
       `"TenantId"="${cleanTenant}"`,
       '"LicenseKey"=""',
       `"ProxyGateway"="${gateway}"`,
@@ -1950,7 +2003,15 @@ function SaareConsoleInner() {
         setIsEvaluating(false);
       }
     },
-    [testPrompt, tenantId, userEmail, role, authToken, legalGovernanceContext, fetchTelemetryDirectFromVault]
+    [
+      testPrompt,
+      tenantId,
+      userEmail,
+      role,
+      authToken,
+      legalGovernanceContext,
+      fetchTelemetryDirectFromVault
+    ]
   );
 
   const executeProtocolCommand = useCallback(
@@ -1984,7 +2045,15 @@ function SaareConsoleInner() {
         setRunningProtocolCode('');
       }
     },
-    [tenantId, userEmail, role, authToken, legalGovernanceContext, triggerGovernance, fetchTelemetryDirectFromVault]
+    [
+      tenantId,
+      userEmail,
+      role,
+      authToken,
+      legalGovernanceContext,
+      triggerGovernance,
+      fetchTelemetryDirectFromVault
+    ]
   );
 
   const handleRunProtocolCommand = useCallback(
@@ -2047,15 +2116,10 @@ function SaareConsoleInner() {
       />
     );
   } else if (secondaryMode === 'SUBSIDIES') {
-    currentView = (
-      <SubsidiesHub
-        tenantId={tenantId}
-        onBack={() => setSecondaryMode('')}
-      />
-    );
+    currentView = <SubsidiesHub tenantId={tenantId} onBack={() => setSecondaryMode('')} />;
   } else {
     switch (activeRoute?.id) {
-      case routes.RUNTIME?.id:
+      case routes?.RUNTIME?.id:
         currentView = (
           <RuntimeView
             tenantId={tenantId}
@@ -2079,7 +2143,7 @@ function SaareConsoleInner() {
         );
         break;
 
-      case routes.EVIDENCE?.id:
+      case routes?.EVIDENCE?.id:
         currentView = (
           <EvidenceView
             tenantId={tenantId}
@@ -2104,7 +2168,7 @@ function SaareConsoleInner() {
         );
         break;
 
-      case routes.GOVERNANCE?.id:
+      case routes?.GOVERNANCE?.id:
         currentView = (
           <GovernanceView
             tenantId={tenantId}
@@ -2127,7 +2191,7 @@ function SaareConsoleInner() {
         );
         break;
 
-      case routes.ADMINISTRATION?.id:
+      case routes?.ADMINISTRATION?.id:
         currentView = (
           <AdministrationView
             tenantId={tenantId}
@@ -2147,7 +2211,7 @@ function SaareConsoleInner() {
         );
         break;
 
-      case routes.OVERVIEW?.id:
+      case routes?.OVERVIEW?.id:
       default:
         currentView = (
           <OverviewView
@@ -2270,7 +2334,8 @@ function SaareConsoleInner() {
                   }}
                   className="rounded border px-2.5 py-1"
                   style={{
-                    backgroundColor: authTab === tab ? CR_PALETTE.cr4206Charcoal : CR_PALETTE.surfaceInput,
+                    backgroundColor:
+                      authTab === tab ? CR_PALETTE.cr4206Charcoal : CR_PALETTE.surfaceInput,
                     color: authTab === tab ? '#FFFFFF' : CR_PALETTE.textPrimary,
                     borderColor: CR_PALETTE.borderNeutral
                   }}
@@ -2351,7 +2416,9 @@ function SaareConsoleInner() {
                       type="password"
                       required
                       value={authForm.password}
-                      onChange={(e) => setAuthForm((prev) => ({ ...prev, password: e.target.value }))}
+                      onChange={(e) =>
+                        setAuthForm((prev) => ({ ...prev, password: e.target.value }))
+                      }
                       className="w-full rounded border px-2.5 py-1.5"
                       style={{
                         backgroundColor: CR_PALETTE.surfaceInput,
@@ -2410,8 +2477,8 @@ function SaareConsoleInner() {
               Confirmar {toSafeDisplayText(pendingDangerCommand.code)}
             </h2>
             <p className="mb-4 text-xs" style={{ color: CR_PALETTE.textSecondary }}>
-              Vas a ejecutar <strong>{toSafeDisplayText(pendingDangerCommand.label)}</strong> en el tenant{' '}
-              <strong>{toSafeDisplayText(tenantId, 'sin asignar')}</strong>.
+              Vas a ejecutar <strong>{toSafeDisplayText(pendingDangerCommand.label)}</strong> en el
+              tenant <strong>{toSafeDisplayText(tenantId, 'sin asignar')}</strong>.
             </p>
             <div className="flex justify-end gap-2 text-xs">
               <button

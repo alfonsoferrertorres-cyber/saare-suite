@@ -1,6 +1,6 @@
 // saare-console/vite.config.js — Configuración SPA optimizada para Vite y Cloudflare Pages
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
@@ -21,10 +21,10 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          const normalizedId = id.replace(/\\/g, '/')
+          const normalizedId = id.replace(/\\/g, '/');
 
           if (!normalizedId.includes('/node_modules/')) {
-            return undefined
+            return undefined;
           }
 
           if (
@@ -32,16 +32,16 @@ export default defineConfig({
             normalizedId.includes('/node_modules/react-dom/') ||
             normalizedId.includes('/node_modules/scheduler/')
           ) {
-            return 'vendor-react'
+            return 'vendor-react';
           }
 
           if (normalizedId.includes('/node_modules/lucide-react/')) {
-            return 'vendor-icons'
+            return 'vendor-icons';
           }
 
-          return 'vendor-deps'
+          return 'vendor-deps';
         }
       }
     }
   }
-})
+});

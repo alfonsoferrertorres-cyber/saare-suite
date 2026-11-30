@@ -1,6 +1,6 @@
 // saare-console/src/Login.jsx — Acceso y aprovisionamiento de sesión multitenant
 import React, { useState } from 'react';
-import { api, API_HOST } from './utils/api';
+import { api } from './services/apiService';
 import { SAARE_CONFIG } from './config/saareState';
 
 const setDualStorage = (key, value) => {
@@ -105,9 +105,14 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
     setLoading(true);
     setErrorMsg('');
 
-    const baseUrl = String(SAARE_CONFIG?.CONTROL_PLANE_URL || API_HOST || '')
+    const baseUrl = String(
+      SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es'
+    )
       .trim()
-      .replace(/\/+$/, '');
+      .replace(/\/+$/, '')
+      .replace(/\/api\/v1$/i, '')
+      .replace(/\/api$/i, '')
+      .replace(/\/v1$/i, '');
 
     try {
       if (authMode === 'SANDBOX') {
@@ -143,16 +148,18 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
         });
 
         setLoading(false);
-        onLoginSuccess({
-          token: data.token,
-          email: cleanEmail,
-          role: provisionedRole,
-          tenantName: provisionedTenant,
-          tenantId: provisionedTenant,
-          apiKey: data.user?.apiKey,
-          plan: data.user?.planId || selectedPlan,
-          maxSeats: data.maxSeats
-        });
+        if (typeof onLoginSuccess === 'function') {
+          onLoginSuccess({
+            token: data.token,
+            email: cleanEmail,
+            role: provisionedRole,
+            tenantName: provisionedTenant,
+            tenantId: provisionedTenant,
+            apiKey: data.user?.apiKey,
+            plan: data.user?.planId || selectedPlan,
+            maxSeats: data.maxSeats
+          });
+        }
         return;
       }
 
@@ -177,15 +184,17 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
       });
 
       setLoading(false);
-      onLoginSuccess({
-        token,
-        email: verifiedEmail,
-        role: verifiedRole,
-        tenantName: verifiedTenant,
-        tenantId: verifiedTenant,
-        apiKey: authResponse?.user?.apiKey,
-        plan: verifiedPlan
-      });
+      if (typeof onLoginSuccess === 'function') {
+        onLoginSuccess({
+          token,
+          email: verifiedEmail,
+          role: verifiedRole,
+          tenantName: verifiedTenant,
+          tenantId: verifiedTenant,
+          apiKey: authResponse?.user?.apiKey,
+          plan: verifiedPlan
+        });
+      }
     } catch (err) {
       const rawMessage = String(err?.message || '');
       const friendlyMessage =

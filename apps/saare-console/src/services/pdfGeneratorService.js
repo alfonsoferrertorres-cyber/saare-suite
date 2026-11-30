@@ -1,16 +1,8 @@
-// saare-console/src/services/pdfGeneratorService.js — Servicio de Generación de Informes PDF S.A.A.R.E. (v10.0 / SGP 1.0)
+// saare-console/src/services/pdfGeneratorService.js — Servicio de Generación de Informes PDF S.A.A.R.E.
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { sanitizeTenantCode, isValidTenantCode } from './apiService';
 
-/**
- * Genera y descarga un archivo PDF a partir del contenido de un elemento HTML del DOM.
- * Incluye soporte para renderizado fuera de pantalla (off-screen render) y captura de múltiples páginas.
- *
- * @param {string} elementId - ID del elemento DOM a capturar.
- * @param {string|object} options - Nombre del archivo de salida o bien un objeto de configuración.
- * @returns {Promise<boolean>}
- */
 export const generatePdfFromElement = async (elementId, options = {}) => {
   if (typeof document === 'undefined' || !elementId) {
     console.error('[PDF_GENERATOR] Entorno DOM no disponible o elementId inválido.');
@@ -36,8 +28,8 @@ export const generatePdfFromElement = async (elementId, options = {}) => {
 
   try {
     const targetScale = Math.min(Number(opts.scale) || 2, 2.5);
-    const imageFormat = opts.imageFormat || 'PNG';
-    const mimeType = imageFormat.toUpperCase() === 'JPEG' ? 'image/jpeg' : 'image/png';
+    const imageFormat = String(opts.imageFormat || 'PNG').toUpperCase();
+    const mimeType = imageFormat === 'JPEG' ? 'image/jpeg' : 'image/png';
     const jpegQuality = typeof opts.quality === 'number' ? opts.quality : 0.95;
 
     const canvas = await html2canvas(element, {
@@ -79,13 +71,13 @@ export const generatePdfFromElement = async (elementId, options = {}) => {
     let heightLeft = imgHeight;
     let position = 0;
 
-    pdf.addImage(imgData, imageFormat.toUpperCase(), 0, position, pdfWidth, imgHeight);
+    pdf.addImage(imgData, imageFormat, 0, position, pdfWidth, imgHeight);
     heightLeft -= pdfPageHeight;
 
     while (heightLeft > 2) {
       position -= pdfPageHeight;
       pdf.addPage();
-      pdf.addImage(imgData, imageFormat.toUpperCase(), 0, position, pdfWidth, imgHeight);
+      pdf.addImage(imgData, imageFormat, 0, position, pdfWidth, imgHeight);
       heightLeft -= pdfPageHeight;
     }
 

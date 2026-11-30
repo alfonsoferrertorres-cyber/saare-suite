@@ -63,7 +63,9 @@ export default function OverviewView({
     const list = Array.isArray(evidences) ? evidences : [];
     if (!cleanTenant) return [];
     return list.filter((item) => {
-      const itemTenant = sanitizeTenantCode(item?.tenant || item?.tenant_id || '');
+      const itemTenant = sanitizeTenantCode(
+        item?.tenant || item?.tenantId || item?.tenant_id || ''
+      );
       return !itemTenant || itemTenant === cleanTenant;
     });
   }, [evidences, cleanTenant]);
@@ -102,7 +104,9 @@ export default function OverviewView({
 
       const remoteList = Array.isArray(traces)
         ? traces.filter((item) => {
-            const itemTenant = sanitizeTenantCode(item?.tenant || item?.tenant_id || cleanTenant);
+            const itemTenant = sanitizeTenantCode(
+              item?.tenant || item?.tenantId || item?.tenant_id || ''
+            );
             return !itemTenant || itemTenant === cleanTenant;
           })
         : [];

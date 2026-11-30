@@ -1,12 +1,26 @@
 // saare-console/src/components/SubsidiesHub.jsx
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import * as CryptoModule from '../services/cryptoService';
-import { apiService, saareFetch } from '../services/apiService';
+import { saareFetch } from '../services/apiService';
 import { api } from '../utils/api';
+
+const normalizeTenant = (val = '') =>
+  String(val || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .slice(0, 32);
 
 export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
   const currentUser = api?.getCurrentUser?.() || {};
-  const activeTenant = tenantId || currentUser.tenantId || '';
+  const activeTenant = normalizeTenant(
+    tenantId ||
+      currentUser.tenantId ||
+      currentUser.tenantName ||
+      window.sessionStorage?.getItem('saare_tenant_domain') ||
+      window.localStorage?.getItem('saare_tenant_domain') ||
+      ''
+  );
 
   const [verifying, setVerifying] = useState(false);
   const [verificationResult, setVerificationResult] = useState(null);
@@ -79,6 +93,7 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
       const res = typeof saareFetch === 'function'
         ? await saareFetch('/subsidies/export-package', {
             method: 'POST',
+            headers: { 'x-saare-tenant': activeTenant },
             body: JSON.stringify({
               tenantId: activeTenant,
               grantType: selectedGrant,
@@ -88,14 +103,17 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
           })
         : null;
 
+      const data = res ? await res.json().catch(() => ({})) : {};
       if (res && res.ok) {
-        const data = await res.json().catch(() => ({}));
         showNotification(
           `Expediente [${selectedGrant} - ${docType}] generado para ${activeTenant}. Código: ${data.complianceCode || complianceCode}`,
           'success'
         );
       } else {
-        showNotification('No se pudo completar la exportación en el servidor.', 'info');
+        showNotification(
+          data.message || data.error || 'No se pudo completar la exportación en el servidor.',
+          'info'
+        );
       }
     } catch (err) {
       showNotification(`Error al exportar expediente: ${err.message || 'Error de red'}`, 'info');

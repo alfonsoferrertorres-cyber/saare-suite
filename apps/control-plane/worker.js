@@ -33,7 +33,8 @@ import {
 const MASTER_PASSWORD_DEFAULT = "saare2026";
 const rateLimiter = new DistributedRateLimiter(60000, 100);
 const semanticDetox = new SemanticDetoxEngine();
-let d1TablesInitialized = false;
+const initializedD1Tables = new Set();
+let d1AltersApplied = false;
 
 const EMPIRICAL_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
 const EMPIRICAL_ROOT_HASH_PREFIX = "9a364b25d96058d4f618f3d967836872";
@@ -511,50 +512,54 @@ async function computeTraceIntegrityHash({
   return await computeSha256(canonicalPayload);
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 class CPaaSAdapterManager {
   static async sendTwilio(payload, env) {
     const accountSid = env?.TWILIO_ACCOUNT_SID;
     const authToken = env?.TWILIO_AUTH_TOKEN;
     if (!accountSid || !authToken) throw new Error("Faltan credenciales de Twilio.");
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
+    const auth = btoa(`${accountSid}:${authToken}`);
+    const body = new URLSearchParams({
+      To: payload.to,
+      From: payload.from || env.TWILIO_FROM_NUMBER || "+1234567890",
+      Body: payload.body
+    });
 
-    try {
-      const auth = btoa(`${accountSid}:${authToken}`);
-      const body = new URLSearchParams({
-        To: payload.to,
-        From: payload.from || env.TWILIO_FROM_NUMBER || "+1234567890",
-        Body: payload.body
-      });
-
-      const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
+    const res = await fetchWithTimeout(
+      `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
+      {
         method: "POST",
         headers: {
           Authorization: `Basic ${auth}`,
           "Content-Type": "application/x-www-form-urlencoded"
         },
-        body: body.toString(),
-        signal: controller.signal
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Error en envío vía Twilio");
+        body: body.toString()
+      },
+      5000
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || "Error en envío vía Twilio");
 
-      return { provider: "Twilio", messageId: data.sid || `tw_${Date.now()}` };
-    } finally {
-      clearTimeout(timeout);
-    }
+    return { provider: "Twilio", messageId: data.sid || `tw_${Date.now()}` };
   }
 
   static async sendMessageBird(payload, env) {
     const apiKey = env?.MESSAGEBIRD_API_KEY;
     if (!apiKey) throw new Error("Falta API Key de MessageBird.");
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-
-    try {
-      const res = await fetch("https://rest.messagebird.com/messages", {
+    const res = await fetchWithTimeout(
+      "https://rest.messagebird.com/messages",
+      {
         method: "POST",
         headers: {
           Authorization: `AccessKey ${apiKey}`,
@@ -564,16 +569,14 @@ class CPaaSAdapterManager {
           originator: payload.from || "SAARE",
           recipients: [payload.to],
           body: payload.body
-        }),
-        signal: controller.signal
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.errors?.[0]?.description || "Error en envío vía MessageBird");
+        })
+      },
+      5000
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.errors?.[0]?.description || "Error en envío vía MessageBird");
 
-      return { provider: "MessageBird", messageId: data.id || `mb_${Date.now()}` };
-    } finally {
-      clearTimeout(timeout);
-    }
+    return { provider: "MessageBird", messageId: data.id || `mb_${Date.now()}` };
   }
 
   static async sendVonage(payload, env) {
@@ -581,11 +584,9 @@ class CPaaSAdapterManager {
     const apiSecret = env?.VONAGE_API_SECRET;
     if (!apiKey || !apiSecret) throw new Error("Faltan credenciales de Vonage.");
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-
-    try {
-      const res = await fetch("https://rest.nexmo.com/sms/json", {
+    const res = await fetchWithTimeout(
+      "https://rest.nexmo.com/sms/json",
+      {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -594,18 +595,16 @@ class CPaaSAdapterManager {
           to: payload.to,
           from: payload.from || "SAARE",
           text: payload.body
-        }),
-        signal: controller.signal
-      });
-      const data = await res.json();
-      if (!res.ok || data.messages?.[0]?.status !== "0") {
-        throw new Error(data.messages?.[0]?.["error-text"] || "Error en envío vía Vonage");
-      }
-
-      return { provider: "Vonage", messageId: data.messages[0]["message-id"] || `vn_${Date.now()}` };
-    } finally {
-      clearTimeout(timeout);
+        })
+      },
+      5000
+    );
+    const data = await res.json();
+    if (!res.ok || data.messages?.[0]?.status !== "0") {
+      throw new Error(data.messages?.[0]?.["error-text"] || "Error en envío vía Vonage");
     }
+
+    return { provider: "Vonage", messageId: data.messages[0]["message-id"] || `vn_${Date.now()}` };
   }
 
   static async sendInfobip(payload, env) {
@@ -613,11 +612,9 @@ class CPaaSAdapterManager {
     const apiKey = env?.INFOBIP_API_KEY;
     if (!apiKey) throw new Error("Falta API Key de Infobip.");
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-
-    try {
-      const res = await fetch(`${baseUrl.replace(/\/$/, "")}/sms/2/text/advanced`, {
+    const res = await fetchWithTimeout(
+      `${baseUrl.replace(/\/$/, "")}/sms/2/text/advanced`,
+      {
         method: "POST",
         headers: {
           Authorization: `App ${apiKey}`,
@@ -629,16 +626,14 @@ class CPaaSAdapterManager {
             destinations: [{ to: payload.to }],
             text: payload.body
           }]
-        }),
-        signal: controller.signal
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error("Error en envío vía Infobip");
+        })
+      },
+      5000
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error("Error en envío vía Infobip");
 
-      return { provider: "Infobip", messageId: data.messages?.[0]?.messageId || `ib_${Date.now()}` };
-    } finally {
-      clearTimeout(timeout);
-    }
+    return { provider: "Infobip", messageId: data.messages?.[0]?.messageId || `ib_${Date.now()}` };
   }
 
   static async sendWithFailover(payload, env, priorityOrder = ["twilio", "messagebird", "vonage", "infobip"]) {
@@ -807,157 +802,197 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
   return null;
 }
 
-const D1_CREATE_STATEMENTS = [
-  `CREATE TABLE IF NOT EXISTS consolidated_traces (
-    trace_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    user_email TEXT NOT NULL DEFAULT '',
-    final_evaluator_node TEXT NOT NULL DEFAULT 'MS3V_BLOCK_LOGIC_PEP_L7',
-    decision TEXT NOT NULL DEFAULT 'ALLOW',
-    final_decision TEXT NOT NULL DEFAULT 'ALLOW',
-    final_action TEXT NOT NULL DEFAULT 'ALLOWED',
-    verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
-    risk_score REAL NOT NULL DEFAULT 0,
-    execution_latency_ms REAL NOT NULL DEFAULT 0,
-    prompt TEXT NOT NULL DEFAULT '',
-    sanitized_payload TEXT NOT NULL DEFAULT '',
-    ms3v_hash TEXT NOT NULL DEFAULT '',
-    ms3v_timestamp_ns TEXT NOT NULL DEFAULT '',
-    anchored INTEGER NOT NULL DEFAULT 0,
-    metadata_json TEXT,
-    timestamp TEXT NOT NULL DEFAULT (datetime('now')),
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS cpaas_audit_logs (
-    id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    message_id TEXT NOT NULL,
-    recipient TEXT NOT NULL,
-    status TEXT NOT NULL,
-    evidence_hash TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS runs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    evidence_id TEXT UNIQUE NOT NULL,
-    trace_id TEXT NOT NULL,
-    verdictId TEXT NOT NULL,
-    decision TEXT NOT NULL DEFAULT 'ALLOW',
-    verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
-    user TEXT NOT NULL DEFAULT 'anonymous',
-    tenant TEXT NOT NULL DEFAULT '',
-    prompt TEXT NOT NULL DEFAULT '',
-    responseOutput TEXT NOT NULL DEFAULT '',
-    payload_json TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS tenants (
-    tenant_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    plan_id TEXT NOT NULL DEFAULT 'ENTERPRISE_1990',
-    status TEXT NOT NULL DEFAULT 'ACTIVE',
-    quota INTEGER NOT NULL DEFAULT 1000000,
-    expires_at TEXT,
-    config_json TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS users (
-    email TEXT PRIMARY KEY,
-    password_hash TEXT NOT NULL,
-    name TEXT NOT NULL,
-    company TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'CISO_ADMIN',
-    is_verified INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS merkle_anchors (
-    id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    merkle_root TEXT NOT NULL,
-    batch_size INTEGER NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS forensic_batches (
-    batch_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    merkle_root TEXT NOT NULL,
-    leaf_count INTEGER NOT NULL DEFAULT 0,
-    is_qualified_eidas INTEGER NOT NULL DEFAULT 0,
-    assurance_level TEXT NOT NULL DEFAULT 'LOCAL_INTEGRITY',
-    tsa_reference TEXT DEFAULT '',
-    tsa_status TEXT DEFAULT 'LOCAL_INTEGRITY',
-    tsr_base64 TEXT DEFAULT '',
-    batch_json TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS custom_rules (
-    id TEXT NOT NULL,
-    tenant_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    pattern TEXT NOT NULL,
-    action TEXT NOT NULL DEFAULT 'BLOCK',
-    priority INTEGER NOT NULL DEFAULT 100,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    description TEXT,
-    created_at TEXT DEFAULT (datetime('now')),
-    updated_at TEXT DEFAULT (datetime('now')),
-    PRIMARY KEY (tenant_id, id)
-  )`,
-  `CREATE TABLE IF NOT EXISTS tenant_rule_settings (
-    tenant_id TEXT PRIMARY KEY,
-    rules_enabled INTEGER NOT NULL DEFAULT 1,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS tenant_protocol_settings (
-    tenant_id TEXT PRIMARY KEY,
-    commands_json TEXT NOT NULL DEFAULT '{}',
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS tenant_usage (
-    tenant_id TEXT NOT NULL,
-    billing_period TEXT NOT NULL,
-    verdict_count INTEGER DEFAULT 0,
-    PRIMARY KEY (tenant_id, billing_period)
-  )`,
-  `CREATE TABLE IF NOT EXISTS tenant_soa_iso42001 (
-    tenant_id TEXT PRIMARY KEY,
-    role_type TEXT NOT NULL,
-    ai_act_scope TEXT NOT NULL,
-    organization_name TEXT NOT NULL,
-    approver_email TEXT NOT NULL DEFAULT '',
-    controls_json TEXT NOT NULL,
-    compiled_hash TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS evaluation_requests (
-    request_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    trace_id TEXT,
-    work_email TEXT NOT NULL,
-    company TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT '',
-    ai_systems TEXT NOT NULL DEFAULT '',
-    interest TEXT NOT NULL DEFAULT '',
-    requirement TEXT NOT NULL DEFAULT '',
-    source_ip TEXT DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`
+const D1_TABLE_SCHEMAS = [
+  {
+    name: "consolidated_traces",
+    sql: `CREATE TABLE IF NOT EXISTS consolidated_traces (
+      trace_id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      user_email TEXT NOT NULL DEFAULT '',
+      final_evaluator_node TEXT NOT NULL DEFAULT 'MS3V_BLOCK_LOGIC_PEP_L7',
+      decision TEXT NOT NULL DEFAULT 'ALLOW',
+      final_decision TEXT NOT NULL DEFAULT 'ALLOW',
+      final_action TEXT NOT NULL DEFAULT 'ALLOWED',
+      verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
+      risk_score REAL NOT NULL DEFAULT 0,
+      execution_latency_ms REAL NOT NULL DEFAULT 0,
+      prompt TEXT NOT NULL DEFAULT '',
+      sanitized_payload TEXT NOT NULL DEFAULT '',
+      ms3v_hash TEXT NOT NULL DEFAULT '',
+      ms3v_timestamp_ns TEXT NOT NULL DEFAULT '',
+      anchored INTEGER NOT NULL DEFAULT 0,
+      metadata_json TEXT,
+      timestamp TEXT NOT NULL DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "cpaas_audit_logs",
+    sql: `CREATE TABLE IF NOT EXISTS cpaas_audit_logs (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      status TEXT NOT NULL,
+      evidence_hash TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "runs",
+    sql: `CREATE TABLE IF NOT EXISTS runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      evidence_id TEXT UNIQUE NOT NULL,
+      trace_id TEXT NOT NULL,
+      verdictId TEXT NOT NULL,
+      decision TEXT NOT NULL DEFAULT 'ALLOW',
+      verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
+      user TEXT NOT NULL DEFAULT 'anonymous',
+      tenant TEXT NOT NULL DEFAULT '',
+      prompt TEXT NOT NULL DEFAULT '',
+      responseOutput TEXT NOT NULL DEFAULT '',
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "tenants",
+    sql: `CREATE TABLE IF NOT EXISTS tenants (
+      tenant_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      plan_id TEXT NOT NULL DEFAULT 'ENTERPRISE_1990',
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      quota INTEGER NOT NULL DEFAULT 1000000,
+      expires_at TEXT,
+      config_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "users",
+    sql: `CREATE TABLE IF NOT EXISTS users (
+      email TEXT PRIMARY KEY,
+      password_hash TEXT NOT NULL,
+      name TEXT NOT NULL,
+      company TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'CISO_ADMIN',
+      is_verified INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "merkle_anchors",
+    sql: `CREATE TABLE IF NOT EXISTS merkle_anchors (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      merkle_root TEXT NOT NULL,
+      batch_size INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "forensic_batches",
+    sql: `CREATE TABLE IF NOT EXISTS forensic_batches (
+      batch_id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      merkle_root TEXT NOT NULL,
+      leaf_count INTEGER NOT NULL DEFAULT 0,
+      is_qualified_eidas INTEGER NOT NULL DEFAULT 0,
+      assurance_level TEXT NOT NULL DEFAULT 'LOCAL_INTEGRITY',
+      tsa_reference TEXT DEFAULT '',
+      tsa_status TEXT DEFAULT 'LOCAL_INTEGRITY',
+      tsr_base64 TEXT DEFAULT '',
+      batch_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "custom_rules",
+    sql: `CREATE TABLE IF NOT EXISTS custom_rules (
+      id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      pattern TEXT NOT NULL,
+      action TEXT NOT NULL DEFAULT 'BLOCK',
+      priority INTEGER NOT NULL DEFAULT 100,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      description TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (tenant_id, id)
+    )`
+  },
+  {
+    name: "tenant_rule_settings",
+    sql: `CREATE TABLE IF NOT EXISTS tenant_rule_settings (
+      tenant_id TEXT PRIMARY KEY,
+      rules_enabled INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "tenant_protocol_settings",
+    sql: `CREATE TABLE IF NOT EXISTS tenant_protocol_settings (
+      tenant_id TEXT PRIMARY KEY,
+      commands_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "tenant_usage",
+    sql: `CREATE TABLE IF NOT EXISTS tenant_usage (
+      tenant_id TEXT NOT NULL,
+      billing_period TEXT NOT NULL,
+      verdict_count INTEGER DEFAULT 0,
+      PRIMARY KEY (tenant_id, billing_period)
+    )`
+  },
+  {
+    name: "tenant_soa_iso42001",
+    sql: `CREATE TABLE IF NOT EXISTS tenant_soa_iso42001 (
+      tenant_id TEXT PRIMARY KEY,
+      role_type TEXT NOT NULL,
+      ai_act_scope TEXT NOT NULL,
+      organization_name TEXT NOT NULL,
+      approver_email TEXT NOT NULL DEFAULT '',
+      controls_json TEXT NOT NULL,
+      compiled_hash TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`
+  },
+  {
+    name: "evaluation_requests",
+    sql: `CREATE TABLE IF NOT EXISTS evaluation_requests (
+      request_id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      trace_id TEXT,
+      work_email TEXT NOT NULL,
+      company TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT '',
+      ai_systems TEXT NOT NULL DEFAULT '',
+      interest TEXT NOT NULL DEFAULT '',
+      requirement TEXT NOT NULL DEFAULT '',
+      source_ip TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  }
 ];
 
 async function ensureD1TablesExist(db) {
   if (!db) return;
-  if (d1TablesInitialized) return;
-  let allSucceeded = true;
 
-  for (const createSql of D1_CREATE_STATEMENTS) {
+  for (const table of D1_TABLE_SCHEMAS) {
+    if (initializedD1Tables.has(table.name)) continue;
     try {
-      await db.prepare(createSql).run();
+      await db.prepare(table.sql).run();
+      initializedD1Tables.add(table.name);
     } catch (err) {
-      allSucceeded = false;
-      console.error("[ensureD1TablesExist] Error creando tabla:", err?.message || err);
+      console.error(`[ensureD1TablesExist] Error creando tabla ${table.name}:`, err?.message || err);
     }
   }
+
+  if (d1AltersApplied) return;
 
   const alterStatements = [
     "ALTER TABLE consolidated_traces ADD COLUMN ms3v_hash TEXT DEFAULT ''",
@@ -981,9 +1016,7 @@ async function ensureD1TablesExist(db) {
     }
   }
 
-  if (allSucceeded) {
-    d1TablesInitialized = true;
-  }
+  d1AltersApplied = true;
 }
 
 async function upsertUserRecord(db, { email, passwordHash, name, company, role = "CISO_ADMIN", isVerified = 1 }) {
@@ -1108,21 +1141,25 @@ async function handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp,
   if (env?.EVALUATION_WEBHOOK_URL) {
     const dispatchWebhook = async () => {
       try {
-        await fetch(env.EVALUATION_WEBHOOK_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Request-ID": requestId },
-          body: canonicalizeRfc8785({
-            requestId,
-            tenantId,
-            workEmail,
-            company,
-            role,
-            aiSystems,
-            interest,
-            requirement,
-            createdAt
-          })
-        });
+        await fetchWithTimeout(
+          env.EVALUATION_WEBHOOK_URL,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Request-ID": requestId },
+            body: canonicalizeRfc8785({
+              requestId,
+              tenantId,
+              workEmail,
+              company,
+              role,
+              aiSystems,
+              interest,
+              requirement,
+              createdAt
+            })
+          },
+          5000
+        );
       } catch (whErr) {
         console.error("[handleEvaluationRequest] Error enviando webhook:", whErr?.message || whErr);
       }
@@ -1184,7 +1221,7 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
       const targetUrl = cleanTenant
         ? `${baseBucket}/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(safeFile)}`
         : `${baseBucket}/${encodeURIComponent(safeFile)}`;
-      const upstream = await fetch(targetUrl);
+      const upstream = await fetchWithTimeout(targetUrl, {}, 5000);
       if (upstream.ok) {
         const pdfBody = await upstream.arrayBuffer();
         return new Response(pdfBody, {
@@ -1596,15 +1633,19 @@ async function invokeAgnosticLlmProvider(providerKey, sanitizedPrompt, modelName
 
   try {
     if (providerKey === "LOCAL_ONPREM") {
-      const resp = await fetch(provider.defaultEndpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: canonicalizeRfc8785({
-          model: modelName || "llama3",
-          messages: [{ role: "user", content: sanitizedPrompt }],
-          stream: false
-        })
-      });
+      const resp = await fetchWithTimeout(
+        provider.defaultEndpoint,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: canonicalizeRfc8785({
+            model: modelName || "llama3",
+            messages: [{ role: "user", content: sanitizedPrompt }],
+            stream: false
+          })
+        },
+        8000
+      );
       if (resp.ok) {
         const data = await resp.json();
         return data?.choices?.[0]?.message?.content || data?.response || "Respuesta generada por nodo local on-premise.";
@@ -1612,17 +1653,21 @@ async function invokeAgnosticLlmProvider(providerKey, sanitizedPrompt, modelName
     }
 
     if (providerKey === "OPENAI" && env?.OPENAI_API_KEY) {
-      const resp = await fetch(provider.defaultEndpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${env.OPENAI_API_KEY}`
+      const resp = await fetchWithTimeout(
+        provider.defaultEndpoint,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${env.OPENAI_API_KEY}`
+          },
+          body: canonicalizeRfc8785({
+            model: modelName || "gpt-4o",
+            messages: [{ role: "user", content: sanitizedPrompt }]
+          })
         },
-        body: canonicalizeRfc8785({
-          model: modelName || "gpt-4o",
-          messages: [{ role: "user", content: sanitizedPrompt }]
-        })
-      });
+        10000
+      );
       if (resp.ok) {
         const data = await resp.json();
         return data?.choices?.[0]?.message?.content || "Respuesta completada por OpenAI.";
@@ -1908,14 +1953,18 @@ export default {
           "subscription_data[metadata][planId]": planId
         });
 
-        const stripeRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
-            "Content-Type": "application/x-www-form-urlencoded"
+        const stripeRes = await fetchWithTimeout(
+          "https://api.stripe.com/v1/checkout/sessions",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+              "Content-Type": "application/x-www-form-urlencoded"
+            },
+            body: form.toString()
           },
-          body: form.toString()
-        });
+          8000
+        );
         const session = await stripeRes.json();
 
         if (!stripeRes.ok) {
@@ -2491,14 +2540,18 @@ export default {
           customer: cfg.stripeCustomerId,
           return_url: env?.CONSOLE_BASE_URL || urlObj.origin
         });
-        const portalRes = await fetch("https://api.stripe.com/v1/billing_portal/sessions", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
-            "Content-Type": "application/x-www-form-urlencoded"
+        const portalRes = await fetchWithTimeout(
+          "https://api.stripe.com/v1/billing_portal/sessions",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+              "Content-Type": "application/x-www-form-urlencoded"
+            },
+            body: portalForm.toString()
           },
-          body: portalForm.toString()
-        });
+          8000
+        );
         const portalData = await portalRes.json();
 
         return jsonResponse({ success: portalRes.ok, url: portalData.url || null }, portalRes.ok ? 200 : 502, corsHeaders);
@@ -3007,6 +3060,7 @@ export default {
         const nextEnabled = typeof body?.enabled === "boolean" ? body.enabled : currentEnabled;
 
         let rules = [];
+        let rejectedRules = [];
         if (env?.DB) {
           try {
             await ensureD1TablesExist(env.DB);
@@ -3025,18 +3079,38 @@ export default {
             ? ISO_42001_PRESET_RULES
             : body.rules;
 
-          const validRules = candidateRules
-            .filter((r) => r?.name && isSafeRegexPattern(r?.pattern))
-            .map((r, idx) => ({
-              id: r.id || `RULE-${Date.now()}-${idx}`,
-              tenant_id: scopedTenantId,
-              name: String(r.name).slice(0, 120),
-              pattern: String(r.pattern).trim(),
-              action: String(r.action || "BLOCK").toUpperCase().slice(0, 32),
-              priority: Number.isFinite(Number(r.priority)) ? Number(r.priority) : (idx + 1) * 10,
-              enabled: r.enabled === false || r.enabled === 0 ? 0 : 1,
-              description: r.description ? String(r.description).slice(0, 240) : null
-            }));
+          const validRules = [];
+          candidateRules.forEach((r, idx) => {
+            const hasName = Boolean(r?.name && String(r.name).trim());
+            const safePattern = isSafeRegexPattern(r?.pattern);
+            if (hasName && safePattern) {
+              validRules.push({
+                id: r.id || `RULE-${Date.now()}-${idx}`,
+                tenant_id: scopedTenantId,
+                name: String(r.name).trim().slice(0, 120),
+                pattern: String(r.pattern).trim(),
+                action: String(r.action || "BLOCK").toUpperCase().slice(0, 32),
+                priority: Number.isFinite(Number(r.priority)) ? Number(r.priority) : (idx + 1) * 10,
+                enabled: r.enabled === false || r.enabled === 0 ? 0 : 1,
+                description: r.description ? String(r.description).slice(0, 240) : null
+              });
+            } else {
+              rejectedRules.push({
+                index: idx,
+                id: r?.id || null,
+                name: r?.name || null,
+                reason: !hasName ? "MISSING_RULE_NAME" : "INVALID_OR_UNSAFE_REGEX_PATTERN"
+              });
+            }
+          });
+
+          if (body?.preset !== "ISO_42001" && rejectedRules.length > 0 && validRules.length === 0) {
+            return jsonResponse({
+              error: "INVALID_CUSTOM_RULES",
+              message: "Ninguna regla proporcionada es válida o segura para evaluación regex.",
+              rejectedRules
+            }, 400, corsHeaders);
+          }
 
           if (env?.DB) {
             try {
@@ -3090,6 +3164,7 @@ export default {
           enabled: nextEnabled,
           protocolCommands: nextProtocolCommands,
           presetApplied: body?.preset === "ISO_42001" ? "ISO_42001" : null,
+          rejectedRules,
           rules
         }, 200, corsHeaders);
       }
@@ -3289,7 +3364,11 @@ export default {
 
           if (!rawPrompt && Array.isArray(payloadBody.messages)) {
             const extractedPrompts = [];
+            let hasSystemDirective = false;
             for (const msg of payloadBody.messages) {
+              if (msg?.role === "system" && typeof msg?.content === "string" && msg.content.includes("S.A.A.R.E. SGP-1.0")) {
+                hasSystemDirective = true;
+              }
               if (typeof msg.content === "string") {
                 extractedPrompts.push(`${msg.role}: ${msg.content}`);
               } else if (Array.isArray(msg.content)) {
@@ -3305,7 +3384,9 @@ export default {
                 extractedPrompts.push(`${msg.role}: ${partsSummary.join(" ")}`);
               }
             }
-            payloadBody.messages.unshift(getSaareL7SystemDirective(env));
+            if (!hasSystemDirective) {
+              payloadBody.messages.unshift(getSaareL7SystemDirective(env));
+            }
             rawPrompt = extractedPrompts.join("\n");
           }
         }
@@ -3531,22 +3612,26 @@ export default {
               }
 
               if (env?.ALERT_WEBHOOK_URL) {
-                await fetch(env.ALERT_WEBHOOK_URL, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: canonicalizeRfc8785({
-                    source: "SAARE_CONTROL_PLANE",
-                    tenant_id: tenant,
-                    user,
-                    profile_context: profileContext,
-                    rules_triggered: rulesTriggered,
-                    findings: detoxResult.findings || [],
-                    mahalanobis,
-                    decision: isBlocked ? "DENY" : "SANITIZED_ALLOW",
-                    evidence_hash: evidenceHash,
-                    timestamp: new Date().toISOString()
-                  })
-                }).catch((e) => console.error("[alarm webhook]", e?.message || e));
+                await fetchWithTimeout(
+                  env.ALERT_WEBHOOK_URL,
+                  {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: canonicalizeRfc8785({
+                      source: "SAARE_CONTROL_PLANE",
+                      tenant_id: tenant,
+                      user,
+                      profile_context: profileContext,
+                      rules_triggered: rulesTriggered,
+                      findings: detoxResult.findings || [],
+                      mahalanobis,
+                      decision: isBlocked ? "DENY" : "SANITIZED_ALLOW",
+                      evidence_hash: evidenceHash,
+                      timestamp: new Date().toISOString()
+                    })
+                  },
+                  5000
+                ).catch((e) => console.error("[alarm webhook]", e?.message || e));
               }
             } catch (alrmErr) {
               console.error("[alarmDispatch] Error despachando alarma:", alrmErr?.message || alrmErr);

@@ -10,11 +10,34 @@ function readStorageItem(key = '') {
   }
 }
 
+function buildTargetUrl(endpoint = '') {
+  const rawBase = String(
+    SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  const normalizedBase = rawBase
+    .replace(/\/api\/v1$/i, '')
+    .replace(/\/api$/i, '')
+    .replace(/\/v1$/i, '');
+
+  const cleanEndpoint = String(endpoint || '').trim();
+  const prefixedEndpoint = !cleanEndpoint
+    ? '/'
+    : cleanEndpoint.startsWith('/')
+      ? cleanEndpoint
+      : `/${cleanEndpoint}`;
+
+  return `${normalizedBase}${prefixedEndpoint}`;
+}
+
 export async function saareFetch(endpoint, options = {}) {
   let session = {};
   try {
     const rawSession = readStorageItem('saare_session');
-    session = rawSession ? JSON.parse(rawSession) : {};
+    const parsedSession = rawSession ? JSON.parse(rawSession) : {};
+    session = parsedSession && typeof parsedSession === 'object' ? parsedSession : {};
   } catch {
     session = {};
   }
@@ -31,6 +54,7 @@ export async function saareFetch(endpoint, options = {}) {
   const tenant = String(
     options.overrideTenant ??
       session.tenantId ??
+      session.tenant ??
       readStorageItem('saare_tenant_domain') ??
       readStorageItem('saare_tenant') ??
       SAARE_CONFIG?.DEFAULT_TENANT ??
@@ -45,16 +69,7 @@ export async function saareFetch(endpoint, options = {}) {
       ''
   ).trim();
 
-  const baseUrl = String(
-    SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es'
-  )
-    .trim()
-    .replace(/\/+$/, '')
-    .replace(/\/api\/v1$/i, '')
-    .replace(/\/api$/i, '')
-    .replace(/\/v1$/i, '');
-
-  const cleanEndpoint = String(endpoint || '').startsWith('/') ? endpoint : `/${endpoint}`;
+  const targetUrl = buildTargetUrl(endpoint);
   const { overrideTenant, overrideRole, headers: customHeaders, ...fetchOptions } = options;
 
   const headers = {
@@ -65,7 +80,7 @@ export async function saareFetch(endpoint, options = {}) {
     ...(customHeaders || {})
   };
 
-  const response = await fetch(`${baseUrl}${cleanEndpoint}`, {
+  const response = await fetch(targetUrl, {
     ...fetchOptions,
     headers
   });
@@ -74,24 +89,38 @@ export async function saareFetch(endpoint, options = {}) {
     console.warn('[SAARE Security] Sesión o tenant no autorizados');
   }
 
-  const text = await response.text().catch(() => '');
+  const rawText = await response.text().catch(() => '');
   let parsed = {};
-  if (text) {
+  if (rawText) {
     try {
-      parsed = JSON.parse(text);
+      const jsonVal = JSON.parse(rawText);
+      parsed =
+        jsonVal && typeof jsonVal === 'object' && !Array.isArray(jsonVal)
+          ? jsonVal
+          : { items: jsonVal };
     } catch {
-      parsed = { message: text };
+      parsed = { message: rawText };
     }
   }
 
   if (!response.ok) {
+    const errorMessage = parsed?.error || parsed?.message || `Error HTTP ${response.status}`;
     return {
       ok: false,
       status: response.status,
-      error: parsed?.error || parsed?.message || `Error HTTP ${response.status}`,
+      error: errorMessage,
+      message: parsed?.message || errorMessage,
+      data: parsed,
+      rawText,
       ...parsed
     };
   }
 
-  return parsed;
+  return {
+    ...parsed,
+    ok: true,
+    status: response.status,
+    data: parsed,
+    rawText
+  };
 }

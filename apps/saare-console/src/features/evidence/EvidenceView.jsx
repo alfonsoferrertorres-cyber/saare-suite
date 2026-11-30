@@ -1,5 +1,5 @@
 // saare-console/src/features/evidence/EvidenceView.jsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useConsole, normalizeConsoleTenantId } from '../../context/ConsoleContext';
 import { sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS } from '../../domain/contracts';
@@ -87,6 +87,11 @@ export default function EvidenceView({
   const [showRawJson, setShowRawJson] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
 
+  const onSelectEvidenceRef = useRef(onSelectEvidence);
+  useEffect(() => {
+    onSelectEvidenceRef.current = onSelectEvidence;
+  }, [onSelectEvidence]);
+
   const cleanTenant = cleanTenantValue(tenantId || '');
   const canVerify = can(CONSOLE_ACTIONS.VERIFY_SIGNATURE) || can(CONSOLE_ACTIONS.SYNC_VAULT);
 
@@ -141,10 +146,10 @@ export default function EvidenceView({
     setSelectedId('');
     setShowRawJson(false);
     setCopiedHash(false);
-    if (typeof onSelectEvidence === 'function') {
-      onSelectEvidence(null);
+    if (typeof onSelectEvidenceRef.current === 'function') {
+      onSelectEvidenceRef.current(null);
     }
-  }, [cleanTenant, onSelectEvidence]);
+  }, [cleanTenant]);
 
   useEffect(() => {
     if (selectedId && !filteredEvidences.some((ev) => ev.id === selectedId)) {
@@ -187,11 +192,11 @@ export default function EvidenceView({
     if (!nextId) {
       setShowRawJson(false);
     }
-    if (typeof onSelectEvidence === 'function') {
+    if (typeof onSelectEvidenceRef.current === 'function') {
       if (!nextId) {
-        onSelectEvidence(null);
+        onSelectEvidenceRef.current(null);
       } else {
-        onSelectEvidence({
+        onSelectEvidenceRef.current({
           ...ev,
           id: ev.id,
           evidenceId: ev.evidenceId || ev.id,

@@ -12,12 +12,14 @@ export function generateVirginizedGovernancePackage({
 } = {}) {
   const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
   const timestamp = new Date().toISOString();
+  const safeMetrics = metrics && typeof metrics === 'object' ? metrics : {};
 
   const scopedEvidences = Array.isArray(evidences)
     ? evidences.filter((e) => {
         if (!e || typeof e !== 'object') return false;
         if (!cleanTenant) return false;
-        const rawEvTenant = e.tenantId || e.tenant || e.tenant_id || e.raw?.tenant_id || e.raw?.tenant || '';
+        const rawEvTenant =
+          e.tenantId || e.tenant || e.tenant_id || e.raw?.tenant_id || e.raw?.tenant || '';
         return sanitizeTenantCode(rawEvTenant) === cleanTenant;
       })
     : [];
@@ -48,8 +50,8 @@ export function generateVirginizedGovernancePackage({
       trustAnchor,
       safeCreativeId,
       tenantId: cleanTenant,
-      operatorEmail: userEmail,
-      operatorRole: userRole,
+      operatorEmail: String(userEmail || '').trim(),
+      operatorRole: String(userRole || '').trim(),
       generatedAt: timestamp
     },
     itRiskAssessment: {
@@ -58,28 +60,30 @@ export function generateVirginizedGovernancePackage({
       executiveSummary: {
         totalAuditedPrompts: scopedEvidences.length,
         threatsInterceptedExAnte: deniedEvidences.length,
-        residualRiskLevel: metrics.residualRiskLevel || 'N/A'
+        residualRiskLevel: safeMetrics.residualRiskLevel ?? null
       },
-      riskHeatmap: []
+      riskHeatmap: Array.isArray(safeMetrics.riskHeatmap) ? safeMetrics.riskHeatmap : []
     },
     dpiaAssessment: {
       title: 'EVALUACIÓN DE IMPACTO EN LA PROTECCIÓN DE DATOS (EIPD / DPIA)',
       framework: 'RGPD (Reglamento UE 2016/679) / LOPDGDD 3/2018',
       dataCycle: {
         origin: 'Entradas de texto e inferencias procesadas por usuarios autorizados',
-        storage: 'Operación Volátil en RAM',
-        transfers: 'Según configuración del tenant',
-        destruction: 'Según política de retención del tenant'
+        storage: safeMetrics.storageMode || 'Operación Volátil en RAM',
+        transfers: safeMetrics.transfersPolicy || 'Según configuración del tenant',
+        destruction: safeMetrics.retentionPolicy || 'Según política de retención del tenant'
       },
-      proportionalityAnalysis: 'Evaluación sujeta a los parámetros y políticas configuradas por el tenant.',
+      proportionalityAnalysis:
+        safeMetrics.proportionalityAnalysis ||
+        'Evaluación sujeta a los parámetros y políticas configuradas por el tenant.',
       identifiedMitigations: {
-        piiRedaction: 'Sanitización configurada por política del tenant',
-        evidenceAnchoring: sampleMerkle,
-        arcoRights: 'Gestionado según procedimientos del tenant'
+        piiRedaction: safeMetrics.piiRedaction || 'Sanitización configurada por política del tenant',
+        evidenceAnchoring: sampleMerkle || null,
+        arcoRights: safeMetrics.arcoRights || 'Gestionado según procedimientos del tenant'
       },
       dpoApproval: {
         status: 'PENDIENTE_REVISION',
-        dpoRole: userRole,
+        dpoRole: String(userRole || '').trim(),
         signatureTimestamp: timestamp
       }
     },
@@ -92,30 +96,33 @@ export function generateVirginizedGovernancePackage({
         inspectedTraceCount: scopedEvidences.length
       },
       representativenessMetrics: {
-        disparateImpactRatio: metrics.disparateImpactRatio || 'N/A',
-        stochasticDesviationDeltaE: metrics.stochasticDesviationDeltaE || 'N/A',
-        biasAuditResult: metrics.biasAuditResult || 'N/A'
+        disparateImpactRatio: safeMetrics.disparateImpactRatio ?? null,
+        stochasticDesviationDeltaE: safeMetrics.stochasticDesviationDeltaE ?? null,
+        biasAuditResult: safeMetrics.biasAuditResult ?? null
       },
-      appliedMitigations: 'Según reglas activas del tenant.',
-      humanInTheLoopClause: 'Sujeto a los protocolos de supervisión definidos por el tenant.'
+      appliedMitigations:
+        safeMetrics.appliedMitigations || 'Según reglas activas del tenant.',
+      humanInTheLoopClause:
+        safeMetrics.humanInTheLoopClause ||
+        'Sujeto a los protocolos de supervisión definidos por el tenant.'
     },
     einfEsgReport: {
       title: 'ESTADO DE INFORMACIÓN NO FINANCIERA (EINF) Y DECLARACIÓN DNSH',
       framework: 'Directiva CSRD (UE 2022/2464) / Marco DNSH',
       governanceDimension: {
-        rbacSeatsStatus: 'Configurado por tenant',
-        ethicalChannelIncidents: metrics.ethicalChannelIncidents ?? 0,
+        rbacSeatsStatus: safeMetrics.rbacSeatsStatus || 'Configurado por tenant',
+        ethicalChannelIncidents: safeMetrics.ethicalChannelIncidents ?? null,
         auditTrailIntegrity: sampleMerkle ? 'REGISTRADO' : 'SIN_EVIDENCIA'
       },
       environmentalDimension: {
-        dnshComplianceStatus: metrics.dnshComplianceStatus || 'N/A',
-        gpuEnergySavingsPercentage: metrics.gpuEnergySavingsPercentage || 'N/A',
-        ramComputeBytesWritten: metrics.ramComputeBytesWritten ?? 0,
-        environmentalImpact: metrics.environmentalImpact || 'N/A'
+        dnshComplianceStatus: safeMetrics.dnshComplianceStatus ?? null,
+        gpuEnergySavingsPercentage: safeMetrics.gpuEnergySavingsPercentage ?? null,
+        ramComputeBytesWritten: safeMetrics.ramComputeBytesWritten ?? null,
+        environmentalImpact: safeMetrics.environmentalImpact ?? null
       },
       socialDimension: {
-        operatorAccessControl: 'Configurado por tenant',
-        trainingHoursPerOperator: metrics.trainingHoursPerOperator ?? 0
+        operatorAccessControl: safeMetrics.operatorAccessControl || 'Configurado por tenant',
+        trainingHoursPerOperator: safeMetrics.trainingHoursPerOperator ?? null
       }
     }
   };

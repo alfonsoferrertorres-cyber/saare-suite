@@ -123,13 +123,13 @@ export default function AdministrationView({
         overrideTenant: activeTenant || undefined,
         body: JSON.stringify({ purpose: 'AUDIT_TOKEN' })
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      const data = res?.data && typeof res.data === 'object' ? res.data : res || {};
+      if (!res?.ok) {
         const defaultMsg =
-          res.status === 401
+          res?.status === 401
             ? 'Sesión no autorizada o token inválido (HTTP 401).'
-            : `Error HTTP ${res.status}`;
-        throw new Error(data?.message || data?.error || defaultMsg);
+            : `Error HTTP ${res?.status || 'desconocido'}`;
+        throw new Error(data?.message || data?.error || res?.error || defaultMsg);
       }
 
       const summary = {
@@ -217,25 +217,20 @@ export default function AdministrationView({
         method: 'GET',
         overrideTenant: activeTenant || undefined
       });
-      const rawText = await res.text().catch(() => '');
-      let parsedData = null;
-      try {
-        parsedData = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        parsedData = null;
-      }
+      const rawText = typeof res?.rawText === 'string' ? res.rawText : '';
+      const parsedData = res?.data && typeof res.data === 'object' ? res.data : null;
 
-      if (!res.ok) {
+      if (!res?.ok) {
         const defaultMsg =
-          res.status === 401
+          res?.status === 401
             ? 'Sesión no autorizada o token inválido (HTTP 401).'
-            : `Error HTTP ${res.status}`;
-        throw new Error(parsedData?.message || parsedData?.error || defaultMsg);
+            : `Error HTTP ${res?.status || 'desconocido'}`;
+        throw new Error(parsedData?.message || parsedData?.error || res?.error || defaultMsg);
       }
 
       if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         const fileSlug = activeTenant || 'CONTEXTO';
-        const contentToSave = parsedData ? JSON.stringify(parsedData, null, 2) : rawText;
+        const contentToSave = parsedData ? JSON.stringify(parsedData, null, 2) : rawText || '{}';
         const blob = new Blob([contentToSave], {
           type: 'application/json;charset=utf-8'
         });

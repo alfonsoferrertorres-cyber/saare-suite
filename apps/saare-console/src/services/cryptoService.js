@@ -63,7 +63,8 @@ export const CryptoService = {
         return {
           isValid: true,
           verificationLevel: 'SIGNATURE_PRESENT',
-          reason: 'Firma Ed25519 presente en el registro. Valide la firma contra clave pública o lote para cierre forense.'
+          reason:
+            'Firma Ed25519 presente en el registro. Valide la firma contra clave pública o lote para cierre forense.'
         };
       }
 
@@ -71,20 +72,24 @@ export const CryptoService = {
         return {
           isValid: false,
           verificationLevel: 'PAYLOAD_HASH_ONLY',
-          reason: 'Solo consta hash de carga; falta raíz Merkle o firma criptográfica verificable.'
+          reason:
+            'Solo consta hash de carga; falta raíz Merkle o firma criptográfica verificable.'
         };
       }
 
       return {
         isValid: false,
         verificationLevel: 'NONE',
-        reason: 'El registro de telemetría no contiene un Merkle Root ni una firma criptográfica verificable.'
+        reason:
+          'El registro de telemetría no contiene un Merkle Root ni una firma criptográfica verificable.'
       };
     } catch (error) {
       return {
         isValid: false,
         verificationLevel: 'ERROR',
-        reason: `Fallo durante la comprobación de integridad criptográfica: ${error?.message || 'Error interno'}`
+        reason: `Fallo durante la comprobación de integridad criptográfica: ${
+          error?.message || 'Error interno'
+        }`
       };
     }
   }

@@ -2,7 +2,7 @@
 import React, { useMemo } from 'react';
 import { useConsole, normalizeConsoleTenantId } from '../context/ConsoleContext';
 
-export const HeaderTenantSelector = ({ availableTenants = [] }) => {
+export const HeaderTenantSelector = ({ availableTenants = [], locked = false }) => {
   const { tenantId, selectTenant } = useConsole();
   const activeId = normalizeConsoleTenantId(tenantId || '');
 
@@ -26,6 +26,13 @@ export const HeaderTenantSelector = ({ availableTenants = [] }) => {
       : normalizedList;
   }, [availableTenants, activeId]);
 
+  const handleChange = (e) => {
+    const nextTenant = normalizeConsoleTenantId(e.target.value);
+    if (nextTenant && typeof selectTenant === 'function') {
+      selectTenant(nextTenant);
+    }
+  };
+
   return (
     <div className="bg-slate-900 border border-slate-800 p-3 rounded-lg flex flex-col">
       <label
@@ -37,8 +44,8 @@ export const HeaderTenantSelector = ({ availableTenants = [] }) => {
       <select
         id="header-tenant-select"
         value={activeId}
-        onChange={(e) => selectTenant(e.target.value)}
-        disabled={options.length === 0 && !activeId}
+        onChange={handleChange}
+        disabled={locked || (options.length === 0 && !activeId)}
         className="bg-transparent text-emerald-400 font-semibold mt-1 focus:outline-none cursor-pointer disabled:opacity-60"
       >
         {options.length === 0 ? (
