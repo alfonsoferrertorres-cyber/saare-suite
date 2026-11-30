@@ -183,7 +183,8 @@ export default function GovernanceView({
   onDownloadIso42001Dossier,
   onOpenFriaModal,
   onOpenSubsidiesHub,
-  SoaCompilerSlot = null
+  SoaCompilerSlot = null,
+  ConsultantPortfolioSlot = null
 }) {
   const { tenantId, userEmail, can, pushActivity } = useConsole();
 
@@ -473,6 +474,11 @@ export default function GovernanceView({
     const pattern = String(activeRuleForm?.pattern || '').trim();
     if (!name || !pattern) {
       setFeedback('Indica un nombre y una expresión regular para la regla.', 'error');
+      return;
+    }
+
+    if (pattern.length > 256) {
+      setFeedback('La expresión regular supera el límite permitido de 256 caracteres.', 'error');
       return;
     }
 
@@ -1098,6 +1104,8 @@ export default function GovernanceView({
           })}
         </div>
       </section>
+
+      {ConsultantPortfolioSlot}
 
       <section aria-label="Marco de referencia CCN-STIC 863" style={cardStyle}>
         <span style={labelStyle}>Referencia de controles CCN-STIC 863</span>
