@@ -49,7 +49,8 @@ export default function OverviewView({
   onOpenExecutiveView,
   onStartStripeUpgrade,
   onOpenStripePortal,
-  onOpenAuthModal
+  onOpenAuthModal,
+  ConsultantPortfolioSlot = null
 }) {
   const {
     tenantId,
@@ -586,6 +587,8 @@ export default function OverviewView({
           </div>
         </section>
       )}
+
+      {ConsultantPortfolioSlot}
     </div>
   );
 }

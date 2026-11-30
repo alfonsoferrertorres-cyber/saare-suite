@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#030712" />
+    <meta name="theme-color" content="#4A5258" />
     <meta name="description" content="S.A.A.R.E. Platform — Consola de Auditoría Ex-Ante, Bóveda Dual L7 e Infraestructura Soberana de Gobierno de IA." />
 
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
@@ -21,6 +21,10 @@
             window.localStorage?.setItem(k, v);
             window.sessionStorage?.setItem(k, v);
           };
+
+          if (readKey('saare_explicit_logout') === '1') {
+            return;
+          }
 
           const storedEmail = readKey('saare_user_email');
           const storedRole = readKey('saare_user_role');
@@ -45,7 +49,7 @@
       })();
     </script>
   </head>
-  <body style="margin: 0; padding: 0; background-color: #030712; color: #f8fafc;">
+  <body style="margin: 0; padding: 0; background-color: #F6F6F5; color: #1A1D20;">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

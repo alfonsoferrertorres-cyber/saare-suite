@@ -7,6 +7,7 @@ import RuntimeView from './features/runtime/RuntimeView';
 import EvidenceView from './features/evidence/EvidenceView';
 import GovernanceView from './features/governance/GovernanceView';
 import AdministrationView from './features/administration/AdministrationView';
+import ConsultantPortfolioAndGRC from './features/ConsultantPortfolioAndGRC';
 import OfficialReportModal from './components/OfficialReportModal';
 import { SubsidiesHub } from './components/SubsidiesHub';
 import { ExecutiveView } from './components/ExecutiveView';
@@ -2306,6 +2307,23 @@ function SaareConsoleInner() {
       onExportLecActa: handleExportLecActa,
       onUnifiedEvidenceExport: handleUnifiedEvidenceExport,
       onTriggerGovernance: triggerGovernance,
+      ConsultantPortfolioSlot: (
+        <ConsultantPortfolioAndGRC
+          activeTenantId={tenantId || 'ENTERPRISE'}
+          availableTenants={availableTenants}
+          evidences={evidences}
+          forensicBatch={forensicBatch}
+          inclusionStatusByEvidence={inclusionStatusByEvidence}
+          billingInfo={billingInfo}
+          tenantMetrics={tenantMetrics}
+          customRules={customRules}
+          onSelectTenant={handleTenantChange}
+          onSealBatch={handleSealForensicBatch}
+          onDownloadTsa={handleDownloadTsaToken}
+          onExportSoa={handleDownloadIso42001Dossier}
+          onExportGrantDossier={() => setSecondaryMode('SUBSIDIES')}
+        />
+      ),
       SoaCompilerSlot: (
         <SoaIso42001CompilerButton
           apiBaseUrl={getApiEndpoint('')}
