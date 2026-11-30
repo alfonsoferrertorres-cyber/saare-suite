@@ -150,9 +150,10 @@ export const ENTITLEMENT_DEFAULTS = {
 };
 
 export function sanitizePlanId(planId) {
-  if (!planId) return PLAN_IDS.ENTERPRISE_1500;
+  if (!planId || typeof planId !== 'string') return PLAN_IDS.ENTERPRISE_1500;
 
-  const upper = String(planId).toUpperCase().trim();
+  const upper = planId.toUpperCase().trim();
+  if (!upper) return PLAN_IDS.ENTERPRISE_1500;
   if (ENTITLEMENT_DEFAULTS[upper]) return upper;
 
   if (upper.includes('SANDBOX') || upper.includes('SBX')) return PLAN_IDS.SANDBOX_FREE;
@@ -172,6 +173,7 @@ export function getPlanEntitlements(planId) {
 export const getEntitlements = getPlanEntitlements;
 
 export function isFeatureAllowed(planId, featureKey) {
+  if (!featureKey || typeof featureKey !== 'string') return false;
   const entitlements = getPlanEntitlements(planId);
   return Boolean(entitlements?.features?.[featureKey] ?? true);
 }
@@ -181,10 +183,15 @@ export function checkQuota(planId, quotaTypeOrUsage, currentUsage = 0) {
 
   // Soporta tanto checkQuota(planId, currentUsage) como checkQuota(planId, 'max_users', currentUsage)
   const isDirectUsage = typeof quotaTypeOrUsage === 'number';
-  const quotaKey = isDirectUsage ? 'max_evidence_monthly' : (quotaTypeOrUsage || 'max_evidence_monthly');
-  const usage = isDirectUsage ? quotaTypeOrUsage : currentUsage;
+  const quotaKey = isDirectUsage
+    ? 'max_evidence_monthly'
+    : (typeof quotaTypeOrUsage === 'string' && quotaTypeOrUsage.trim()) || 'max_evidence_monthly';
+  const rawUsage = isDirectUsage ? quotaTypeOrUsage : currentUsage;
+  const usage = Number.isFinite(Number(rawUsage)) && Number(rawUsage) >= 0 ? Number(rawUsage) : 0;
 
-  const limit = entitlements[quotaKey] ?? 1000000;
+  const limit = Number.isFinite(Number(entitlements[quotaKey]))
+    ? Number(entitlements[quotaKey])
+    : 1000000;
   const allowed = usage < limit;
 
   return {

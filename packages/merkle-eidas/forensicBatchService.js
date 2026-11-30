@@ -95,16 +95,18 @@ function buildBatchGovernance(legalGovernance, cleanTenant) {
  * sellado temporal eIDAS/RFC 3161 y custodia compartida 2-de-3.
  */
 export async function sealForensicBatch(
-  { tenantId, evidences = [], enable2of3Custody = true, expedienteId = null, legalGovernance = null },
+  { tenantId, evidences = [], enable2of3Custody = true, expedienteId = null, legalGovernance = null } = {},
   env = {},
   options = {}
 ) {
+  const safeEnv = env && typeof env === "object" ? env : {};
+  const safeOptions = options && typeof options === "object" ? options : {};
   const cleanTenant = normalizeTenant(tenantId);
   const resolvedExpediente = String(
     expedienteId ||
-      options?.expedienteId ||
-      env?.EIDAS_EXPEDIENTE_ID ||
-      env?.EXPEDIENTE_ID ||
+      safeOptions.expedienteId ||
+      safeEnv.EIDAS_EXPEDIENTE_ID ||
+      safeEnv.EXPEDIENTE_ID ||
       EMPIRICAL_EXPEDIENTE_REF
   ).trim();
 
@@ -122,9 +124,9 @@ export async function sealForensicBatch(
       expedienteId: resolvedExpediente,
       leafCount: merkle.leafCount
     },
-    env,
+    safeEnv,
     {
-      ...options,
+      ...safeOptions,
       expedienteId: resolvedExpediente
     }
   );
@@ -201,7 +203,7 @@ export async function verifyEvidenceInclusion({
   tenantId = null,
   expectedTenantId = null,
   expedienteId = EMPIRICAL_EXPEDIENTE_REF
-}) {
+} = {}) {
   const cleanLeaf = String(leafHash || "").trim().toLowerCase();
   const cleanRoot = String(merkleRoot || "").trim().toLowerCase();
   const normalizedTenant = tenantId ? normalizeTenant(tenantId) : null;
@@ -227,7 +229,7 @@ export async function verifyEvidenceInclusion({
  * que el `tenantId` del manifiesto coincida con el solicitado.
  */
 export async function unlockBatchManifest2of3(custody2of3, providedShares = [], expectedTenantId = null) {
-  if (!custody2of3?.ivHex || !custody2of3?.ciphertextHex) {
+  if (!custody2of3 || typeof custody2of3 !== "object" || !custody2of3.ivHex || !custody2of3.ciphertextHex) {
     throw new Error("El paquete de custodia 2-de-3 está incompleto");
   }
 

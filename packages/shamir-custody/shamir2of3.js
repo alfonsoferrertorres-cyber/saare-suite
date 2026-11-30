@@ -155,7 +155,7 @@ export function reconstructSecret2of3(providedShares = []) {
     throw new Error("Se requieren al menos 2 fragmentos válidos para reconstruir el secreto");
   }
 
-  const selected = providedShares.slice(0, 2).map((item) => {
+  const parsedAll = providedShares.map((item) => {
     const x = Number(item?.index);
     if (!Number.isInteger(x) || x < 1 || x > 255) {
       throw new Error(`Índice de fragmento inválido: ${item?.index}`);
@@ -163,6 +163,8 @@ export function reconstructSecret2of3(providedShares = []) {
     const bytes = hexToBytes(item?.shareHex);
     return { x, bytes };
   });
+
+  const selected = parsedAll.slice(0, 2);
 
   if (selected[0].x === selected[1].x) {
     throw new Error("No se puede reconstruir con dos fragmentos del mismo índice");

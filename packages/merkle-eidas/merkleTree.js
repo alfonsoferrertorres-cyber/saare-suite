@@ -34,15 +34,16 @@ function isValidSha256Hex(hash = "") {
  * @returns {Promise<string>}
  */
 export async function computeLeafHash(evidence = {}) {
+  const ev = evidence && typeof evidence === "object" ? evidence : {};
   const canonicalLeaf = {
-    evidenceId: String(evidence.evidence_id || evidence.id || "").trim(),
-    traceId: String(evidence.trace_id || "").trim(),
-    tenantId: String(evidence.tenant_id || evidence.tenant || "DEFAULT_TENANT")
+    evidenceId: String(ev.evidence_id ?? ev.id ?? "").trim(),
+    traceId: String(ev.trace_id ?? "").trim(),
+    tenantId: String(ev.tenant_id ?? ev.tenant ?? "DEFAULT_TENANT")
       .trim()
       .toUpperCase(),
-    payloadHash: String(evidence.payloadHash || evidence.payload_hash || "").trim(),
-    decision: String(evidence.decision || "").trim().toUpperCase(),
-    timestamp: String(evidence.timestamp || evidence.created_at || "").trim()
+    payloadHash: String(ev.payloadHash ?? ev.payload_hash ?? "").trim(),
+    decision: String(ev.decision ?? "").trim().toUpperCase(),
+    timestamp: String(ev.timestamp ?? ev.created_at ?? "").trim()
   };
 
   return await sha256Hex(canonicalLeaf);
@@ -73,11 +74,14 @@ export async function buildMerkleBatch(evidences = []) {
   }
 
   const leafEntries = await Promise.all(
-    list.map(async (ev, idx) => ({
-      originalIndex: idx,
-      evidenceId: String(ev?.evidence_id || ev?.id || ev?.trace_id || `LEAF-${idx}`),
-      leafHash: await computeLeafHash(ev)
-    }))
+    list.map(async (ev, idx) => {
+      const safeEv = ev && typeof ev === "object" ? ev : {};
+      return {
+        originalIndex: idx,
+        evidenceId: String(safeEv.evidence_id ?? safeEv.id ?? safeEv.trace_id ?? `LEAF-${idx}`),
+        leafHash: await computeLeafHash(safeEv)
+      };
+    })
   );
 
   // Orden determinista por leafHash y luego por evidenceId para reproducibilidad total
