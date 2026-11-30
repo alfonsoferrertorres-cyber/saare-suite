@@ -36,10 +36,56 @@ const ROLE_LABELS = {
   READ_ONLY: 'Read Only'
 };
 
+function toSafeText(value, fallback = '') {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (typeof value === 'object') {
+    if (typeof value.name === 'string' && value.name.trim()) return value.name;
+    if (typeof value.label === 'string' && value.label.trim()) return value.label;
+    if (typeof value.title === 'string' && value.title.trim()) return value.title;
+    if (typeof value.id === 'string' && value.id.trim()) return value.id;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
 function formatRoleLabel(role) {
-  const clean = String(role || '').trim();
+  const clean = toSafeText(role).trim();
   if (!clean) return 'Sin rol';
   return ROLE_LABELS[clean] || clean.replace(/_/g, ' ');
+}
+
+function normalizeTenantOption(item, index = 0) {
+  if (typeof item === 'string' || typeof item === 'number') {
+    const str = String(item).trim();
+    return {
+      key: str || `tenant-${index}`,
+      value: str,
+      label: str || 'Sin tenant'
+    };
+  }
+  if (item && typeof item === 'object') {
+    const rawId = toSafeText(item.id ?? item.tenantId ?? item.tenant ?? item.code ?? '').trim();
+    const rawName = toSafeText(item.name ?? item.label ?? item.title ?? rawId ?? '').trim();
+    const value = rawId || rawName;
+    const label = rawName || rawId || `Tenant ${index + 1}`;
+    return {
+      key: value || `tenant-obj-${index}`,
+      value,
+      label
+    };
+  }
+  return {
+    key: `tenant-fallback-${index}`,
+    value: '',
+    label: `Tenant ${index + 1}`
+  };
 }
 
 export default function ConsoleShell({
@@ -69,30 +115,42 @@ export default function ConsoleShell({
     clearActivityLog
   } = useConsole();
 
-  const [manualTenantInput, setManualTenantInput] = useState(tenantId || '');
+  const safeTenantId = toSafeText(tenantId).trim();
+  const safeUserEmail = toSafeText(userEmail).trim();
+  const safeRole = toSafeText(role).trim();
+
+  const [manualTenantInput, setManualTenantInput] = useState(safeTenantId);
   const [routeBusy, setRouteBusy] = useState(false);
   const [routeError, setRouteError] = useState('');
 
   useEffect(() => {
-    setManualTenantInput(tenantId || '');
-  }, [tenantId]);
+    setManualTenantInput(safeTenantId);
+  }, [safeTenantId]);
 
   const handleApplyTenant = (e) => {
     e.preventDefault();
-    const clean = String(manualTenantInput || '').trim();
+    const clean = toSafeText(manualTenantInput).trim();
     setManualTenantInput(clean);
-    selectTenant(clean);
+    if (typeof selectTenant === 'function') {
+      selectTenant(clean);
+    }
   };
 
   const handleSelectDropdownTenant = (e) => {
-    const val = String(e.target.value || '').trim();
+    const val = toSafeText(e.target.value).trim();
     setManualTenantInput(val);
-    selectTenant(val);
+    if (typeof selectTenant === 'function') {
+      selectTenant(val);
+    }
   };
 
   const handleNavigate = (route) => {
-    setMobileNavOpen(false);
-    navigateTo(route);
+    if (typeof setMobileNavOpen === 'function') {
+      setMobileNavOpen(false);
+    }
+    if (typeof navigateTo === 'function') {
+      navigateTo(route);
+    }
   };
 
   const handleSwitchRouteMode = async (nextMode) => {
@@ -100,18 +158,50 @@ export default function ConsoleShell({
     setRouteBusy(true);
     setRouteError('');
     try {
-      await changeRouteMode(nextMode);
+      if (typeof changeRouteMode === 'function') {
+        await changeRouteMode(nextMode);
+      }
     } catch (err) {
-      setRouteError(err?.message || `No se pudo activar ${nextMode}.`);
+      setRouteError(toSafeText(err?.message, `No se pudo activar ${nextMode}.`));
     } finally {
       setRouteBusy(false);
     }
   };
 
+  const normalizedTenants = Array.isArray(availableTenants)
+    ? availableTenants.map((item, idx) => normalizeTenantOption(item, idx)).filter((opt) => opt.value)
+    : [];
+
+  const safeRouteList = Array.isArray(routeList)
+    ? routeList.map((r, idx) => ({
+        raw: r,
+        id: toSafeText(r?.id, `route-${idx}`),
+        label: toSafeText(r?.label ?? r?.name ?? r?.id, `Módulo ${idx + 1}`),
+        description: toSafeText(r?.description, ''),
+        path: toSafeText(r?.path, '/overview')
+      }))
+    : [];
+
+  const safeActiveRoute = activeRoute
+    ? {
+        id: toSafeText(activeRoute.id, ''),
+        label: toSafeText(activeRoute.label ?? activeRoute.name ?? activeRoute.id, 'Consola'),
+        description: toSafeText(activeRoute.description, ''),
+        path: toSafeText(activeRoute.path, '/overview')
+      }
+    : {
+        id: 'overview',
+        label: 'Resumen',
+        description: '',
+        path: '/overview'
+      };
+
   const isRuntimeOk = Boolean(nodeStatus?.healthy);
+  const nodeStatusLabel = toSafeText(nodeStatus?.status, 'NO_DISPONIBLE');
+  const pepModeLabel = toSafeText(nodeStatus?.mode, 'FAIL-CLOSED');
   const showShellActivityLog =
-    activeRoute?.id !== 'overview' && Array.isArray(activityLog) && activityLog.length > 0;
-  const isReadOnlyRole = !role || role === 'READ_ONLY';
+    safeActiveRoute.id !== 'overview' && Array.isArray(activityLog) && activityLog.length > 0;
+  const isReadOnlyRole = !safeRole || safeRole === 'READ_ONLY';
 
   return (
     <div
@@ -144,7 +234,7 @@ export default function ConsoleShell({
             type="button"
             aria-label="Alternar menú de navegación"
             aria-expanded={Boolean(mobileNavOpen)}
-            onClick={() => setMobileNavOpen((prev) => !prev)}
+            onClick={() => typeof setMobileNavOpen === 'function' && setMobileNavOpen((prev) => !prev)}
             style={{
               padding: '6px 10px',
               borderRadius: '6px',
@@ -186,11 +276,11 @@ export default function ConsoleShell({
                   }`
                 }}
               >
-                {nodeStatus?.status || 'NO_DISPONIBLE'}
+                {nodeStatusLabel}
               </span>
               <span
-                title={role || 'READ_ONLY'}
-                aria-label={`Rol activo: ${formatRoleLabel(role)}`}
+                title={safeRole || 'READ_ONLY'}
+                aria-label={`Rol activo: ${formatRoleLabel(safeRole)}`}
                 style={{
                   fontSize: '0.68rem',
                   fontWeight: '700',
@@ -202,21 +292,21 @@ export default function ConsoleShell({
                   border: `1px solid ${SHELL_PALETTE.border}`
                 }}
               >
-                Rol: {formatRoleLabel(role)}
+                Rol: {formatRoleLabel(safeRole)}
               </span>
             </div>
             <div style={{ fontSize: '0.72rem', color: SHELL_PALETTE.textSecondary }}>
-              {activeRoute?.label} · Modo PEP: {nodeStatus?.mode || 'FAIL-CLOSED'}
-              {tenantId ? ` · Tenant: ${tenantId}` : ''}
+              {safeActiveRoute.label} · Modo PEP: {pepModeLabel}
+              {safeTenantId ? ` · Tenant: ${safeTenantId}` : ''}
             </div>
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          {Array.isArray(availableTenants) && availableTenants.length > 0 ? (
+          {normalizedTenants.length > 0 ? (
             <select
               aria-label="Seleccionar tenant activo"
-              value={tenantId || ''}
+              value={safeTenantId}
               onChange={handleSelectDropdownTenant}
               style={{
                 padding: '6px 10px',
@@ -229,9 +319,9 @@ export default function ConsoleShell({
               }}
             >
               <option value="">Sin tenant seleccionado</option>
-              {availableTenants.map((t) => (
-                <option key={t} value={t}>
-                  {t}
+              {normalizedTenants.map((opt) => (
+                <option key={opt.key} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>
@@ -331,7 +421,7 @@ export default function ConsoleShell({
           <button
             type="button"
             disabled={loadingNode}
-            onClick={() => refreshNodeStatus()}
+            onClick={() => typeof refreshNodeStatus === 'function' && refreshNodeStatus()}
             style={{
               padding: '6px 10px',
               borderRadius: '6px',
@@ -383,7 +473,7 @@ export default function ConsoleShell({
             borderBottom: `1px solid ${SHELL_PALETTE.denyBorder}`
           }}
         >
-          Aviso de ruta: {routeError}
+          Aviso de ruta: {toSafeText(routeError)}
         </div>
       )}
 
@@ -399,13 +489,13 @@ export default function ConsoleShell({
             gap: '6px'
           }}
         >
-          {routeList.map((r) => {
-            const active = activeRoute?.id === r.id;
+          {safeRouteList.map((r) => {
+            const active = safeActiveRoute.id === r.id;
             return (
               <button
                 key={r.id}
                 type="button"
-                onClick={() => handleNavigate(r)}
+                onClick={() => handleNavigate(r.raw)}
                 style={{
                   textAlign: 'left',
                   padding: '9px 12px',
@@ -462,13 +552,13 @@ export default function ConsoleShell({
               Módulos de consola
             </div>
 
-            {routeList.map((r) => {
-              const active = activeRoute?.id === r.id;
+            {safeRouteList.map((r) => {
+              const active = safeActiveRoute.id === r.id;
               return (
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => handleNavigate(r)}
+                  onClick={() => handleNavigate(r.raw)}
                   style={{
                     textAlign: 'left',
                     padding: '9px 10px',
@@ -524,17 +614,17 @@ export default function ConsoleShell({
                 {sessionSummary?.isConfigured ? 'Vinculada' : 'Sin configurar'}
               </span>
             </div>
-            <div title={role || 'READ_ONLY'}>
+            <div title={safeRole || 'READ_ONLY'}>
               <strong style={{ color: SHELL_PALETTE.textPrimary }}>Rol:</strong>{' '}
-              {formatRoleLabel(role)}
+              {formatRoleLabel(safeRole)}
             </div>
             <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
               <strong style={{ color: SHELL_PALETTE.textPrimary }}>Usuario:</strong>{' '}
-              {userEmail || 'No autenticado'}
+              {safeUserEmail || 'No autenticado'}
             </div>
             <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
               <strong style={{ color: SHELL_PALETTE.textPrimary }}>Tenant:</strong>{' '}
-              {tenantId || 'Sin asignar'}
+              {safeTenantId || 'Sin asignar'}
             </div>
           </div>
         </aside>
@@ -569,9 +659,9 @@ export default function ConsoleShell({
                   color: SHELL_PALETTE.textPrimary
                 }}
               >
-                {activeRoute?.label}
+                {safeActiveRoute.label}
               </h1>
-              {activeRoute?.description && (
+              {safeActiveRoute.description && (
                 <p
                   style={{
                     margin: '4px 0 0',
@@ -579,7 +669,7 @@ export default function ConsoleShell({
                     color: SHELL_PALETTE.textSecondary
                   }}
                 >
-                  {activeRoute.description}
+                  {safeActiveRoute.description}
                 </p>
               )}
             </div>
@@ -590,7 +680,7 @@ export default function ConsoleShell({
                 fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
               }}
             >
-              {activeRoute?.path || '/overview'}
+              {safeActiveRoute.path || '/overview'}
             </span>
           </div>
 
@@ -645,11 +735,15 @@ export default function ConsoleShell({
                 )}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {activityLog.slice(0, 5).map((item) => {
-                  const isFailed = item.status === EXECUTION_STATUS.FAILED;
+                {activityLog.slice(0, 5).map((item, idx) => {
+                  const isFailed = item?.status === EXECUTION_STATUS.FAILED;
+                  const safeSummary = toSafeText(item?.summary, '');
+                  const safeStatus = toSafeText(item?.status, 'INFO');
+                  const safeTraceId = toSafeText(item?.traceId, '');
+                  const safeItemKey = toSafeText(item?.id, `activity-${idx}`);
                   return (
                     <div
-                      key={item.id}
+                      key={safeItemKey}
                       style={{
                         display: 'flex',
                         justifyContent: 'space-between',
@@ -665,7 +759,7 @@ export default function ConsoleShell({
                         }`
                       }}
                     >
-                      <span style={{ color: SHELL_PALETTE.textPrimary }}>{item.summary}</span>
+                      <span style={{ color: SHELL_PALETTE.textPrimary }}>{safeSummary}</span>
                       <span
                         style={{
                           color: SHELL_PALETTE.textSecondary,
@@ -674,7 +768,7 @@ export default function ConsoleShell({
                             'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
                         }}
                       >
-                        [{item.status}]{item.traceId ? ` · trace: ${item.traceId}` : ''}
+                        [{safeStatus}]{safeTraceId ? ` · trace: ${safeTraceId}` : ''}
                       </span>
                     </div>
                   );
