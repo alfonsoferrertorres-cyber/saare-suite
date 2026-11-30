@@ -149,8 +149,13 @@ function resolveLocalSidecarUrl() {
 }
 
 function resolveControlPlaneRoot() {
-  const envUrl = typeof import.meta !== 'undefined' ? import.meta.env?.VITE_API_URL : '';
-  const rawBase = String(envUrl || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es')
+  const envUrl =
+    typeof import.meta !== 'undefined'
+      ? import.meta.env?.VITE_CONTROL_PLANE_URL || import.meta.env?.VITE_API_URL
+      : '';
+  const rawBase = String(
+    envUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es'
+  )
     .trim()
     .replace(/\/+$/, '');
 
@@ -531,7 +536,7 @@ export const apiService = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(tenant ? { 'x-saare-tenant': tenant, 'X-SAARE-Tenant': tenant } : {}),
+          ...(tenant ? { 'x-saare-tenant': tenant } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
         body: JSON.stringify({ prompt: 'PING_HEALTH_CHECK', scenario: 'HEALTH' })
@@ -779,7 +784,6 @@ export const apiService = {
             'Content-Type': 'application/json',
             ...profileHeaders,
             'x-saare-tenant': resolvedTenant,
-            'X-SAARE-Tenant': resolvedTenant,
             ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {})
           },
           body: JSON.stringify({

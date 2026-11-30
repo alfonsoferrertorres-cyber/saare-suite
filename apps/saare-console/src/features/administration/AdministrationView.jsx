@@ -87,7 +87,9 @@ export default function AdministrationView({
   const activeTenant = sanitizeTenantCode(tenantId || '');
   const tenantLabel = activeTenant || 'Sin asignar';
   const effectiveTokenPresent = Boolean(
-    hasSessionToken || authToken || (typeof apiService.hasToken === 'function' && apiService.hasToken())
+    hasSessionToken ||
+      authToken ||
+      (typeof apiService?.hasToken === 'function' && apiService.hasToken())
   );
 
   const setFeedback = useCallback((msg, tone = 'info') => {
@@ -95,15 +97,22 @@ export default function AdministrationView({
     setStatusTone(tone);
   }, []);
 
-  const refreshTokensList = useCallback(async (targetTenant = '') => {
-    const cleanTarget = sanitizeTenantCode(targetTenant || activeTenant || '');
-    if (!cleanTarget || typeof apiService.listApiTokens !== 'function') {
-      setApiTokensList([]);
-      return;
-    }
-    const items = await apiService.listApiTokens(cleanTarget);
-    setApiTokensList(Array.isArray(items) ? items : []);
-  }, [activeTenant]);
+  const refreshTokensList = useCallback(
+    async (targetTenant = '') => {
+      const cleanTarget = sanitizeTenantCode(targetTenant || activeTenant || '');
+      if (!cleanTarget || typeof apiService?.listApiTokens !== 'function') {
+        setApiTokensList([]);
+        return;
+      }
+      try {
+        const items = await apiService.listApiTokens(cleanTarget);
+        setApiTokensList(Array.isArray(items) ? items : []);
+      } catch {
+        setApiTokensList([]);
+      }
+    },
+    [activeTenant]
+  );
 
   useEffect(() => {
     if (tokenPanelOpen && activeTenant && effectiveTokenPresent) {
@@ -133,7 +142,7 @@ export default function AdministrationView({
     const targetTenant = sanitizeTenantCode(tenantDraft || activeTenant || '');
     setTokenBusy(true);
     try {
-      if (typeof apiService.setToken === 'function') {
+      if (typeof apiService?.setToken === 'function') {
         apiService.setToken(cleanToken, { tenantId: targetTenant });
       }
       if (typeof applySession === 'function') {
@@ -143,7 +152,7 @@ export default function AdministrationView({
           email: userEmail || '',
           role: role || undefined
         });
-      } else {
+      } else if (typeof syncSessionTokenState === 'function') {
         syncSessionTokenState();
       }
       setManualTokenInput('');
@@ -191,7 +200,7 @@ export default function AdministrationView({
           email: loginRes?.user?.email || cleanEmail,
           role: loginRes?.user?.role || role
         });
-      } else {
+      } else if (typeof syncSessionTokenState === 'function') {
         syncSessionTokenState();
       }
       setLoginPassword('');
@@ -336,12 +345,12 @@ export default function AdministrationView({
   };
 
   const handleClearTokenOnly = () => {
-    if (typeof apiService.clearToken === 'function') {
+    if (typeof apiService?.clearToken === 'function') {
       apiService.clearToken();
     }
     if (typeof clearSession === 'function') {
       clearSession('Token y sesión revocados desde administración.');
-    } else {
+    } else if (typeof syncSessionTokenState === 'function') {
       syncSessionTokenState();
     }
     setIssuedTokenOnce('');
@@ -453,7 +462,7 @@ export default function AdministrationView({
 
     if (typeof onDownloadSidecarPackage === 'function') {
       onDownloadSidecarPackage();
-    } else if (typeof apiService.downloadNativeSidecar === 'function') {
+    } else if (typeof apiService?.downloadNativeSidecar === 'function') {
       apiService.downloadNativeSidecar(activeTenant || undefined);
     }
 
@@ -721,7 +730,7 @@ export default function AdministrationView({
           </button>
         </form>
 
-        {tokenPanelOpen && typeof onOpenAuthModal !== 'function' && (
+        {tokenPanelOpen && (
           <div
             style={{
               padding: '14px',
@@ -1187,7 +1196,7 @@ export default function AdministrationView({
                 cursor: canExportGrc ? 'pointer' : 'not-allowed'
               }}
             >
-              Dossier ISO 42001 (.JSON)
+              Dossier ISO/IEC 42001
             </button>
           )}
 
@@ -1198,21 +1207,21 @@ export default function AdministrationView({
             style={{
               ...buttonSecondaryStyle,
               background:
-                canExportCustody || canDownloadAssets
-                  ? ADMIN_PALETTE.secondaryBtnBg
-                  : ADMIN_PALETTE.mutedBg,
+                !canExportCustody && !canDownloadAssets
+                  ? ADMIN_PALETTE.mutedBg
+                  : ADMIN_PALETTE.secondaryBtnBg,
               color:
-                canExportCustody || canDownloadAssets
-                  ? ADMIN_PALETTE.textPrimary
-                  : ADMIN_PALETTE.textMuted,
+                !canExportCustody && !canDownloadAssets
+                  ? ADMIN_PALETTE.textMuted
+                  : ADMIN_PALETTE.textPrimary,
               cursor: manifestBusy
                 ? 'wait'
-                : canExportCustody || canDownloadAssets
-                  ? 'pointer'
-                  : 'not-allowed'
+                : !canExportCustody && !canDownloadAssets
+                  ? 'not-allowed'
+                  : 'pointer'
             }}
           >
-            {manifestBusy ? 'Descargando...' : 'Manifiesto ISO 27037 (.JSON)'}
+            {manifestBusy ? 'Descargando...' : 'Manifiesto Forense (ISO 27037)'}
           </button>
 
           {typeof onExportTracesJson === 'function' && (
@@ -1227,7 +1236,7 @@ export default function AdministrationView({
                 cursor: canExportCustody ? 'pointer' : 'not-allowed'
               }}
             >
-              Exportar trazas (.JSON)
+              Exportar Trazas (.JSON)
             </button>
           )}
         </div>

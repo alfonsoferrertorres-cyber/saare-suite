@@ -1,5 +1,5 @@
 // saare-console/src/features/governance/GovernanceView.jsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
 import { apiService, saareFetch, sanitizeTenantCode } from '../../services/apiService';
 import {
@@ -160,7 +160,12 @@ function triggerJsonDownload(filename, payload) {
 function unwrapResponseOrThrow(res, label) {
   const data = res?.data && typeof res.data === 'object' ? res.data : res || {};
   if (!res?.ok) {
-    throw new Error(data?.message || data?.error || res?.error || `Error HTTP ${res?.status || 'desconocido'} en ${label}`);
+    throw new Error(
+      data?.message ||
+        data?.error ||
+        res?.error ||
+        `Error HTTP ${res?.status || 'desconocido'} en ${label}`
+    );
   }
   return data;
 }
@@ -200,6 +205,7 @@ export default function GovernanceView({
   useEffect(() => {
     setHitlChecklist(DEFAULT_HITL_CHECKLIST);
     setHitlStatus('PENDING_HUMAN_VERIFICATION');
+    setLastArtifact(null);
     if (userEmail) {
       setHitlReviewer((prev) => prev || userEmail);
     }
@@ -240,10 +246,10 @@ export default function GovernanceView({
     );
   }, []);
 
-  const setFeedback = (msg, tone = 'info') => {
+  const setFeedback = useCallback((msg, tone = 'info') => {
     setStatusMessage(msg);
     setStatusTone(tone);
-  };
+  }, []);
 
   const toggleHitlCheck = (fieldKey) => {
     setHitlChecklist((prev) => {
@@ -258,7 +264,10 @@ export default function GovernanceView({
   const handleConfirmHumanVerification = () => {
     const reviewer = String(hitlReviewer || userEmail || '').trim();
     if (!reviewer) {
-      setFeedback('Indica el responsable humano (email o identidad) que valida el control HITL.', 'error');
+      setFeedback(
+        'Indica el responsable humano (email o identidad) que valida el control HITL.',
+        'error'
+      );
       return;
     }
     if (!allChecksVerified) {
@@ -296,12 +305,14 @@ export default function GovernanceView({
     }
 
     setBusyKey(item.key);
-    setFeedback(`Procesando: ${item.title} (${tenantLabel})...`, 'info');
+    const hitlSuffix =
+      hitlStatus === 'HUMAN_VERIFIED' ? '' : ' (sin validación HITL registrada)';
+    setFeedback(`Procesando: ${item.title} (${tenantLabel})${hitlSuffix}...`, 'info');
 
     try {
       let exportedData = null;
       let filename = `${item.key}_${fileTenantSlug}.json`;
-      let summaryMsg = `${item.title} generado [${item.documentState}].`;
+      let summaryMsg = `${item.title} generado [${item.documentState}] · HITL: ${hitlStatus}.`;
 
       if (item.key === 'fria_soa') {
         if (typeof onDownloadIso42001Dossier === 'function') {
@@ -309,7 +320,7 @@ export default function GovernanceView({
           if (dossierRes && dossierRes.ok === false) {
             throw new Error(dossierRes.error || 'No se pudo exportar el dossier FRIA / SoA');
           }
-          summaryMsg = `Dossier FRIA / SoA ISO 42001 exportado [${item.documentState}].`;
+          summaryMsg = `Dossier FRIA / SoA ISO 42001 exportado [${item.documentState}] · HITL: ${hitlStatus}.`;
           setLastArtifact({
             title: item.title,
             filename: `dossier-iso42001-${fileTenantSlug.toLowerCase()}.json`,
@@ -380,7 +391,7 @@ export default function GovernanceView({
         };
         filename = `dossier_subvenciones_${fileTenantSlug}.json`;
         if (raw?.complianceCode) {
-          summaryMsg = `Dossier generado [${item.documentState}]: código ${raw.complianceCode}.`;
+          summaryMsg = `Dossier generado [${item.documentState}]: código ${raw.complianceCode} · HITL: ${hitlStatus}.`;
         }
       } else if (item.key === 'official_report') {
         const [nodeStatus, traces] = await Promise.all([
@@ -400,7 +411,7 @@ export default function GovernanceView({
           traces: traceList
         };
         filename = `informe_oficial_${fileTenantSlug}.json`;
-        summaryMsg = `Informe oficial [${item.documentState}] exportado (${traceList.length} trazas).`;
+        summaryMsg = `Informe oficial [${item.documentState}] exportado (${traceList.length} trazas) · HITL: ${hitlStatus}.`;
       } else if (item.key === 'technical_manifest') {
         const res = await saareFetch('/forensics/manifest', {
           method: 'GET',
@@ -660,7 +671,7 @@ export default function GovernanceView({
               checked={hitlChecklist.citationLiteralTextVerified}
               onChange={() => toggleHitlCheck('citationLiteralTextVerified')}
             />
-            <span>Cita y texto literal cotejados</span>
+            <span>Cita y texto literal comprobados</span>
           </label>
 
           <label
@@ -681,7 +692,7 @@ export default function GovernanceView({
               checked={hitlChecklist.jurisdictionValidityDateChecked}
               onChange={() => toggleHitlCheck('jurisdictionValidityDateChecked')}
             />
-            <span>Jurisdicción y vigencia comprobadas</span>
+            <span>Jurisdicción y vigencia verificadas</span>
           </label>
 
           <label
@@ -702,7 +713,7 @@ export default function GovernanceView({
               checked={hitlChecklist.confidentialDataProtected}
               onChange={() => toggleHitlCheck('confidentialDataProtected')}
             />
-            <span>Confidencialidad y secreto protegidos</span>
+            <span>Datos confidenciales protegidos</span>
           </label>
 
           <label
@@ -723,215 +734,52 @@ export default function GovernanceView({
               checked={hitlChecklist.humanFinalSignOff}
               onChange={() => toggleHitlCheck('humanFinalSignOff')}
             />
-            <span>Conformidad humana final (HITL)</span>
+            <span>Firma / validación humana final</span>
           </label>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: '8px',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            marginTop: '4px'
+          }}
+        >
           <input
             type="text"
             value={hitlReviewer}
             onChange={(e) => setHitlReviewer(e.target.value)}
-            placeholder="Responsable humano verificador (ej: letrado@despacho.es)"
+            placeholder="Responsable humano (ej. letrado@despacho.es)"
+            aria-label="Responsable humano que valida el control HITL"
             style={{
+              flex: '1 1 220px',
               padding: '7px 10px',
               borderRadius: '6px',
+              border: `1px solid ${GOV_PALETTE.border}`,
               background: GOV_PALETTE.insetBg,
               color: GOV_PALETTE.textPrimary,
-              border: `1px solid ${GOV_PALETTE.border}`,
-              fontSize: '0.74rem',
-              minWidth: '240px',
-              flex: 1
+              fontSize: '0.75rem'
             }}
           />
           <button
             type="button"
             onClick={handleConfirmHumanVerification}
             style={{
-              padding: '7px 14px',
+              padding: '7px 12px',
               borderRadius: '6px',
+              border: `1px solid ${GOV_PALETTE.charcoal}`,
               background: GOV_PALETTE.primaryBtnBg,
               color: GOV_PALETTE.primaryBtnText,
-              border: `1px solid ${GOV_PALETTE.charcoal}`,
-              fontSize: '0.73rem',
-              fontWeight: '800',
+              fontSize: '0.72rem',
+              fontWeight: '700',
               cursor: 'pointer'
             }}
           >
-            Registrar validación HITL
+            Validar control HITL
           </button>
         </div>
-      </section>
-
-      <section style={cardStyle}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '10px',
-            flexWrap: 'wrap'
-          }}
-        >
-          <span style={labelStyle}>Políticas DLP y reglas personalizadas ({rulesList.length})</span>
-
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {typeof onToggleTenantRules === 'function' && (
-              <button
-                type="button"
-                disabled={isRulesLoading || !canManageRules}
-                onClick={() => onToggleTenantRules(!tenantRulesEnabled)}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  background: !canManageRules
-                    ? GOV_PALETTE.mutedBg
-                    : tenantRulesEnabled
-                      ? GOV_PALETTE.primaryBtnBg
-                      : GOV_PALETTE.secondaryBtnBg,
-                  color: !canManageRules
-                    ? GOV_PALETTE.textMuted
-                    : tenantRulesEnabled
-                      ? GOV_PALETTE.primaryBtnText
-                      : GOV_PALETTE.textPrimary,
-                  border: `1px solid ${GOV_PALETTE.border}`,
-                  fontSize: '0.72rem',
-                  fontWeight: '800',
-                  cursor: isRulesLoading ? 'wait' : canManageRules ? 'pointer' : 'not-allowed'
-                }}
-              >
-                {tenantRulesEnabled ? 'Reglas ACTIVAS' : 'Reglas INACTIVAS'}
-              </button>
-            )}
-
-            {typeof onApplyIso42001 === 'function' && (
-              <button
-                type="button"
-                disabled={isRulesLoading || !canManageRules}
-                onClick={onApplyIso42001}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  background: GOV_PALETTE.secondaryBtnBg,
-                  color: canManageRules ? GOV_PALETTE.textPrimary : GOV_PALETTE.textMuted,
-                  border: `1px solid ${GOV_PALETTE.border}`,
-                  fontSize: '0.72rem',
-                  fontWeight: '800',
-                  cursor: isRulesLoading ? 'wait' : canManageRules ? 'pointer' : 'not-allowed'
-                }}
-              >
-                Aplicar preset ISO 42001
-              </button>
-            )}
-          </div>
-        </div>
-
-        {typeof onSaveCustomRule === 'function' && (
-          <form onSubmit={handleRuleSubmit} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <input
-              type="text"
-              value={activeRuleForm.name || ''}
-              onChange={(e) => updateRuleForm({ ...activeRuleForm, name: e.target.value })}
-              placeholder="Nombre de la regla (ej: Bloqueo NIF)"
-              style={{
-                padding: '7px 10px',
-                borderRadius: '6px',
-                background: GOV_PALETTE.insetBg,
-                color: GOV_PALETTE.textPrimary,
-                border: `1px solid ${GOV_PALETTE.border}`,
-                fontSize: '0.75rem',
-                minWidth: '180px'
-              }}
-            />
-            <input
-              type="text"
-              value={activeRuleForm.pattern || ''}
-              onChange={(e) => updateRuleForm({ ...activeRuleForm, pattern: e.target.value })}
-              placeholder="Expresión regular (ej: \b\d{8}[A-Z]\b)"
-              style={{
-                padding: '7px 10px',
-                borderRadius: '6px',
-                background: GOV_PALETTE.insetBg,
-                color: GOV_PALETTE.textPrimary,
-                border: `1px solid ${GOV_PALETTE.border}`,
-                fontSize: '0.75rem',
-                minWidth: '220px',
-                flex: 1
-              }}
-            />
-            <button
-              type="submit"
-              disabled={isRulesLoading || !canManageRules}
-              style={{
-                padding: '7px 14px',
-                borderRadius: '6px',
-                background: canManageRules ? GOV_PALETTE.primaryBtnBg : GOV_PALETTE.mutedBg,
-                color: canManageRules ? GOV_PALETTE.primaryBtnText : GOV_PALETTE.textMuted,
-                border: `1px solid ${canManageRules ? GOV_PALETTE.charcoal : GOV_PALETTE.border}`,
-                fontSize: '0.74rem',
-                fontWeight: '800',
-                cursor: isRulesLoading ? 'wait' : canManageRules ? 'pointer' : 'not-allowed'
-              }}
-            >
-              Guardar regla
-            </button>
-          </form>
-        )}
-
-        {rulesList.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {rulesList.map((rule, idx) => (
-              <div
-                key={rule.id || `${rule.name}-${idx}`}
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: '6px',
-                  background: GOV_PALETTE.insetBg,
-                  border: `1px solid ${GOV_PALETTE.border}`,
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '8px',
-                  fontSize: '0.74rem'
-                }}
-              >
-                <div style={{ minWidth: 0, wordBreak: 'break-all' }}>
-                  <strong style={{ color: GOV_PALETTE.textPrimary }}>{rule.name}</strong>{' '}
-                  <code
-                    className="saare-mono"
-                    style={{ color: GOV_PALETTE.textSecondary, fontSize: '0.7rem' }}
-                  >
-                    {rule.pattern}
-                  </code>
-                </div>
-                {typeof onRemoveCustomRule === 'function' && rule.id && (
-                  <button
-                    type="button"
-                    disabled={isRulesLoading || !canManageRules}
-                    onClick={() => onRemoveCustomRule(rule.id)}
-                    style={{
-                      padding: '4px 10px',
-                      borderRadius: '5px',
-                      background: GOV_PALETTE.mutedBg,
-                      color: canManageRules ? GOV_PALETTE.denyText : GOV_PALETTE.textMuted,
-                      border: `1px solid ${GOV_PALETTE.border}`,
-                      fontSize: '0.7rem',
-                      fontWeight: '700',
-                      cursor: isRulesLoading
-                        ? 'wait'
-                        : canManageRules
-                          ? 'pointer'
-                          : 'not-allowed',
-                      whiteSpace: 'nowrap'
-                    }}
-                  >
-                    Eliminar
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
       {statusMessage && (
@@ -940,12 +788,11 @@ export default function GovernanceView({
           style={{
             padding: '10px 14px',
             borderRadius: '8px',
-            background: bannerBg,
             border: `1px solid ${bannerBorder}`,
-            borderLeft: `3px solid ${bannerBorder}`,
-            fontSize: '0.76rem',
+            background: bannerBg,
             color: bannerColor,
-            fontWeight: '700'
+            fontSize: '0.76rem',
+            fontWeight: '600'
           }}
         >
           {statusMessage}
@@ -953,36 +800,22 @@ export default function GovernanceView({
       )}
 
       {lastArtifact && (
-        <div
-          style={{
-            padding: '10px 14px',
-            borderRadius: '8px',
-            background: GOV_PALETTE.insetBg,
-            border: `1px solid ${GOV_PALETTE.border}`,
-            fontSize: '0.74rem',
-            color: GOV_PALETTE.textSecondary,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '8px',
-            flexWrap: 'wrap'
-          }}
-        >
-          <span>
-            Último artefacto exportado:{' '}
-            <strong className="saare-mono" style={{ color: GOV_PALETTE.textPrimary }}>
-              {lastArtifact.filename}
-            </strong>{' '}
-            · Estado: <strong>{lastArtifact.documentState}</strong> · HITL:{' '}
-            <strong>{lastArtifact.hitlStatus}</strong>
-          </span>
-          <span className="saare-mono" style={{ color: GOV_PALETTE.textMuted, fontSize: '0.7rem' }}>
+        <section aria-label="Último artefacto exportado" style={cardStyle}>
+          <span style={labelStyle}>Último artefacto generado</span>
+          <div style={{ fontSize: '0.78rem', color: GOV_PALETTE.textPrimary, fontWeight: '700' }}>
+            {lastArtifact.title}{' '}
+            <span className="saare-mono" style={{ fontWeight: '500', color: GOV_PALETTE.textSecondary }}>
+              ({lastArtifact.filename})
+            </span>
+          </div>
+          <div className="saare-mono" style={{ fontSize: '0.7rem', color: GOV_PALETTE.textSecondary }}>
+            Estado: {lastArtifact.documentState} · HITL: {lastArtifact.hitlStatus} ·{' '}
             {lastArtifact.generatedAt}
-          </span>
-        </div>
+          </div>
+        </section>
       )}
 
-      <section aria-label="Alineación CCN-STIC 863" style={cardStyle}>
+      <section aria-label="Gestión de reglas DLP del tenant" style={cardStyle}>
         <div
           style={{
             display: 'flex',
@@ -992,12 +825,279 @@ export default function GovernanceView({
             flexWrap: 'wrap'
           }}
         >
-          <span style={labelStyle}>Guía de alineación · 5 categorías CCN-STIC 863</span>
-          <span style={{ fontSize: '0.7rem', color: GOV_PALETTE.textSecondary }}>
-            Soporte técnico en consola + verificación documental del consultor
-          </span>
+          <span style={labelStyle}>Reglas DLP y políticas de tenant ({tenantLabel})</span>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              disabled={!canManageRules || isRulesLoading}
+              onClick={() => onToggleTenantRules && onToggleTenantRules(!tenantRulesEnabled)}
+              style={{
+                padding: '6px 11px',
+                borderRadius: '6px',
+                border: `1px solid ${GOV_PALETTE.border}`,
+                background: GOV_PALETTE.secondaryBtnBg,
+                color: GOV_PALETTE.secondaryBtnText,
+                fontSize: '0.72rem',
+                fontWeight: '700',
+                cursor: !canManageRules || isRulesLoading ? 'not-allowed' : 'pointer',
+                opacity: !canManageRules || isRulesLoading ? 0.55 : 1
+              }}
+            >
+              {tenantRulesEnabled ? 'Desactivar reglas' : 'Activar reglas'}
+            </button>
+            {typeof onApplyIso42001 === 'function' && (
+              <button
+                type="button"
+                disabled={!canManageRules || isRulesLoading}
+                onClick={onApplyIso42001}
+                style={{
+                  padding: '6px 11px',
+                  borderRadius: '6px',
+                  border: `1px solid ${GOV_PALETTE.charcoal}`,
+                  background: GOV_PALETTE.primaryBtnBg,
+                  color: GOV_PALETTE.primaryBtnText,
+                  fontSize: '0.72rem',
+                  fontWeight: '700',
+                  cursor: !canManageRules || isRulesLoading ? 'not-allowed' : 'pointer',
+                  opacity: !canManageRules || isRulesLoading ? 0.55 : 1
+                }}
+              >
+                Aplicar base ISO 42001
+              </button>
+            )}
+          </div>
         </div>
 
+        <form
+          onSubmit={handleRuleSubmit}
+          style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}
+        >
+          <input
+            type="text"
+            value={activeRuleForm.name || ''}
+            onChange={(e) =>
+              updateRuleForm((prev) => ({ ...(prev || {}), name: e.target.value }))
+            }
+            placeholder="Nombre de la regla"
+            aria-label="Nombre de la regla DLP"
+            style={{
+              flex: '1 1 180px',
+              padding: '7px 10px',
+              borderRadius: '6px',
+              border: `1px solid ${GOV_PALETTE.border}`,
+              background: GOV_PALETTE.insetBg,
+              color: GOV_PALETTE.textPrimary,
+              fontSize: '0.75rem'
+            }}
+          />
+          <input
+            type="text"
+            value={activeRuleForm.pattern || ''}
+            onChange={(e) =>
+              updateRuleForm((prev) => ({ ...(prev || {}), pattern: e.target.value }))
+            }
+            placeholder="Expresión regular (ej. \\b\\d{8}[A-Z]\\b)"
+            aria-label="Expresión regular de la regla DLP"
+            style={{
+              flex: '2 1 240px',
+              padding: '7px 10px',
+              borderRadius: '6px',
+              border: `1px solid ${GOV_PALETTE.border}`,
+              background: GOV_PALETTE.insetBg,
+              color: GOV_PALETTE.textPrimary,
+              fontSize: '0.75rem',
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
+            }}
+          />
+          <button
+            type="submit"
+            disabled={!canManageRules || isRulesLoading}
+            style={{
+              padding: '7px 12px',
+              borderRadius: '6px',
+              border: `1px solid ${GOV_PALETTE.charcoal}`,
+              background: GOV_PALETTE.primaryBtnBg,
+              color: GOV_PALETTE.primaryBtnText,
+              fontSize: '0.72rem',
+              fontWeight: '700',
+              cursor: !canManageRules || isRulesLoading ? 'not-allowed' : 'pointer',
+              opacity: !canManageRules || isRulesLoading ? 0.55 : 1
+            }}
+          >
+            {isRulesLoading ? 'Guardando...' : 'Guardar regla'}
+          </button>
+        </form>
+
+        {rulesList.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
+            {rulesList.map((rule, idx) => {
+              const ruleId = rule.id || `rule-${idx}`;
+              return (
+                <div
+                  key={ruleId}
+                  style={{
+                    background: GOV_PALETTE.insetBg,
+                    border: `1px solid ${GOV_PALETTE.border}`,
+                    borderRadius: '6px',
+                    padding: '8px 10px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '8px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.75rem', fontWeight: '700', color: GOV_PALETTE.textPrimary }}>
+                      {rule.name || ruleId}
+                    </div>
+                    <div
+                      className="saare-mono"
+                      style={{ fontSize: '0.7rem', color: GOV_PALETTE.textSecondary, wordBreak: 'break-all' }}
+                    >
+                      {rule.pattern}
+                    </div>
+                  </div>
+                  {typeof onRemoveCustomRule === 'function' && (
+                    <button
+                      type="button"
+                      disabled={!canManageRules || isRulesLoading}
+                      onClick={() => onRemoveCustomRule(ruleId)}
+                      style={{
+                        padding: '5px 9px',
+                        borderRadius: '5px',
+                        border: `1px solid ${GOV_PALETTE.denyBorder}`,
+                        background: GOV_PALETTE.denyBg,
+                        color: GOV_PALETTE.denyText,
+                        fontSize: '0.68rem',
+                        fontWeight: '700',
+                        cursor: !canManageRules || isRulesLoading ? 'not-allowed' : 'pointer'
+                      }}
+                    >
+                      Eliminar
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section aria-label="Artefactos y expedientes de gobernanza" style={cardStyle}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <span style={labelStyle}>Expedientes y exportación de gobernanza</span>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {typeof onOpenFriaModal === 'function' && (
+              <button
+                type="button"
+                onClick={onOpenFriaModal}
+                style={{
+                  padding: '6px 11px',
+                  borderRadius: '6px',
+                  border: `1px solid ${GOV_PALETTE.border}`,
+                  background: GOV_PALETTE.secondaryBtnBg,
+                  color: GOV_PALETTE.secondaryBtnText,
+                  fontSize: '0.72rem',
+                  fontWeight: '700',
+                  cursor: 'pointer'
+                }}
+              >
+                Abrir asistente FRIA
+              </button>
+            )}
+            {typeof onOpenSubsidiesHub === 'function' && (
+              <button
+                type="button"
+                onClick={onOpenSubsidiesHub}
+                style={{
+                  padding: '6px 11px',
+                  borderRadius: '6px',
+                  border: `1px solid ${GOV_PALETTE.border}`,
+                  background: GOV_PALETTE.secondaryBtnBg,
+                  color: GOV_PALETTE.secondaryBtnText,
+                  fontSize: '0.72rem',
+                  fontWeight: '700',
+                  cursor: 'pointer'
+                }}
+              >
+                Hub de subvenciones
+              </button>
+            )}
+            {SoaCompilerSlot}
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+            gap: '10px'
+          }}
+        >
+          {GOVERNANCE_ITEMS.map((item) => {
+            const allowed = item.permission ? can(item.permission) : true;
+            const isBusy = busyKey === item.key;
+            return (
+              <div
+                key={item.key}
+                style={{
+                  background: GOV_PALETTE.insetBg,
+                  border: `1px solid ${GOV_PALETTE.border}`,
+                  borderRadius: '8px',
+                  padding: '12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: '10px'
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <span className="saare-mono" style={{ fontSize: '0.66rem', color: GOV_PALETTE.textMuted }}>
+                    {item.ccnTag} · {item.documentState}
+                  </span>
+                  <h4 style={{ margin: 0, fontSize: '0.82rem', fontWeight: '700', color: GOV_PALETTE.textPrimary }}>
+                    {item.title}
+                  </h4>
+                  <p style={{ margin: 0, fontSize: '0.72rem', color: GOV_PALETTE.textSecondary, lineHeight: 1.4 }}>
+                    {item.description}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={Boolean(busyKey) || !allowed}
+                  onClick={() => executeGovernanceItem(item)}
+                  style={{
+                    padding: '7px 11px',
+                    borderRadius: '6px',
+                    border: `1px solid ${GOV_PALETTE.charcoal}`,
+                    background: GOV_PALETTE.primaryBtnBg,
+                    color: GOV_PALETTE.primaryBtnText,
+                    fontSize: '0.72rem',
+                    fontWeight: '700',
+                    cursor: Boolean(busyKey) || !allowed ? 'not-allowed' : 'pointer',
+                    opacity: Boolean(busyKey) || !allowed ? 0.5 : 1
+                  }}
+                >
+                  {isBusy ? 'Exportando...' : 'Generar y exportar'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section aria-label="Marco de referencia CCN-STIC 863" style={cardStyle}>
+        <span style={labelStyle}>Referencia de controles CCN-STIC 863</span>
         <div
           style={{
             display: 'grid',
@@ -1011,212 +1111,28 @@ export default function GovernanceView({
               style={{
                 background: GOV_PALETTE.insetBg,
                 border: `1px solid ${GOV_PALETTE.border}`,
-                borderRadius: '8px',
-                padding: '10px 12px',
+                borderRadius: '6px',
+                padding: '10px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '4px',
-                fontSize: '0.72rem'
+                gap: '4px'
               }}
             >
-              <div style={{ fontWeight: '800', color: GOV_PALETTE.textPrimary }}>
+              <strong style={{ fontSize: '0.74rem', color: GOV_PALETTE.textPrimary }}>
                 {block.title}
-              </div>
-              <div
-                className="saare-mono"
-                style={{ fontSize: '0.67rem', color: GOV_PALETTE.textMuted }}
-              >
+              </strong>
+              <span className="saare-mono" style={{ fontSize: '0.66rem', color: GOV_PALETTE.textMuted }}>
                 {block.codes}
-              </div>
-              <div style={{ color: GOV_PALETTE.textSecondary, lineHeight: 1.35 }}>
-                <strong style={{ color: GOV_PALETTE.textPrimary }}>S.A.A.R.E.:</strong>{' '}
+              </span>
+              <span style={{ fontSize: '0.7rem', color: GOV_PALETTE.textSecondary }}>
                 {block.saareCoverage}
-              </div>
-              <div style={{ color: GOV_PALETTE.textSecondary, lineHeight: 1.35 }}>
-                <strong style={{ color: GOV_PALETTE.textPrimary }}>Consultor:</strong>{' '}
+              </span>
+              <span style={{ fontSize: '0.68rem', color: GOV_PALETTE.textMuted }}>
                 {block.consultorTask}
-              </div>
+              </span>
             </div>
           ))}
         </div>
-      </section>
-
-      <section style={cardStyle}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '8px',
-            flexWrap: 'wrap'
-          }}
-        >
-          <span style={labelStyle}>Documentación GRC, evaluaciones y subvenciones</span>
-          <span style={{ fontSize: '0.72rem', color: GOV_PALETTE.textSecondary }}>
-            Tenant activo: <strong style={{ color: GOV_PALETTE.textPrimary }}>{tenantLabel}</strong>
-          </span>
-        </div>
-
-        <p
-          style={{
-            margin: 0,
-            fontSize: '0.76rem',
-            color: GOV_PALETTE.textSecondary,
-            lineHeight: 1.45
-          }}
-        >
-          Los artefactos generados desde la consola se clasifican por estado documental (
-          <strong>{DOCUMENT_LIFECYCLE.DRAFT}</strong>, <strong>{DOCUMENT_LIFECYCLE.REVIEWED}</strong>{' '}
-          o <strong>{DOCUMENT_LIFECYCLE.APPROVED}</strong>). Una plantilla, evaluación interna o
-          informe técnico no equivale a una certificación acreditada por organismo externo.
-        </p>
-
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {typeof onOpenFriaModal === 'function' && (
-            <button
-              type="button"
-              onClick={onOpenFriaModal}
-              style={{
-                padding: '7px 12px',
-                borderRadius: '6px',
-                background: GOV_PALETTE.secondaryBtnBg,
-                color: GOV_PALETTE.textPrimary,
-                border: `1px solid ${GOV_PALETTE.border}`,
-                fontSize: '0.73rem',
-                fontWeight: '700',
-                cursor: 'pointer'
-              }}
-            >
-              Asistente FRIA (Art. 27)
-            </button>
-          )}
-
-          {typeof onOpenSubsidiesHub === 'function' && (
-            <button
-              type="button"
-              onClick={onOpenSubsidiesHub}
-              style={{
-                padding: '7px 12px',
-                borderRadius: '6px',
-                background: GOV_PALETTE.mutedBg,
-                color: GOV_PALETTE.textPrimary,
-                border: `1px solid ${GOV_PALETTE.border}`,
-                fontSize: '0.73rem',
-                fontWeight: '700',
-                cursor: 'pointer'
-              }}
-            >
-              Hub de Subvenciones
-            </button>
-          )}
-
-          {SoaCompilerSlot}
-        </div>
-      </section>
-
-      <section
-        aria-label="Operaciones de cumplimiento y documentación"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-          gap: '12px'
-        }}
-      >
-        {GOVERNANCE_ITEMS.map((item) => {
-          const allowed = can(item.permission);
-          const isBusy = busyKey === item.key;
-
-          return (
-            <article
-              key={item.key}
-              style={{
-                background: GOV_PALETTE.cardBg,
-                border: `1px solid ${GOV_PALETTE.border}`,
-                borderRadius: '10px',
-                padding: '14px',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: '12px',
-                minWidth: 0
-              }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-start',
-                    gap: '8px',
-                    flexWrap: 'wrap'
-                  }}
-                >
-                  <strong style={{ fontSize: '0.84rem', color: GOV_PALETTE.textPrimary }}>
-                    {item.title}
-                  </strong>
-                  <span
-                    style={{
-                      fontSize: '0.66rem',
-                      fontWeight: '800',
-                      padding: '2px 8px',
-                      borderRadius: '999px',
-                      background: GOV_PALETTE.mutedBg,
-                      color: GOV_PALETTE.textPrimary,
-                      border: `1px solid ${GOV_PALETTE.border}`,
-                      whiteSpace: 'nowrap'
-                    }}
-                  >
-                    {item.documentState}
-                  </span>
-                </div>
-
-                <div
-                  className="saare-mono"
-                  style={{ fontSize: '0.68rem', color: GOV_PALETTE.textMuted }}
-                >
-                  {item.ccnTag}
-                </div>
-
-                <div style={{ fontSize: '0.7rem', color: GOV_PALETTE.textSecondary }}>
-                  Alcance: {item.scope}
-                </div>
-
-                <p
-                  style={{
-                    margin: 0,
-                    fontSize: '0.75rem',
-                    color: GOV_PALETTE.textSecondary,
-                    lineHeight: 1.45
-                  }}
-                >
-                  {item.description}
-                </p>
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  disabled={Boolean(busyKey) || !allowed}
-                  onClick={() => executeGovernanceItem(item)}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    background: allowed ? GOV_PALETTE.primaryBtnBg : GOV_PALETTE.mutedBg,
-                    color: allowed ? GOV_PALETTE.primaryBtnText : GOV_PALETTE.textMuted,
-                    border: `1px solid ${allowed ? GOV_PALETTE.charcoal : GOV_PALETTE.border}`,
-                    fontSize: '0.74rem',
-                    fontWeight: '800',
-                    cursor: busyKey ? 'wait' : allowed ? 'pointer' : 'not-allowed',
-                    opacity: busyKey && !isBusy ? 0.65 : 1,
-                    whiteSpace: 'nowrap'
-                  }}
-                >
-                  {isBusy ? 'Generando...' : 'Generar y exportar'}
-                </button>
-              </div>
-            </article>
-          );
-        })}
       </section>
     </div>
   );

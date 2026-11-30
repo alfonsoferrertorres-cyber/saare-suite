@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { apiService, saareFetch } from '../services/apiService';
+import { apiService, saareFetch, sanitizeTenantCode, isValidTenantCode } from '../services/apiService';
 import { useConsole } from '../context/ConsoleContext';
 import {
   CONSOLE_ACTIONS,
@@ -66,18 +66,20 @@ export default function GovernanceToolbar({
     };
   }, []);
 
-  const resolveActiveTenant = () =>
-    String(
+  const resolveActiveTenant = () => {
+    const raw =
       tenantId ||
-        contextTenantId ||
-        (typeof apiService.getCurrentUser === 'function'
-          ? apiService.getCurrentUser()?.tenantId
-          : '') ||
-        ''
-    ).trim();
+      contextTenantId ||
+      (typeof apiService.getCurrentUser === 'function'
+        ? apiService.getCurrentUser()?.tenantId
+        : '') ||
+      '';
+    return isValidTenantCode(raw) ? sanitizeTenantCode(raw) : '';
+  };
 
-  const tenantLabel = resolveActiveTenant() || 'Sin asignar';
-  const fileSlug = resolveActiveTenant() || 'CONTEXTO';
+  const activeTenantClean = resolveActiveTenant();
+  const tenantLabel = activeTenantClean || 'Sin asignar';
+  const fileSlug = (activeTenantClean || 'CONTEXTO').toLowerCase();
 
   const setLog = (msg, tone = 'info') => {
     setStatus(msg);

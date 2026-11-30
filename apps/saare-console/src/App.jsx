@@ -236,7 +236,13 @@ const readStoredProtocolCommands = (tenant = '') => {
 };
 
 const getApiEndpoint = (path = '') => {
-  const baseUrl = String(SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es')
+  const envUrl =
+    typeof import.meta !== 'undefined'
+      ? import.meta.env?.VITE_CONTROL_PLANE_URL || import.meta.env?.VITE_API_URL
+      : '';
+  const baseUrl = String(
+    envUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es'
+  )
     .trim()
     .replace(/\/+$/, '');
   const cleanBase = baseUrl
@@ -249,7 +255,7 @@ const getApiEndpoint = (path = '') => {
 
 const isSafeRedirectUrl = (url = '') => {
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(String(url || '').trim());
     return parsed.protocol === 'https:';
   } catch {
     return false;
@@ -1057,6 +1063,7 @@ function SaareConsoleInner() {
   };
 
   const mapEvidences = useCallback((remoteEvidences, activeTenantId) => {
+    if (!activeTenantId) return [];
     const rawList = Array.isArray(remoteEvidences)
       ? remoteEvidences
       : remoteEvidences?.evidences || remoteEvidences?.traces || [];
@@ -1072,7 +1079,7 @@ function SaareConsoleInner() {
         )
           ? sanitizeTenantCode(item.tenantId || item.tenant || raw.tenant_id || raw.tenant)
           : '';
-        return !activeTenantId || itemTenant === activeTenantId;
+        return itemTenant === activeTenantId;
       })
       .map((item, idx) => {
         const raw = item.raw && typeof item.raw === 'object' ? item.raw : item;

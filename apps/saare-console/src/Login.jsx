@@ -6,7 +6,7 @@ import { SAARE_CONFIG } from './config/saareState';
 const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
 
 const setDualStorage = (key, value) => {
-  if (!key) return;
+  if (!key || typeof window === 'undefined') return;
   try {
     if (value) {
       window.localStorage?.setItem(key, value);
@@ -21,7 +21,7 @@ const setDualStorage = (key, value) => {
 };
 
 const getDualStorage = (key) => {
-  if (!key) return '';
+  if (!key || typeof window === 'undefined') return '';
   try {
     return window.sessionStorage?.getItem(key) || window.localStorage?.getItem(key) || '';
   } catch {
@@ -49,7 +49,10 @@ const normalizeTenant = (value = '') =>
         .slice(0, 32);
 
 function resolveControlPlaneRoot() {
-  const envUrl = typeof import.meta !== 'undefined' ? import.meta.env?.VITE_API_URL : '';
+  const envUrl =
+    typeof import.meta !== 'undefined'
+      ? import.meta.env?.VITE_CONTROL_PLANE_URL || import.meta.env?.VITE_API_URL
+      : '';
   return String(
     envUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es'
   )
@@ -75,7 +78,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
 
   const persistSession = ({ token, userEmail, userRole, tenantDomain, planId, apiKey }) => {
     const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
-    const cleanTenant = normalizeTenant(tenantDomain);
+    const cleanTenant = isValidTenantCode(tenantDomain) ? normalizeTenant(tenantDomain) : '';
 
     setDualStorage(LOGGED_OUT_FLAG_KEY, '');
 
@@ -88,7 +91,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
     }
     if (userEmail) setDualStorage('saare_user_email', String(userEmail).trim().toLowerCase());
     if (userRole) setDualStorage('saare_user_role', String(userRole).trim());
-    if (cleanTenant && (typeof isValidTenantCode !== 'function' || isValidTenantCode(cleanTenant))) {
+    if (cleanTenant) {
       setDualStorage('saare_tenant_domain', cleanTenant);
       setDualStorage('saare_tenant', cleanTenant);
       if (typeof api.setTenant === 'function') {
@@ -108,7 +111,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanTenant = normalizeTenant(tenant);
+    const cleanTenant = isValidTenantCode(tenant) ? normalizeTenant(tenant) : '';
 
     if (!cleanEmail || !password) {
       setErrorMsg('Introduzca su correo corporativo y contraseña.');
@@ -117,7 +120,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
 
     if (authMode === 'SANDBOX') {
       if (!cleanTenant) {
-        setErrorMsg('Indique el identificador o nombre del tenant para aprovisionar el entorno.');
+        setErrorMsg('Indique un identificador de tenant válido (mínimo 2 caracteres, sin @).');
         return;
       }
       if (password.trim().length < 6) {
@@ -155,7 +158,9 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
           );
         }
 
-        const provisionedTenant = normalizeTenant(data.user?.tenantId || cleanTenant);
+        const provisionedTenant = isValidTenantCode(data.user?.tenantId)
+          ? normalizeTenant(data.user.tenantId)
+          : cleanTenant;
         const provisionedRole = data.user?.role || 'CISO_ADMIN';
 
         persistSession({
@@ -190,7 +195,9 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
       }
 
       const verifiedEmail = authResponse?.user?.email || cleanEmail;
-      const verifiedTenant = normalizeTenant(authResponse?.user?.tenantId || cleanTenant);
+      const verifiedTenant = isValidTenantCode(authResponse?.user?.tenantId)
+        ? normalizeTenant(authResponse.user.tenantId)
+        : cleanTenant;
       const verifiedRole = authResponse?.user?.role || role;
       const verifiedPlan = authResponse?.user?.planId || selectedPlan;
 

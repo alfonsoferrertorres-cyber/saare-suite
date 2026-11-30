@@ -26,6 +26,20 @@ const OVERVIEW_PALETTE = {
   denyBorder: '#B88984'
 };
 
+function computeTraceCounts(list = []) {
+  const traces = Array.isArray(list) ? list : [];
+  const total = traces.length;
+  const denied = traces.filter(
+    (t) => t?.verdict === 'DENY' || t?.verdict === 'RECHAZADO' || t?.decision === 'DENY'
+  ).length;
+  const allowed = Math.max(0, total - denied);
+  const pendingConsolidation = traces.filter(
+    (t) => !t?.batchId && t?.tsaStatus !== 'TSA_VERIFIED' && Number(t?.anchored || 0) === 0
+  ).length;
+
+  return { total, allowed, denied, pendingConsolidation };
+}
+
 export default function OverviewView({
   evidences = [],
   billingInfo = null,
@@ -66,20 +80,13 @@ export default function OverviewView({
       const itemTenant = sanitizeTenantCode(
         item?.tenant || item?.tenantId || item?.tenant_id || ''
       );
-      return !itemTenant || itemTenant === cleanTenant;
+      return itemTenant === cleanTenant;
     });
   }, [evidences, cleanTenant]);
 
   const loadOverviewMetrics = useCallback(async () => {
     const matchingEvidences = getScopedEvidences();
-    const fallbackTotal = matchingEvidences.length;
-    const fallbackDenied = matchingEvidences.filter(
-      (t) => t?.verdict === 'DENY' || t?.verdict === 'RECHAZADO' || t?.decision === 'DENY'
-    ).length;
-    const fallbackAllowed = Math.max(0, fallbackTotal - fallbackDenied);
-    const fallbackPending = matchingEvidences.filter(
-      (t) => !t?.batchId && t?.tsaStatus !== 'TSA_VERIFIED' && Number(t?.anchored || 0) === 0
-    ).length;
+    const fallbackCounts = computeTraceCounts(matchingEvidences);
 
     if (!cleanTenant) {
       setKpis({
@@ -94,10 +101,10 @@ export default function OverviewView({
     setLoadingKpis(true);
     try {
       const [kpiRes, traces] = await Promise.all([
-        typeof apiService.getKpis === 'function'
+        typeof apiService?.getKpis === 'function'
           ? apiService.getKpis(undefined, undefined, cleanTenant)
           : Promise.resolve(null),
-        typeof apiService.getTelemetryTraces === 'function'
+        typeof apiService?.getTelemetryTraces === 'function'
           ? apiService.getTelemetryTraces({ tenant: cleanTenant, limit: 100 })
           : Promise.resolve([])
       ]);
@@ -107,47 +114,48 @@ export default function OverviewView({
             const itemTenant = sanitizeTenantCode(
               item?.tenant || item?.tenantId || item?.tenant_id || ''
             );
-            return !itemTenant || itemTenant === cleanTenant;
+            return itemTenant === cleanTenant;
           })
         : [];
 
       const sourceTraces = remoteList.length > 0 ? remoteList : matchingEvidences;
+      const traceCounts = computeTraceCounts(sourceTraces);
 
-      const pendingCount = sourceTraces.filter(
-        (t) => !t?.batchId && t?.tsaStatus !== 'TSA_VERIFIED' && Number(t?.anchored || 0) === 0
-      ).length;
+      const hasValidKpi =
+        kpiRes &&
+        !kpiRes.unauthorized &&
+        Number.isFinite(Number(kpiRes.totalInterceptions)) &&
+        (Number(kpiRes.totalInterceptions) > 0 || traceCounts.total === 0);
 
-      const srcTotal = sourceTraces.length;
-      const srcDenied = sourceTraces.filter(
-        (t) => t?.verdict === 'DENY' || t?.verdict === 'RECHAZADO' || t?.decision === 'DENY'
-      ).length;
-      const srcAllowed = Math.max(0, srcTotal - srcDenied);
-
-      const resolvedTotal =
-        kpiRes && !kpiRes.unauthorized && Number.isFinite(Number(kpiRes.totalInterceptions))
-          ? Math.max(Number(kpiRes.totalInterceptions), srcTotal)
-          : srcTotal;
-      const resolvedDenied =
-        kpiRes && !kpiRes.unauthorized && Number.isFinite(Number(kpiRes.deniedActions))
-          ? Math.max(Number(kpiRes.deniedActions), srcDenied)
-          : srcDenied;
-      const resolvedAllowed =
-        kpiRes && !kpiRes.unauthorized && Number.isFinite(Number(kpiRes.allowedActions))
-          ? Math.max(Number(kpiRes.allowedActions), srcAllowed)
+      if (hasValidKpi) {
+        const resolvedTotal = Math.max(0, Number(kpiRes.totalInterceptions));
+        const resolvedDenied = Number.isFinite(Number(kpiRes.deniedActions))
+          ? Math.max(0, Math.min(resolvedTotal, Number(kpiRes.deniedActions)))
+          : traceCounts.denied;
+        const resolvedAllowed = Number.isFinite(Number(kpiRes.allowedActions))
+          ? Math.max(0, Math.min(resolvedTotal - resolvedDenied, Number(kpiRes.allowedActions)))
           : Math.max(0, resolvedTotal - resolvedDenied);
 
-      setKpis({
-        totalInterceptions: resolvedTotal,
-        allowedActions: resolvedAllowed,
-        deniedActions: resolvedDenied,
-        pendingConsolidation: pendingCount
-      });
+        setKpis({
+          totalInterceptions: resolvedTotal,
+          allowedActions: resolvedAllowed,
+          deniedActions: resolvedDenied,
+          pendingConsolidation: traceCounts.pendingConsolidation
+        });
+      } else {
+        setKpis({
+          totalInterceptions: traceCounts.total,
+          allowedActions: traceCounts.allowed,
+          deniedActions: traceCounts.denied,
+          pendingConsolidation: traceCounts.pendingConsolidation
+        });
+      }
     } catch {
       setKpis({
-        totalInterceptions: fallbackTotal,
-        allowedActions: fallbackAllowed,
-        deniedActions: fallbackDenied,
-        pendingConsolidation: fallbackPending
+        totalInterceptions: fallbackCounts.total,
+        allowedActions: fallbackCounts.allowed,
+        deniedActions: fallbackCounts.denied,
+        pendingConsolidation: fallbackCounts.pendingConsolidation
       });
     } finally {
       setLoadingKpis(false);

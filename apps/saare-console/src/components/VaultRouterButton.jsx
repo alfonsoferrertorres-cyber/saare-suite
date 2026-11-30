@@ -1,27 +1,70 @@
 import React, { useState } from 'react';
 import { API_HOST } from '../utils/api';
 
+const PRESET_VAULTS = [
+  { label: 'Bóveda Producción (D1 Cloudflare)', url: 'https://api.saare.es' },
+  { label: 'Nodo Local L7 (Zero Trust - 8080)', url: 'http://127.0.0.1:8080' },
+  {
+    label: 'Bóveda Worker Directo (control-plane)',
+    url: 'https://control-plane.alfonsoferrertorres.workers.dev'
+  },
+  { label: 'Bóveda Dev Emulator (D1 Local)', url: 'http://127.0.0.1:3001' }
+];
+
 function isValidVaultUrl(rawUrl) {
   try {
     const parsed = new URL(String(rawUrl || '').trim());
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol === 'http:') {
+      const host = parsed.hostname.toLowerCase();
+      return host === '127.0.0.1' || host === 'localhost';
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
+function readOverrideVaultHost() {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (
+      window.sessionStorage?.getItem('saare_override_vault_host') ||
+      window.localStorage?.getItem('saare_override_vault_host') ||
+      ''
+    );
+  } catch {
+    return '';
+  }
+}
+
+function writeOverrideVaultHost(value) {
+  if (typeof window === 'undefined') return;
+  try {
+    const clean = String(value || '').trim();
+    if (clean) {
+      window.localStorage?.setItem('saare_override_vault_host', clean);
+      window.sessionStorage?.setItem('saare_override_vault_host', clean);
+    } else {
+      window.localStorage?.removeItem('saare_override_vault_host');
+      window.sessionStorage?.removeItem('saare_override_vault_host');
+    }
+  } catch {
+    // Ignorar restricciones de almacenamiento
+  }
+}
+
 export default function VaultRouterButton({ onVaultTargetChange }) {
   const getDefaultHost = () => {
-    const saved = localStorage.getItem('saare_override_vault_host');
+    const saved = readOverrideVaultHost();
     if (saved && isValidVaultUrl(saved)) {
       return saved.replace(/\/+$/, '');
     }
-    return (
-      import.meta.env?.VITE_CONTROL_PLANE_URL ||
-      import.meta.env?.VITE_API_URL ||
-      API_HOST ||
-      'https://api.saare.es'
-    ).replace(/\/+$/, '');
+    const envUrl =
+      typeof import.meta !== 'undefined'
+        ? import.meta.env?.VITE_CONTROL_PLANE_URL || import.meta.env?.VITE_API_URL
+        : '';
+    return String(envUrl || API_HOST || 'https://api.saare.es').replace(/\/+$/, '');
   };
 
   const [currentVaultHost, setCurrentVaultHost] = useState(getDefaultHost);
@@ -29,22 +72,15 @@ export default function VaultRouterButton({ onVaultTargetChange }) {
   const [customHost, setCustomHost] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  const PRESET_VAULTS = [
-    { label: 'Bóveda Producción (D1 Cloudflare)', url: 'https://api.saare.es' },
-    { label: 'Nodo Local L7 (Zero Trust - 8080)', url: 'http://127.0.0.1:8080' },
-    { label: 'Bóveda Worker Directo (control-plane)', url: 'https://control-plane.alfonsoferrertorres.workers.dev' },
-    { label: 'Bóveda Dev Emulator (D1 Local)', url: 'http://127.0.0.1:3001' }
-  ];
-
   const handleSelectVault = (targetUrl) => {
     const cleanUrl = String(targetUrl || '').trim().replace(/\/+$/, '');
     if (!isValidVaultUrl(cleanUrl)) {
-      setErrorMsg('Introduce una URL válida con esquema http:// o https://');
+      setErrorMsg('Usa https:// o http:// en 127.0.0.1 / localhost.');
       return;
     }
 
     setErrorMsg('');
-    localStorage.setItem('saare_override_vault_host', cleanUrl);
+    writeOverrideVaultHost(cleanUrl);
     setCurrentVaultHost(cleanUrl);
     setIsOpen(false);
 
@@ -52,14 +88,23 @@ export default function VaultRouterButton({ onVaultTargetChange }) {
       onVaultTargetChange(cleanUrl);
     }
 
-    window.location.reload();
+    if (typeof window !== 'undefined' && window.location?.reload) {
+      window.location.reload();
+    }
   };
 
   const handleResetDefault = () => {
     setErrorMsg('');
-    localStorage.removeItem('saare_override_vault_host');
+    writeOverrideVaultHost('');
+    const fallback = getDefaultHost();
+    setCurrentVaultHost(fallback);
     setIsOpen(false);
-    window.location.reload();
+    if (typeof onVaultTargetChange === 'function') {
+      onVaultTargetChange(fallback);
+    }
+    if (typeof window !== 'undefined' && window.location?.reload) {
+      window.location.reload();
+    }
   };
 
   return (
