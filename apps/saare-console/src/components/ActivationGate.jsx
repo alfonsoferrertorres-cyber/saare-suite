@@ -1,5 +1,4 @@
-// saare-console/src/components/ActivationGate.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import SAARE_CONFIG from '../config/saareState';
 
 export default function ActivationGate({
@@ -11,9 +10,10 @@ export default function ActivationGate({
 }) {
   const [email, setEmail] = useState(userEmail || '');
   const [tenant, setTenant] = useState(initialTenant || '');
-  const [role, setRole] = useState(initialRole || 'CISO_ADMIN');
+  const [role, setRole] = useState(initialRole || 'READ_ONLY');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
+  const timerRef = useRef(null);
 
   useEffect(() => {
     if (userEmail) setEmail(userEmail);
@@ -27,11 +27,17 @@ export default function ActivationGate({
     if (initialRole) setRole(initialRole);
   }, [initialRole]);
 
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
   const handleActivation = (e) => {
     e.preventDefault();
     const cleanEmail = email.trim().toLowerCase();
     const cleanTenant = tenant.trim().toUpperCase();
-    if (!acceptedTerms || !cleanEmail || !cleanTenant) return;
+    if (!acceptedTerms || !cleanEmail || !cleanTenant || loading) return;
 
     setLoading(true);
 
@@ -55,7 +61,7 @@ export default function ActivationGate({
       // Ignorar restricciones de almacenamiento en entornos aislados
     }
 
-    setTimeout(() => {
+    timerRef.current = setTimeout(() => {
       setLoading(false);
       if (typeof onActivate === 'function') {
         onActivate({
@@ -65,7 +71,7 @@ export default function ActivationGate({
           agnosticPayload: agnosticCommandPayload
         });
       }
-    }, 300);
+    }, 200);
   };
 
   const handleCancel = () => {
@@ -134,10 +140,11 @@ export default function ActivationGate({
                 onChange={(e) => setRole(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs font-mono text-emerald-400 font-bold focus:outline-none focus:border-sky-500"
               >
-                <option value="CISO_ADMIN">CISO ADMIN (L4)</option>
-                <option value="CISO_SECOPS_LEVEL_3">SECOPS (L3)</option>
-                <option value="DPO_GRC_LEVEL_2">DPO GRC (L2)</option>
+                <option value="READ_ONLY">READ ONLY</option>
                 <option value="BOARD_EXECUTIVE_LEVEL_1">EXECUTIVE (L1)</option>
+                <option value="DPO_GRC_LEVEL_2">DPO GRC (L2)</option>
+                <option value="CISO_SECOPS_LEVEL_3">SECOPS (L3)</option>
+                <option value="CISO_ADMIN">CISO ADMIN (L4)</option>
               </select>
             </div>
           </div>

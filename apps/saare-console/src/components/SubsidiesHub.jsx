@@ -1,12 +1,11 @@
-// saare-console/src/components/SubsidiesHub.jsx
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import * as CryptoModule from '../services/cryptoService';
-import { apiService, saareFetch } from '../services/apiService';
+import { saareFetch } from '../services/apiService';
 import { api } from '../utils/api';
 
 export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
   const currentUser = api?.getCurrentUser?.() || {};
-  const activeTenant = tenantId || currentUser.tenantId || '';
+  const activeTenant = String(tenantId || currentUser.tenantId || '').trim();
 
   const [verifying, setVerifying] = useState(false);
   const [verificationResult, setVerificationResult] = useState(null);
@@ -25,7 +24,7 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
   const showNotification = useCallback((message, type = 'info') => {
     if (timerRef.current) clearTimeout(timerRef.current);
     setNotification({ message, type });
-    timerRef.current = setTimeout(() => setNotification(null), 4000);
+    timerRef.current = setTimeout(() => setNotification(null), 4500);
   }, []);
 
   const handleVerifyForense = useCallback(async () => {
@@ -59,50 +58,63 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
     } catch (err) {
       setVerificationResult({
         isValid: false,
-        reason: `Error en verificación: ${err.message || 'Error desconocido'}`
+        reason: `Error en verificación: ${err?.message || 'Error desconocido'}`
       });
     } finally {
       setVerifying(false);
     }
   }, [currentEvidences]);
 
-  const handleExportPackage = useCallback(async (docType = 'ALL') => {
-    if (!activeTenant) {
-      showNotification('Selecciona o autentica un tenant válido antes de exportar.', 'info');
-      return;
-    }
+  const handleExportPackage = useCallback(
+    async (docType = 'ALL') => {
+      if (!activeTenant) {
+        showNotification('Selecciona o autentica un tenant válido antes de exportar.', 'info');
+        return;
+      }
 
-    setLoadingExport(true);
-    const complianceCode = `${activeTenant}-${selectedGrant}-${docType}-${Date.now()}`;
+      setLoadingExport(true);
+      const complianceCode = `${activeTenant}-${selectedGrant}-${docType}-${Date.now()}`;
 
-    try {
-      const res = typeof saareFetch === 'function'
-        ? await saareFetch('/subsidies/export-package', {
-            method: 'POST',
-            body: JSON.stringify({
-              tenantId: activeTenant,
-              grantType: selectedGrant,
-              documentType: docType,
-              complianceCode
-            })
+      try {
+        if (typeof saareFetch !== 'function') {
+          throw new Error('Cliente HTTP saareFetch no disponible.');
+        }
+
+        const res = await saareFetch('/api/v1/subsidies/export-package', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-saare-tenant': activeTenant
+          },
+          body: JSON.stringify({
+            tenantId: activeTenant,
+            grantType: selectedGrant,
+            documentType: docType,
+            complianceCode
           })
-        : null;
+        });
 
-      if (res && res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = res ? await res.json().catch(() => ({})) : {};
+        if (!res || !res.ok) {
+          throw new Error(data?.message || data?.error || `Error HTTP ${res?.status || 'red'}`);
+        }
+
+        if (data?.downloadUrl) {
+          window.open(data.downloadUrl, '_blank', 'noopener,noreferrer');
+        }
+
         showNotification(
           `Expediente [${selectedGrant} - ${docType}] generado para ${activeTenant}. Código: ${data.complianceCode || complianceCode}`,
           'success'
         );
-      } else {
-        showNotification('No se pudo completar la exportación en el servidor.', 'info');
+      } catch (err) {
+        showNotification(`Error al exportar expediente: ${err?.message || 'Error de red'}`, 'info');
+      } finally {
+        setLoadingExport(false);
       }
-    } catch (err) {
-      showNotification(`Error al exportar expediente: ${err.message || 'Error de red'}`, 'info');
-    } finally {
-      setLoadingExport(false);
-    }
-  }, [activeTenant, selectedGrant, showNotification]);
+    },
+    [activeTenant, selectedGrant, showNotification]
+  );
 
   return (
     <div style={{ background: '#0b0f19', border: '1px solid #1e293b', padding: '24px', borderRadius: '12px', color: '#fff', marginTop: '20px' }}>
@@ -114,16 +126,18 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
       </p>
 
       {notification && (
-        <div style={{
-          padding: '10px 14px',
-          borderRadius: '6px',
-          marginBottom: '16px',
-          fontSize: '0.8rem',
-          fontWeight: '700',
-          background: notification.type === 'success' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(56, 189, 248, 0.15)',
-          color: notification.type === 'success' ? '#34d399' : '#38bdf8',
-          border: `1px solid ${notification.type === 'success' ? '#059669' : '#0284c7'}`
-        }}>
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: '6px',
+            marginBottom: '16px',
+            fontSize: '0.8rem',
+            fontWeight: '700',
+            background: notification.type === 'success' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(56, 189, 248, 0.15)',
+            color: notification.type === 'success' ? '#34d399' : '#38bdf8',
+            border: `1px solid ${notification.type === 'success' ? '#059669' : '#0284c7'}`
+          }}
+        >
           {notification.message}
         </div>
       )}
@@ -147,20 +161,45 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
         <div style={{ background: '#020617', border: '1px solid #334155', padding: '16px', borderRadius: '8px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div>
-            <h4 style={{ margin: '0 0 8px 0', fontSize: '0.95rem', color: '#f8fafc', fontWeight: '800' }}>Verificador Forense</h4>
-            <p style={{ color: '#64748b', fontSize: '0.75rem', marginBottom: '12px' }}>Valida la integridad criptográfica de la evidencia activa del tenant.</p>
+            <h4 style={{ margin: '0 0 8px 0', fontSize: '0.95rem', color: '#f8fafc', fontWeight: '800' }}>
+              Verificador Forense
+            </h4>
+            <p style={{ color: '#64748b', fontSize: '0.75rem', marginBottom: '12px' }}>
+              Valida la integridad criptográfica de la evidencia activa del tenant.
+            </p>
           </div>
           <div>
             <button
               type="button"
               onClick={handleVerifyForense}
               disabled={verifying || !activeTenant}
-              style={{ width: '100%', background: '#2563eb', color: '#fff', border: 'none', padding: '10px 16px', borderRadius: '6px', cursor: verifying || !activeTenant ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '0.8rem', opacity: verifying || !activeTenant ? 0.6 : 1 }}
+              style={{
+                width: '100%',
+                background: '#2563eb',
+                color: '#fff',
+                border: 'none',
+                padding: '10px 16px',
+                borderRadius: '6px',
+                cursor: verifying || !activeTenant ? 'not-allowed' : 'pointer',
+                fontWeight: 'bold',
+                fontSize: '0.8rem',
+                opacity: verifying || !activeTenant ? 0.6 : 1
+              }}
             >
               {verifying ? 'Verificando...' : 'Verificar Validez'}
             </button>
             {verificationResult && (
-              <div style={{ marginTop: '10px', fontSize: '0.8rem', color: verificationResult.isValid ? '#4ade80' : '#f87171', padding: '8px', background: '#0b0f19', borderRadius: '4px', border: '1px solid #1e293b' }}>
+              <div
+                style={{
+                  marginTop: '10px',
+                  fontSize: '0.8rem',
+                  color: verificationResult.isValid ? '#4ade80' : '#f87171',
+                  padding: '8px',
+                  background: '#0b0f19',
+                  borderRadius: '4px',
+                  border: '1px solid #1e293b'
+                }}
+              >
                 {verificationResult.reason}
               </div>
             )}
@@ -168,8 +207,12 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
         </div>
 
         <div style={{ background: '#020617', border: '1px solid #334155', padding: '16px', borderRadius: '8px' }}>
-          <h4 style={{ margin: '0 0 8px 0', fontSize: '0.95rem', color: '#f8fafc', fontWeight: '800' }}>Exportación de Documentación</h4>
-          <p style={{ color: '#64748b', fontSize: '0.75rem', marginBottom: '12px' }}>Genera documentos individuales o el paquete completo del tenant.</p>
+          <h4 style={{ margin: '0 0 8px 0', fontSize: '0.95rem', color: '#f8fafc', fontWeight: '800' }}>
+            Exportación de Documentación
+          </h4>
+          <p style={{ color: '#64748b', fontSize: '0.75rem', marginBottom: '12px' }}>
+            Genera documentos individuales o el paquete completo del tenant.
+          </p>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '12px' }}>
             <button
@@ -210,7 +253,18 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
             type="button"
             onClick={() => handleExportPackage('ALL_ZIP')}
             disabled={loadingExport || !activeTenant}
-            style={{ width: '100%', background: '#059669', color: '#fff', border: 'none', padding: '10px', borderRadius: '6px', cursor: loadingExport || !activeTenant ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '0.8rem', opacity: loadingExport || !activeTenant ? 0.6 : 1 }}
+            style={{
+              width: '100%',
+              background: '#059669',
+              color: '#fff',
+              border: 'none',
+              padding: '10px',
+              borderRadius: '6px',
+              cursor: loadingExport || !activeTenant ? 'not-allowed' : 'pointer',
+              fontWeight: 'bold',
+              fontSize: '0.8rem',
+              opacity: loadingExport || !activeTenant ? 0.6 : 1
+            }}
           >
             {loadingExport ? 'Generando Archivo...' : 'Descargar Expediente Completo (.ZIP)'}
           </button>

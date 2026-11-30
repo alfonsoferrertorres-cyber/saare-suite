@@ -1,11 +1,10 @@
-// saare-console/src/components/MetricsDashboard.jsx
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { SAARE_CONFIG } from '../config/saareState';
 
 export const MetricsDashboard = ({ tenantId: propTenantId }) => {
   const { token, tenantId: authTenantId } = useAuth();
-  const activeTenantId = propTenantId || authTenantId || '';
+  const activeTenantId = String(propTenantId || authTenantId || '').trim();
 
   const [metrics, setMetrics] = useState({
     total_prompts: 0,
@@ -13,23 +12,30 @@ export const MetricsDashboard = ({ tenantId: propTenantId }) => {
     bloqueados_pii: 0
   });
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     let cancelled = false;
 
     const fetchMetrics = async () => {
       if (!activeTenantId) {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setMetrics({ total_prompts: 0, aprobados: 0, bloqueados_pii: 0 });
+          setErrorMsg('');
+          setLoading(false);
+        }
         return;
       }
 
       setLoading(true);
+      setErrorMsg('');
+
       try {
         const rawBase =
           SAARE_CONFIG?.API_BASE_URL ||
+          (typeof import.meta !== 'undefined' && import.meta.env?.VITE_CONTROL_PLANE_URL) ||
           (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ||
-          (typeof window !== 'undefined' && window.location?.origin) ||
-          '';
+          'https://api.saare.es';
 
         const baseUrl = String(rawBase)
           .trim()
@@ -46,19 +52,27 @@ export const MetricsDashboard = ({ tenantId: propTenantId }) => {
         }
 
         const response = await fetch(`${baseUrl}/v1/metrics/tenants`, { headers });
+        if (!response.ok) {
+          throw new Error(`Error HTTP ${response.status}`);
+        }
+
         const data = await response.json();
 
-        if (!cancelled && data?.success && Array.isArray(data.data)) {
-          const currentTenantMetric = data.data.find((t) => t.tenant_id === activeTenantId) || {
-            total_prompts: 0,
-            aprobados: 0,
-            bloqueados_pii: 0
-          };
-          setMetrics(currentTenantMetric);
+        if (!cancelled) {
+          if (data?.success && Array.isArray(data.data)) {
+            const currentTenantMetric = data.data.find((t) => t.tenant_id === activeTenantId) || {
+              total_prompts: 0,
+              aprobados: 0,
+              bloqueados_pii: 0
+            };
+            setMetrics(currentTenantMetric);
+          } else {
+            setMetrics({ total_prompts: 0, aprobados: 0, bloqueados_pii: 0 });
+          }
         }
       } catch (err) {
         if (!cancelled) {
-          console.error('[SAARE Console] Error cargando telemetría:', err);
+          setErrorMsg(err?.message || 'No se pudo sincronizar la telemetría del tenant.');
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -84,6 +98,12 @@ export const MetricsDashboard = ({ tenantId: propTenantId }) => {
         </span>
       </div>
 
+      {errorMsg && (
+        <div className="mb-4 p-3 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 text-xs font-mono">
+          {errorMsg}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-slate-800 p-5 rounded-lg border border-slate-700 shadow">
           <p className="text-sm text-slate-400 font-medium">Total Prompts Procesados</p>
@@ -103,3 +123,5 @@ export const MetricsDashboard = ({ tenantId: propTenantId }) => {
     </div>
   );
 };
+
+export default MetricsDashboard;

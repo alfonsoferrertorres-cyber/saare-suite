@@ -1,4 +1,3 @@
-// saare-console/src/components/GovernanceToolbar.jsx
 import React, { useState, useEffect, useRef } from 'react';
 import { apiService, saareFetch } from '../services/apiService';
 import { useConsole } from '../context/ConsoleContext';
@@ -45,7 +44,7 @@ export default function GovernanceToolbar({
   } = useConsole();
 
   const [status, setStatus] = useState('');
-  const [statusTone, setStatusTone] = useState('info'); // 'info' | 'success' | 'error'
+  const [statusTone, setStatusTone] = useState('info');
   const [localRulesEnabled, setLocalRulesEnabled] = useState(Boolean(rulesEnabled));
   const [busyAction, setBusyAction] = useState('');
   const [showSecondaryDocs, setShowSecondaryDocs] = useState(() =>
@@ -63,9 +62,7 @@ export default function GovernanceToolbar({
 
   useEffect(() => {
     return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-      }
+      if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
 
@@ -85,9 +82,7 @@ export default function GovernanceToolbar({
   const setLog = (msg, tone = 'info') => {
     setStatus(msg);
     setStatusTone(tone);
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-    }
+    if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       setStatus('');
       setStatusTone('info');
@@ -606,9 +601,7 @@ export default function GovernanceToolbar({
         </div>
       </div>
 
-      {/* Núcleo operativo B2B: Protección activa L7, Custodia y Credenciales */}
       <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'stretch' }}>
-        {/* Dominio 1: Operación y Políticas L7 */}
         <div style={groupBox}>
           <span style={groupLabel}>Protección Activa y Políticas L7</span>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -646,7 +639,6 @@ export default function GovernanceToolbar({
           </div>
         </div>
 
-        {/* Dominio 2: Evidencias y Custodia */}
         <div style={groupBox}>
           <span style={groupLabel}>Integridad y Cadena de Custodia</span>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -680,7 +672,6 @@ export default function GovernanceToolbar({
           </div>
         </div>
 
-        {/* Dominio 3: Credenciales */}
         <div style={groupBox}>
           <span style={groupLabel}>Credenciales de Auditoría</span>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -703,7 +694,6 @@ export default function GovernanceToolbar({
         </div>
       </div>
 
-      {/* Módulo complementario plegable: GRC, Informes Oficiales, Actas y Subvenciones */}
       {showSecondaryDocs && (
         <div
           style={{

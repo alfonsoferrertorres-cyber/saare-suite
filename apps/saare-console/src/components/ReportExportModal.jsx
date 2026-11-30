@@ -1,4 +1,3 @@
-// saare-console/src/components/ReportExportModal.jsx
 import React, { useState } from 'react';
 import { generatePdfFromElement } from '../services/pdfGeneratorService';
 
@@ -39,12 +38,15 @@ async function resolveEvidenceIntegrityHash(evidence = {}) {
 export default function ReportExportModal({ onClose, tenantId, evidences = [] }) {
   const [exportFormat, setExportFormat] = useState('JSON');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
   const [preparedSnapshot, setPreparedSnapshot] = useState(null);
 
+  const safeEvidences = Array.isArray(evidences) ? evidences : [];
+  const safeTenantName = tenantId || 'NO_DEFINIDO';
+
   const buildEnrichedEvidences = async () => {
-    const list = Array.isArray(evidences) ? evidences : [];
     const enriched = await Promise.all(
-      list.map(async (e) => {
+      safeEvidences.map(async (e) => {
         const merkleRoot = await resolveEvidenceIntegrityHash(e);
         const decision = e?.decision || (e?.verdict === 'RECHAZADO' ? 'DENY' : 'ALLOW');
         const timestamp = e?.rawTimestamp || e?.timestamp || e?.time || '';
@@ -68,23 +70,25 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
     const bundleMerkleRoot =
       enriched.length > 0
         ? await computeSha256Hex(enriched.map((item) => item.merkleRoot).join(':'))
-        : await computeSha256Hex(`EMPTY_BUNDLE:${tenantId || 'DEFAULT'}`);
+        : await computeSha256Hex(`EMPTY_BUNDLE:${safeTenantName}`);
 
     return { enriched, bundleMerkleRoot };
   };
 
   const handleExport = async () => {
     setIsGenerating(true);
+    setErrorMessage('');
 
     try {
       const { enriched, bundleMerkleRoot } = await buildEnrichedEvidences();
       const exportTimestamp = new Date().toISOString();
+      const fileSlug = String(safeTenantName).replace(/[^a-zA-Z0-9_-]/g, '_');
 
       if (exportFormat === 'JSON') {
         const reportData = {
           header: {
             title: 'INFORME OFICIAL DE GOBERNANZA, CIBERSEGURIDAD Y CUMPLIMIENTO IA (SGP 1.0 / S.A.A.R.E.)',
-            tenantId: tenantId,
+            tenantId: safeTenantName,
             exportTimestamp,
             standard: 'ISO/IEC 42001:2023 / EU AI Act Art. 27 / DORA Regulation',
             trustAnchor: 'https://vault.saare.es',
@@ -96,10 +100,10 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
             totalDenied: enriched.filter((e) => e.decision === 'DENY' || e.verdict === 'RECHAZADO').length,
             totalAllowed: enriched.filter((e) => e.decision === 'ALLOW' || e.verdict === 'PERMITIDO').length,
             avgLatencyMs:
-              evidences.length > 0
+              safeEvidences.length > 0
                 ? (
-                    evidences.reduce((acc, curr) => acc + (Number(curr?.latency) || 0.84), 0) /
-                    evidences.length
+                    safeEvidences.reduce((acc, curr) => acc + (Number(curr?.latency) || 0.84), 0) /
+                    safeEvidences.length
                   ).toFixed(2)
                 : '0.84',
             bundleMerkleRoot
@@ -111,29 +115,36 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `INFORME_BORRADOR_GRC_${String(tenantId || 'TENANT').replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}.json`;
+        a.download = `INFORME_BORRADOR_GRC_${fileSlug}_${Date.now()}.json`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-      } else if (exportFormat === 'PDF') {
+
+        setIsGenerating(false);
+        if (typeof onClose === 'function') onClose();
+        return;
+      }
+
+      if (exportFormat === 'PDF') {
         setPreparedSnapshot({
           exportTimestamp,
           bundleMerkleRoot,
           evidences: enriched
         });
-        await new Promise((resolve) => setTimeout(resolve, 60));
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 100)));
         await generatePdfFromElement(
           'official-report-draft-container',
-          `INFORME_OFICIAL_GRC_${tenantId}`
+          `INFORME_OFICIAL_GRC_${fileSlug}`
         );
+        setPreparedSnapshot(null);
+        setIsGenerating(false);
+        if (typeof onClose === 'function') onClose();
       }
     } catch (err) {
-      console.error('Error al exportar borrador:', err);
-    } finally {
-      setIsGenerating(false);
+      setErrorMessage(err?.message || 'Error al exportar el informe.');
       setPreparedSnapshot(null);
-      onClose();
+      setIsGenerating(false);
     }
   };
 
@@ -172,7 +183,6 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)'
         }}
       >
-        {/* Cabecera del Modal */}
         <div
           style={{
             display: 'flex',
@@ -190,9 +200,10 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
               letterSpacing: '0.02em'
             }}
           >
-            📋 EXPORTAR INFORME OFICIAL GRC
+            EXPORTAR INFORME OFICIAL GRC
           </h3>
           <button
+            type="button"
             onClick={onClose}
             style={{
               background: 'none',
@@ -207,7 +218,6 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
           </button>
         </div>
 
-        {/* Información del Tenant */}
         <div
           style={{
             background: '#020617',
@@ -219,15 +229,14 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
           }}
         >
           <p style={{ margin: '0 0 6px 0', color: '#94a3b8' }}>
-            Organismo / Tenant: <strong style={{ color: '#ffffff' }}>{tenantId}</strong>
+            Organismo / Tenant: <strong style={{ color: '#ffffff' }}>{safeTenantName}</strong>
           </p>
           <p style={{ margin: 0, color: '#94a3b8' }}>
             Evidencias auditadas registradas:{' '}
-            <strong style={{ color: '#34d399' }}>{evidences?.length || 0} trazas</strong>
+            <strong style={{ color: '#34d399' }}>{safeEvidences.length} trazas</strong>
           </p>
         </div>
 
-        {/* Selección de Formato */}
         <div style={{ marginBottom: '20px' }}>
           <label
             style={{
@@ -243,6 +252,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
           </label>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <button
+              type="button"
               onClick={() => setExportFormat('JSON')}
               style={{
                 padding: '10px',
@@ -255,9 +265,10 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
                 cursor: 'pointer'
               }}
             >
-              📄 JSON (Estructurado)
+              JSON (Estructurado)
             </button>
             <button
+              type="button"
               onClick={() => setExportFormat('PDF')}
               style={{
                 padding: '10px',
@@ -270,14 +281,30 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
                 cursor: 'pointer'
               }}
             >
-              📕 PDF (Documento Oficial)
+              PDF (Documento Oficial)
             </button>
           </div>
         </div>
 
-        {/* Acciones */}
+        {errorMessage && (
+          <div
+            style={{
+              marginBottom: '14px',
+              padding: '10px 12px',
+              borderRadius: '6px',
+              background: 'rgba(239, 68, 68, 0.15)',
+              border: '1px solid #ef4444',
+              color: '#fca5a5',
+              fontSize: '0.76rem'
+            }}
+          >
+            {errorMessage}
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: '10px' }}>
           <button
+            type="button"
             onClick={onClose}
             disabled={isGenerating}
             style={{
@@ -295,6 +322,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
             CANCELAR
           </button>
           <button
+            type="button"
             onClick={handleExport}
             disabled={isGenerating}
             style={{
@@ -310,17 +338,16 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
               boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
             }}
           >
-            {isGenerating ? 'GENERANDO...' : '⬇️ DESCARGAR DRAFT'}
+            {isGenerating ? 'GENERANDO...' : 'DESCARGAR DRAFT'}
           </button>
         </div>
       </div>
 
-      {/* Contenedor Oculto para Renderizado y Descarga en PDF */}
       {exportFormat === 'PDF' && (
         <div
           id="official-report-draft-container"
           style={{
-            position: 'absolute',
+            position: 'fixed',
             left: '-9999px',
             top: '-9999px',
             width: '800px',
@@ -341,7 +368,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
             INFORME BORRADOR OFICIAL DE CUMPLIMIENTO Y GOBERNANZA IA
           </h1>
           <p style={{ fontSize: '0.9rem' }}>
-            <strong>Organismo / Tenant:</strong> {tenantId}
+            <strong>Organismo / Tenant:</strong> {safeTenantName}
           </p>
           <p style={{ fontSize: '0.9rem' }}>
             <strong>Fecha de Emisión:</strong> {pdfIssuedAt}
@@ -356,13 +383,13 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
           <h3>Resumen Ejecutivo de Inspección Ex-Ante</h3>
           <ul>
             <li>
-              Total Eventos Inspeccionados: <strong>{evidences.length}</strong>
+              Total Eventos Inspeccionados: <strong>{safeEvidences.length}</strong>
             </li>
             <li>
               Amenazas y Fugas Bloqueadas (DENY):{' '}
               <strong>
                 {
-                  evidences.filter(
+                  safeEvidences.filter(
                     (e) => e.decision === 'DENY' || e.verdict === 'RECHAZADO'
                   ).length
                 }
@@ -372,7 +399,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
               Tráfico Conforme Permitido (ALLOW):{' '}
               <strong>
                 {
-                  evidences.filter(
+                  safeEvidences.filter(
                     (e) => e.decision === 'ALLOW' || e.verdict === 'PERMITIDO'
                   ).length
                 }

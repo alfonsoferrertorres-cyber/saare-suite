@@ -1,4 +1,3 @@
-// src/components/KpiHeaderSection.jsx
 import React from 'react';
 
 export const KpiHeaderSection = ({ evidences = [] }) => {
@@ -6,18 +5,35 @@ export const KpiHeaderSection = ({ evidences = [] }) => {
   const totalEvidences = safeEvidences.length;
 
   const denyCount = safeEvidences.filter(
-    e => e && (e.dictamen === 'DENY' || e.verdict === 'DENY' || e.decision === 'DENY' || e.verdict === 'RECHAZADO')
+    (e) =>
+      e &&
+      (e.dictamen === 'DENY' ||
+        e.verdict === 'DENY' ||
+        e.decision === 'DENY' ||
+        e.verdict === 'RECHAZADO')
   ).length;
+
+  const piiOrJailbreakCount = safeEvidences.filter((e) => {
+    if (!e) return false;
+    const descriptor = `${e.cat || ''} ${e.category || ''} ${e.type || ''} ${e.reason || ''}`.toUpperCase();
+    return (
+      descriptor.includes('PII') ||
+      descriptor.includes('JAILBREAK') ||
+      descriptor.includes('INJECTION') ||
+      descriptor.includes('SECRET') ||
+      descriptor.includes('DLP')
+    );
+  }).length;
 
   const denyPercentage = totalEvidences > 0 ? ((denyCount / totalEvidences) * 100).toFixed(1) : '0.0';
 
-  // Cálculo seguro de latencia promedio con fallback a 1.12ms (latencia base del Engine)
   const totalLatency = safeEvidences.reduce((acc, curr) => {
-    const lat = curr?.metrics?.latency_ms || curr?.latency || 1.12;
-    return acc + (typeof lat === 'number' ? lat : parseFloat(lat) || 1.12);
+    const rawLat = curr?.metrics?.latency_ms ?? curr?.latency;
+    const parsed = typeof rawLat === 'number' ? rawLat : parseFloat(rawLat);
+    return acc + (Number.isFinite(parsed) && parsed >= 0 ? parsed : 1.12);
   }, 0);
 
-  const avgLatency = totalEvidences > 0 ? (totalLatency / totalEvidences) : 1.12;
+  const avgLatency = totalEvidences > 0 ? totalLatency / totalEvidences : 1.12;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
@@ -40,7 +56,7 @@ export const KpiHeaderSection = ({ evidences = [] }) => {
       <div className="bg-slate-900/80 border border-slate-700/60 p-4 rounded-xl shadow-lg">
         <p className="text-xs font-semibold uppercase text-slate-400">Eventos PII / Jailbreak</p>
         <div className="flex items-baseline justify-between mt-2">
-          <span className="text-3xl font-extrabold text-amber-400">{denyCount}</span>
+          <span className="text-3xl font-extrabold text-amber-400">{piiOrJailbreakCount}</span>
           <span className="text-xs text-amber-500/80">Filtrado Prevención</span>
         </div>
       </div>
