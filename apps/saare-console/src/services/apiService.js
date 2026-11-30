@@ -312,22 +312,28 @@ export const apiService = {
       overrideToken !== undefined && overrideToken !== '' ? overrideToken : this.getToken()
     );
     if (!cleanToken) {
-      return { valid: false, status: 401, error: 'No hay token configurado.' };
+      return { valid: false, authenticated: false, status: 401, error: 'No hay token configurado.' };
     }
     try {
-      const res = await saareFetch('/auth/verify', {
-        method: 'GET',
+      const res = await saareFetch('/auth/verifylicense', {
+        method: 'POST',
         overrideToken: cleanToken,
-        ...(overrideTenant ? { overrideTenant } : {})
+        ...(overrideTenant ? { overrideTenant } : {}),
+        body: JSON.stringify({ purpose: 'VERIFY_TOKEN' })
       });
       const data = await res.json().catch(() => ({}));
+      const isAuthenticated = Boolean(res?.ok && data?.authenticated === true);
       return {
-        valid: Boolean(res?.ok),
+        ...data,
+        valid: isAuthenticated,
+        authenticated: isAuthenticated,
         status: res?.status || 0,
-        ...data
+        ...(isAuthenticated
+          ? {}
+          : { error: data?.message || data?.error || 'Token no verificado o sesión no autenticada.' })
       };
     } catch (e) {
-      return { valid: false, status: 0, error: e?.message || 'Error verificando token.' };
+      return { valid: false, authenticated: false, status: 0, error: e?.message || 'Error verificando token.' };
     }
   },
 
