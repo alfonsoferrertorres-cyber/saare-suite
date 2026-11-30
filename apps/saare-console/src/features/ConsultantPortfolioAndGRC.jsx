@@ -1,5 +1,25 @@
+# ConsultantPortfolioAndGRC.jsx (Corregido y seguro frente a objetos `{ id, name }`)
+
+```jsx
 import React, { useMemo, useState } from "react";
 import grcMatrix from "../../config/saare_grc_master_matrix_v1.json";
+
+function toSafeText(value, fallback = "") {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (typeof value === "object") {
+    if (typeof value.name === "string" && value.name.trim()) return value.name;
+    if (typeof value.id === "string" && value.id.trim()) return value.id;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
 
 const INITIAL_TENANTS = [
   {
@@ -126,8 +146,8 @@ export default function ConsultantPortfolioAndGRC({
 
     const payload = {
       exportType: kind,
-      standard: grcMatrix.standard,
-      governanceVersion: grcMatrix.governanceVersion,
+      standard: toSafeText(grcMatrix.standard),
+      governanceVersion: toSafeText(grcMatrix.governanceVersion),
       tenant: activeTenant,
       openIncidents: tenantIncidents,
       controlsMapped: filteredControls,
@@ -161,7 +181,7 @@ export default function ConsultantPortfolioAndGRC({
             </p>
           </div>
           <span className="text-xs px-2.5 py-1 rounded bg-slate-100 text-slate-700 font-medium">
-            Estándar: {grcMatrix.standard} v{grcMatrix.governanceVersion}
+            Estándar: {toSafeText(grcMatrix.standard)} v{toSafeText(grcMatrix.governanceVersion)}
           </span>
         </div>
 
@@ -180,9 +200,9 @@ export default function ConsultantPortfolioAndGRC({
               >
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="font-semibold text-sm">{t.clientName}</p>
+                    <p className="font-semibold text-sm">{toSafeText(t.clientName)}</p>
                     <p className="text-xs text-slate-500">
-                      Tenant: <code>{t.tenantId}</code> · Ruta: {t.routeMode}
+                      Tenant: <code>{toSafeText(t.tenantId)}</code> · Ruta: {toSafeText(t.routeMode)}
                     </p>
                   </div>
                   <span
@@ -199,11 +219,11 @@ export default function ConsultantPortfolioAndGRC({
                 <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                   <div className="bg-slate-50 p-2 rounded border border-slate-100">
                     <span className="text-slate-500">ISO/IEC 42001:</span>{" "}
-                    <strong>{t.iso42001Score}%</strong>
+                    <strong>{toSafeText(t.iso42001Score)}%</strong>
                   </div>
                   <div className="bg-slate-50 p-2 rounded border border-slate-100">
                     <span className="text-slate-500">CCN-STIC 863:</span>{" "}
-                    <strong>{t.ccnStic863Score}%</strong>
+                    <strong>{toSafeText(t.ccnStic863Score)}%</strong>
                   </div>
                 </div>
               </div>
@@ -217,7 +237,7 @@ export default function ConsultantPortfolioAndGRC({
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <h2 className="text-lg font-semibold">
-              No Conformidades y Acciones Correctivas (PDCA) — {activeTenant.tenantId}
+              No Conformidades y Acciones Correctivas (PDCA) — {toSafeText(activeTenant.tenantId)}
             </h2>
             <p className="text-xs text-slate-500">
               Trazabilidad de bloqueos DENY y hallazgos gestionados por el técnico de calidad
@@ -237,17 +257,17 @@ export default function ConsultantPortfolioAndGRC({
               <div>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-rose-100 text-rose-800">
-                    {inc.id} · {inc.decision}
+                    {toSafeText(inc.id)} · {toSafeText(inc.decision)}
                   </span>
-                  <span className="text-xs font-medium text-slate-500">{inc.controlId}</span>
+                  <span className="text-xs font-medium text-slate-500">{toSafeText(inc.controlId)}</span>
                 </div>
-                <p className="font-medium mt-1">{inc.title}</p>
-                <p className="text-xs text-slate-500">Responsable: {inc.owner}</p>
+                <p className="font-medium mt-1">{toSafeText(inc.title)}</p>
+                <p className="text-xs text-slate-500">Responsable: {toSafeText(inc.owner)}</p>
               </div>
 
               <div className="flex items-center gap-2">
                 <span className="text-xs px-2.5 py-1 rounded bg-slate-100 text-slate-800 font-medium">
-                  {PDCA_LABELS[inc.pdcaStage]}
+                  {toSafeText(PDCA_LABELS[inc.pdcaStage], inc.pdcaStage)}
                 </span>
                 {inc.pdcaStage !== "ACT" && (
                   <button
@@ -272,8 +292,8 @@ export default function ConsultantPortfolioAndGRC({
               Matriz Normativa GRC y Justificación de Subvenciones
             </h2>
             <p className="text-xs text-slate-500">
-              Lote activo: <code>{activeTenant.lastBatchId}</code> · Pruebas verificadas:{" "}
-              <strong>{activeTenant.verifiedProofs}</strong>
+              Lote activo: <code>{toSafeText(activeTenant.lastBatchId)}</code> · Pruebas verificadas:{" "}
+              <strong>{toSafeText(activeTenant.verifiedProofs)}</strong>
             </p>
           </div>
 
@@ -297,7 +317,7 @@ export default function ConsultantPortfolioAndGRC({
 
         {exportStatus && (
           <div className="mb-4 text-xs p-2.5 rounded bg-slate-100 border border-slate-200 text-slate-800">
-            {exportStatus}
+            {toSafeText(exportStatus)}
           </div>
         )}
 
@@ -339,25 +359,25 @@ export default function ConsultantPortfolioAndGRC({
               </tr>
             </thead>
             <tbody>
-              {filteredControls.map((ctrl) => (
-                <tr key={ctrl.controlId} className="border-b border-slate-100 align-top">
+              {filteredControls.map((ctrl, ctrlIdx) => (
+                <tr key={toSafeText(ctrl.controlId, String(ctrlIdx))} className="border-b border-slate-100 align-top">
                   <td className="py-2.5 pr-3 font-mono font-semibold whitespace-nowrap">
-                    {ctrl.controlId}
+                    {toSafeText(ctrl.controlId)}
                   </td>
-                  <td className="py-2.5 pr-3 font-medium">{ctrl.domain}</td>
+                  <td className="py-2.5 pr-3 font-medium">{toSafeText(ctrl.domain)}</td>
                   <td className="py-2.5 pr-3">
                     <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
-                      {ctrl.enforcementMode}
+                      {toSafeText(ctrl.enforcementMode)}
                     </span>
                   </td>
                   <td className="py-2.5 pr-3">
                     <ul className="list-disc pl-4 space-y-0.5 text-slate-700">
                       {(ctrl.requiredEvidence || []).map((ev, idx) => (
-                        <li key={idx}>{ev}</li>
+                        <li key={idx}>{toSafeText(ev)}</li>
                       ))}
                     </ul>
                   </td>
-                  <td className="py-2.5 text-slate-600">{ctrl.grantJustificationNote}</td>
+                  <td className="py-2.5 text-slate-600">{toSafeText(ctrl.grantJustificationNote)}</td>
                 </tr>
               ))}
             </tbody>
@@ -367,3 +387,4 @@ export default function ConsultantPortfolioAndGRC({
     </section>
   );
 }
+```
