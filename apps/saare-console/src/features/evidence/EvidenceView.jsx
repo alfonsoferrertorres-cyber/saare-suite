@@ -35,6 +35,10 @@ function cleanTenantValue(val) {
   return normalizeConsoleTenantId(raw);
 }
 
+function normalizeDecision(ev) {
+  return String(ev?.decision || ev?.verdict || '').trim().toUpperCase();
+}
+
 function extractEvidenceHash(ev) {
   if (!ev) return '';
   return (
@@ -57,7 +61,7 @@ function extractEvidenceReason(ev) {
     ev.rawJson?.reason ||
     ev.rawJson?.policy ||
     ev.rawJson?.verdictReason ||
-    (String(ev.decision || '').toUpperCase() === 'DENY'
+    (normalizeDecision(ev) === 'DENY'
       ? 'Bloqueo preventivo por regla o umbral de seguridad'
       : 'Evaluación conforme sin incidencia crítica')
   );
@@ -121,7 +125,7 @@ export default function EvidenceView({
   const filteredEvidences = useMemo(() => {
     const q = String(searchQuery || '').trim().toLowerCase();
     return scopedEvidences.filter((ev) => {
-      const decision = String(ev?.decision || '').toUpperCase();
+      const decision = normalizeDecision(ev);
       if (decisionFilter !== 'ALL' && decision !== decisionFilter) {
         return false;
       }
@@ -159,14 +163,12 @@ export default function EvidenceView({
   }, [filteredEvidences, selectedId]);
 
   const deniedCount = useMemo(
-    () =>
-      scopedEvidences.filter((ev) => String(ev?.decision || '').toUpperCase() === 'DENY').length,
+    () => scopedEvidences.filter((ev) => normalizeDecision(ev) === 'DENY').length,
     [scopedEvidences]
   );
 
   const allowedCount = useMemo(
-    () =>
-      scopedEvidences.filter((ev) => String(ev?.decision || '').toUpperCase() === 'ALLOW').length,
+    () => scopedEvidences.filter((ev) => normalizeDecision(ev) === 'ALLOW').length,
     [scopedEvidences]
   );
 
@@ -196,12 +198,13 @@ export default function EvidenceView({
       if (!nextId) {
         onSelectEvidenceRef.current(null);
       } else {
+        const decision = normalizeDecision(ev);
         onSelectEvidenceRef.current({
           ...ev,
           id: ev.id,
           evidenceId: ev.evidenceId || ev.id,
           verdict: ev.verdict || ev.decision || 'N/A',
-          lifecycle: ev.decision === 'DENY' ? 'SANITIZED_EX_ANTE' : 'RECORDED',
+          lifecycle: decision === 'DENY' ? 'SANITIZED_EX_ANTE' : 'RECORDED',
           hash: extractEvidenceHash(ev),
           raw: ev
         });
@@ -536,7 +539,8 @@ export default function EvidenceView({
               </thead>
               <tbody>
                 {filteredEvidences.map((ev) => {
-                  const isDeny = String(ev?.decision || '').toUpperCase() === 'DENY';
+                  const decision = normalizeDecision(ev);
+                  const isDeny = decision === 'DENY';
                   const isSelected = selectedId === ev.id;
                   const inclusionState = inclusionStatusByEvidence?.[ev.id];
                   const isVerified = inclusionState === 'VERIFIED';
@@ -600,7 +604,7 @@ export default function EvidenceView({
                             }`
                           }}
                         >
-                          {ev.decision || 'ALLOW'}
+                          {decision || 'ALLOW'}
                         </span>
                       </td>
 

@@ -29,9 +29,10 @@ const OVERVIEW_PALETTE = {
 function computeTraceCounts(list = []) {
   const traces = Array.isArray(list) ? list : [];
   const total = traces.length;
-  const denied = traces.filter(
-    (t) => t?.verdict === 'DENY' || t?.verdict === 'RECHAZADO' || t?.decision === 'DENY'
-  ).length;
+  const denied = traces.filter((t) => {
+    const verdict = String(t?.verdict || t?.decision || '').toUpperCase();
+    return verdict === 'DENY' || verdict === 'RECHAZADO';
+  }).length;
   const allowed = Math.max(0, total - denied);
   const pendingConsolidation = traces.filter(
     (t) => !t?.batchId && t?.tsaStatus !== 'TSA_VERIFIED' && Number(t?.anchored || 0) === 0
@@ -71,21 +72,19 @@ export default function OverviewView({
     deniedActions: 0,
     pendingConsolidation: 0
   });
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [loadingKpis, setLoadingKpis] = useState(false);
 
-  const getScopedEvidences = useCallback(() => {
-    const list = Array.isArray(evidences) ? evidences : [];
-    if (!cleanTenant) return [];
-    return list.filter((item) => {
-      const itemTenant = sanitizeTenantCode(
-        item?.tenant || item?.tenantId || item?.tenant_id || ''
-      );
-      return itemTenant === cleanTenant;
-    });
-  }, [evidences, cleanTenant]);
-
   const loadOverviewMetrics = useCallback(async () => {
-    const matchingEvidences = getScopedEvidences();
+    const list = Array.isArray(evidences) ? evidences : [];
+    const matchingEvidences = cleanTenant
+      ? list.filter((item) => {
+          const itemTenant = sanitizeTenantCode(
+            item?.tenant || item?.tenantId || item?.tenant_id || ''
+          );
+          return itemTenant === cleanTenant;
+        })
+      : [];
     const fallbackCounts = computeTraceCounts(matchingEvidences);
 
     if (!cleanTenant) {
@@ -95,6 +94,7 @@ export default function OverviewView({
         deniedActions: 0,
         pendingConsolidation: 0
       });
+      setHasLoadedOnce(true);
       return;
     }
 
@@ -159,8 +159,9 @@ export default function OverviewView({
       });
     } finally {
       setLoadingKpis(false);
+      setHasLoadedOnce(true);
     }
-  }, [cleanTenant, getScopedEvidences]);
+  }, [cleanTenant, evidences]);
 
   useEffect(() => {
     loadOverviewMetrics();
@@ -192,6 +193,8 @@ export default function OverviewView({
     kpis.totalInterceptions > 0
       ? ((kpis.deniedActions / kpis.totalInterceptions) * 100).toFixed(1)
       : '0.0';
+
+  const showInitialPlaceholder = loadingKpis && !hasLoadedOnce;
 
   const cardStyle = {
     background: OVERVIEW_PALETTE.cardBg,
@@ -379,7 +382,7 @@ export default function OverviewView({
             className="saare-mono"
             style={{ fontSize: '1.15rem', color: OVERVIEW_PALETTE.textPrimary }}
           >
-            {loadingKpis ? '—' : kpis.totalInterceptions}
+            {showInitialPlaceholder ? '—' : kpis.totalInterceptions}
           </strong>
           <span style={{ fontSize: '0.72rem', color: OVERVIEW_PALETTE.textSecondary }}>
             Permitidas: {kpis.allowedActions} · Denegadas: {kpis.deniedActions} ({blockRate}%)
@@ -408,7 +411,7 @@ export default function OverviewView({
             className="saare-mono"
             style={{ fontSize: '1.15rem', color: OVERVIEW_PALETTE.textPrimary }}
           >
-            {loadingKpis ? '—' : kpis.pendingConsolidation}
+            {showInitialPlaceholder ? '—' : kpis.pendingConsolidation}
           </strong>
           <span style={{ fontSize: '0.72rem', color: OVERVIEW_PALETTE.textSecondary }}>
             Por consolidar en lote

@@ -151,6 +151,7 @@ export default function ConsultantPortfolioAndGRC({
       exportType: kind,
       standard: toSafeText(grcMatrix?.standard),
       governanceVersion: toSafeText(grcMatrix?.governanceVersion),
+      legalGovernance: grcMatrix?.legalGovernance || null,
       tenant: activeTenant,
       openIncidents: tenantIncidents,
       controlsMapped: filteredControls,

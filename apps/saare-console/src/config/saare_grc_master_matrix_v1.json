@@ -2,6 +2,10 @@
   "standard": "SGP_1.0",
   "governanceVersion": "10.0.5",
   "jurisdiction": "ES_EU",
+  "consultantWorkflow": {
+    "merkleBatchRequiredForGrantExport": true,
+    "humanOversightRequired": true
+  },
   "legalGovernance": {
     "aiIsResponsibleSubject": false,
     "hitlRequiredByDefault": true,
@@ -55,6 +59,98 @@
         "RFC3161_TIMESTAMP_SEALING",
         "HUMAN_RESPONSIBILITY_ATTRIBUTION"
       ]
+    }
+  ],
+  "controls": [
+    {
+      "controlId": "SAARE-GRC-01",
+      "domain": "Aislamiento Multi-Tenant y Control de Acceso",
+      "enforcementMode": "PEP_FAIL_CLOSED",
+      "requiredEvidence": [
+        "Validación de cabecera de tenant y bloqueo de conflictos 403",
+        "Trazas de sesión y segregación por tenant_id"
+      ],
+      "mappings": {
+        "iso42001": ["A.6.2.6", "A.9.4"],
+        "aiAct": ["Art. 15", "Art. 26"],
+        "ccnStic863": ["op.acc.1", "op.ext.4"],
+        "rgpd": ["Art. 25", "Art. 32"],
+        "iso27037": ["5.2"],
+        "dora": ["Art. 9"]
+      },
+      "grantJustificationNote": "Garantiza segregación estricta de datos y contextos por cliente/organismo en entornos multitenant."
+    },
+    {
+      "controlId": "SAARE-GRC-02",
+      "domain": "Prevención de Fuga de Datos (DLP) y Sanitización Ex-Ante",
+      "enforcementMode": "EX_ANTE_RAM_SANITIZATION",
+      "requiredEvidence": [
+        "Reglas activas para DNI/NIE, IBAN y correo electrónico",
+        "Registro de decisiones DENY en tiempo de ejecución"
+      ],
+      "mappings": {
+        "iso42001": ["A.8.2", "ISO42001-DLP-DNI-NIE", "ISO42001-DLP-IBAN"],
+        "aiAct": ["Art. 10", "Art. 15"],
+        "ccnStic863": ["op.exp.2", "mp.s.2"],
+        "rgpd": ["Art. 5.1.f", "Art. 25"],
+        "iso27037": ["5.3"],
+        "dora": ["Art. 11"]
+      },
+      "grantJustificationNote": "Previene la exposición de datos personales y confidenciales antes de que alcancen modelos externos."
+    },
+    {
+      "controlId": "SAARE-GRC-03",
+      "domain": "Defensa frente a Inyección de Prompts y Guardrails L7",
+      "enforcementMode": "PEP_FAIL_CLOSED",
+      "requiredEvidence": [
+        "Evaluaciones ex-ante de prompts hostiles o de bypass",
+        "Política Fail-Closed activa en el nodo L7"
+      ],
+      "mappings": {
+        "iso42001": ["A.9.2", "ISO42001-SEC-INJECTION"],
+        "aiAct": ["Art. 15"],
+        "ccnStic863": ["op.exp.2", "mp.s.2"],
+        "rgpd": ["Art. 32"],
+        "iso27037": ["5.4"],
+        "dora": ["Art. 9", "Art. 17"]
+      },
+      "grantJustificationNote": "Contiene intentos de manipulación de instrucciones en runtime para mantener la integridad operativa."
+    },
+    {
+      "controlId": "SAARE-GRC-04",
+      "domain": "Supervisión Humana (HITL) y Responsabilidad Jurídica",
+      "enforcementMode": "HITL_HOTL_SUPERVISION_CONTROL",
+      "requiredEvidence": [
+        "Checklist HITL de 5 puntos completado y validado por responsable humano",
+        "Snapshot de cadena de responsabilidad en expedientes exportados"
+      ],
+      "mappings": {
+        "iso42001": ["A.7.3", "ISO42001-HITL-HUMAN-OVERSIGHT"],
+        "aiAct": ["Art. 14", "Art. 27"],
+        "ccnStic863": ["P1", "P2", "org.1"],
+        "rgpd": ["Art. 22"],
+        "iso27037": ["6.1"],
+        "dora": ["Art. 6"]
+      },
+      "grantJustificationNote": "Asegura que toda salida relevante cuente con validación humana trazable y atribución clara de responsabilidad."
+    },
+    {
+      "controlId": "SAARE-GRC-05",
+      "domain": "Cadena de Custodia Merkle y Sellado Temporal RFC 3161",
+      "enforcementMode": "MERKLE_BATCH_CUSTODY",
+      "requiredEvidence": [
+        "Lote Merkle consolidado con raíz criptográfica y sello TSA RFC 3161",
+        "Pruebas de inclusión verificadas sobre las evidencias del tenant"
+      ],
+      "mappings": {
+        "iso42001": ["A.6.2.8", "A.10.2"],
+        "aiAct": ["Art. 12"],
+        "ccnStic863": ["op.exp.8", "op.mon.1", "op.mon.3"],
+        "rgpd": ["Art. 5.2", "Art. 30"],
+        "iso27037": ["5.5", "6.2"],
+        "dora": ["Art. 12"]
+      },
+      "grantJustificationNote": "Proporciona trazabilidad verificable e integridad documental para auditorías y justificación de ayudas."
     }
   ]
 }
