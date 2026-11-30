@@ -132,6 +132,25 @@ const escapeHtml = (value = '') =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+const toSafeDisplayText = (value, fallback = '') => {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (typeof value === 'object') {
+    if (typeof value.name === 'string' && value.name.trim()) return value.name;
+    if (typeof value.label === 'string' && value.label.trim()) return value.label;
+    if (typeof value.title === 'string' && value.title.trim()) return value.title;
+    if (typeof value.id === 'string' && value.id.trim()) return value.id;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+};
+
 const readStorageItem = (key = '') => {
   if (!key || typeof window === 'undefined') return '';
   try {
@@ -259,6 +278,52 @@ const computeSha256Hex = async (text = '') => {
     .join('');
 };
 
+class ConsoleErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      message: toSafeDisplayText(error?.message || error, 'Error de renderizado en consola')
+    };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('S.A.A.R.E. Console ErrorBoundary:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#1A1D20] text-[#F6F6F5] p-6 flex items-center justify-center">
+          <div className="max-w-lg w-full rounded-lg border border-[#4A5258] bg-[#24292E] p-5 space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-amber-300">
+              Recuperación de vista en Consola S.A.A.R.E.
+            </h2>
+            <p className="text-xs text-slate-200 break-words">{this.state.message}</p>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, message: '' });
+                if (typeof this.props.onReset === 'function') {
+                  this.props.onReset();
+                }
+              }}
+              className="rounded bg-[#F6F6F5] px-3 py-1.5 text-xs font-semibold text-[#1A1D20]"
+            >
+              Reintentar vista
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function SaareConsoleInner() {
   const {
     activeRoute,
@@ -279,7 +344,7 @@ function SaareConsoleInner() {
     queryParams.get('tenant') && isValidTenantCode(queryParams.get('tenant'))
       ? sanitizeTenantCode(queryParams.get('tenant'))
       : null;
-  const urlRole = queryParams.get('role') ? queryParams.get('role').trim() : null;
+  const urlRole = queryParams.get('role') ? toSafeDisplayText(queryParams.get('role')).trim() : null;
   const checkoutStatus = queryParams.get('checkout');
 
   const [authToken, setAuthToken] = useState(
@@ -402,7 +467,7 @@ function SaareConsoleInner() {
   }, [tenantId]);
 
   const triggerGovernance = useCallback((msg) => {
-    setGovernanceStatus(msg);
+    setGovernanceStatus(toSafeDisplayText(msg));
     if (toastTimerRef.current) {
       clearTimeout(toastTimerRef.current);
     }
@@ -493,7 +558,7 @@ function SaareConsoleInner() {
       const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
       const cleanTenant = isValidTenantCode(tenant) ? sanitizeTenantCode(tenant) : '';
       const cleanEmail = String(email || '').trim().toLowerCase();
-      const cleanRole = String(nextRole || '').trim();
+      const cleanRole = toSafeDisplayText(nextRole).trim();
 
       if (cleanToken) {
         writeStorageItem('saare_token', cleanToken);
@@ -511,7 +576,7 @@ function SaareConsoleInner() {
           prev.some((t) => t.id === cleanTenant)
             ? prev
             : [
-                { id: cleanTenant, name: companyName ? `${companyName} (${cleanTenant})` : cleanTenant },
+                { id: cleanTenant, name: companyName ? `${toSafeDisplayText(companyName)} (${cleanTenant})` : cleanTenant },
                 ...prev
               ]
         );
@@ -528,11 +593,11 @@ function SaareConsoleInner() {
       }
 
       if (planId) {
-        writeStorageItem('saare_plan_id', planId);
+        writeStorageItem('saare_plan_id', toSafeDisplayText(planId));
       }
 
       if (apiKey) {
-        writeStorageItem('saare_api_key', apiKey);
+        writeStorageItem('saare_api_key', toSafeDisplayText(apiKey));
       }
 
       return { cleanToken, cleanTenant, cleanEmail, cleanRole };
@@ -948,13 +1013,13 @@ function SaareConsoleInner() {
 
         const fallbackSummary = isDeny
           ? '[BLOQUEADO Y SANITIZADO EN RAM POR POLÍTICA DLP]'
-          : `Inspección L7 conforme · ${resolvedCategory}${
+          : `Inspección L7 conforme · ${toSafeDisplayText(resolvedCategory)}${
               resolvedLatency > 0 ? ` (${resolvedLatency} ms)` : ''
             }`;
 
         const safePrompt = isDeny
           ? '[CONTENIDO BLOQUEADO Y SANITIZADO EX-ANTE POR POLÍTICA DLP]'
-          : redactSensitiveText(rawPromptVal || fallbackSummary);
+          : redactSensitiveText(toSafeDisplayText(rawPromptVal) || fallbackSummary);
 
         const resolvedTs =
           item.timestamp || raw.timestamp || raw.created_at || new Date().toISOString();
@@ -964,30 +1029,30 @@ function SaareConsoleInner() {
           : activeTenantId;
 
         return {
-          id: item.evidenceId || item.id || raw.trace_id || raw.evidence_id || `EV-L7-${1000 + idx}`,
+          id: toSafeDisplayText(item.evidenceId || item.id || raw.trace_id || raw.evidence_id || `EV-L7-${1000 + idx}`),
           evidenceId:
-            item.evidenceId || raw.evidence_id || raw.trace_id || item.id || `EV-L7-${1000 + idx}`,
+            toSafeDisplayText(item.evidenceId || raw.evidence_id || raw.trace_id || item.id || `EV-L7-${1000 + idx}`),
           time: new Date(resolvedTs).toLocaleTimeString(),
           rawTimestamp: resolvedTs,
-          cat: resolvedCategory,
-          sub: raw.sub || raw.rule_id || '',
+          cat: toSafeDisplayText(resolvedCategory),
+          sub: toSafeDisplayText(raw.sub || raw.rule_id || ''),
           prompt: safePrompt,
           responseOutput: isDeny
             ? '[BLOQUEADO EX-ANTE]'
-            : redactSensitiveText(raw.responseOutput || raw.response || item.responseOutput || ''),
-          verdict: item.verdict || raw.verdict || (isDeny ? 'RECHAZADO' : 'PERMITIDO'),
+            : redactSensitiveText(toSafeDisplayText(raw.responseOutput || raw.response || item.responseOutput || '')),
+          verdict: toSafeDisplayText(item.verdict || raw.verdict || (isDeny ? 'RECHAZADO' : 'PERMITIDO')),
           decision: isDeny ? 'DENY' : 'ALLOW',
           lifecycle: isDeny
             ? 'INBOUND_RAM -> POLICY_DENY -> FAIL_CLOSED -> D1_SEALED'
             : 'INBOUND_RAM -> DLP_CLEAN -> ALLOW -> D1_CHAINED',
           anchored: raw.anchored !== undefined ? raw.anchored : 0,
           hitlRequired: Boolean(raw.hitl_required || raw.hitlRequired || item.hitlRequired),
-          hitlStatus: raw.hitl_status || raw.hitlStatus || item.hitlStatus || 'PENDING_HUMAN_VERIFICATION',
+          hitlStatus: toSafeDisplayText(raw.hitl_status || raw.hitlStatus || item.hitlStatus || 'PENDING_HUMAN_VERIFICATION'),
           type: isDeny ? 'PRIVACIDAD' : 'WORKFLOWS',
-          user: item.user || raw.user || raw.user_email || '',
+          user: toSafeDisplayText(item.user || raw.user || raw.user_email || ''),
           tenant: resolvedTenant,
-          merkleRoot: resolvedHash,
-          hash: resolvedHash,
+          merkleRoot: toSafeDisplayText(resolvedHash),
+          hash: toSafeDisplayText(resolvedHash),
           latency: resolvedLatency,
           rawJson: raw
         };
@@ -1011,7 +1076,7 @@ function SaareConsoleInner() {
         const endpoint = getApiEndpoint('/api/v1/metrics/tenants');
         const headers = {
           ...buildTenantHeaders(targetTenant, activeTok, true),
-          ...(activeRole ? { 'x-saare-role': activeRole } : {})
+          ...(activeRole ? { 'x-saare-role': toSafeDisplayText(activeRole) } : {})
         };
 
         const res = await fetch(endpoint, { method: 'GET', headers });
@@ -1036,7 +1101,7 @@ function SaareConsoleInner() {
 
         setTenantMetrics(cleanRows);
       } catch (e) {
-        setMetricsError(e.message || 'Error al cargar métricas agregadas desde D1.');
+        setMetricsError(toSafeDisplayText(e?.message, 'Error al cargar métricas agregadas desde D1.'));
       } finally {
         setIsFetchingMetrics(false);
       }
@@ -1208,11 +1273,11 @@ function SaareConsoleInner() {
     const allowed = inspections - denied;
     const blockRate = inspections > 0 ? ((denied / inspections) * 100).toFixed(1) : '0.0';
     const latestHash = forensicBatch?.merkleRoot || evidences[0]?.merkleRoot || 'SIN_TRAZAS_SELLADAS';
-    const companyLabel = billingInfo?.companyName || cleanTenant;
-    const planLabel = billingInfo?.planId || readStorageItem('saare_plan_id') || 'STANDARD';
-    const latestBatchLabel = forensicBatch?.batchId || 'Sin lote sellado';
-    const tsaStatusLabel = forensicBatch?.timestampSeal?.status || 'PENDING_BATCH_SEAL';
-    const tsaRefLabel = forensicBatch?.timestampSeal?.tsaReference || 'N/A';
+    const companyLabel = toSafeDisplayText(billingInfo?.companyName, cleanTenant);
+    const planLabel = toSafeDisplayText(billingInfo?.planId || readStorageItem('saare_plan_id'), 'STANDARD');
+    const latestBatchLabel = toSafeDisplayText(forensicBatch?.batchId, 'Sin lote sellado');
+    const tsaStatusLabel = toSafeDisplayText(forensicBatch?.timestampSeal?.status, 'PENDING_BATCH_SEAL');
+    const tsaRefLabel = toSafeDisplayText(forensicBatch?.timestampSeal?.tsaReference, 'N/A');
 
     const canonicalPayload = {
       certificateType: 'SAARE_D1_SOVEREIGNTY_AND_INTEGRITY_ATTESTATION',
@@ -1539,8 +1604,8 @@ function SaareConsoleInner() {
 
       const candidateTenant = data.user?.tenantId || data.user?.tenantName || authForm.tenantId || '';
       const newTenant = isValidTenantCode(candidateTenant) ? sanitizeTenantCode(candidateTenant) : '';
-      const newEmail = data.user?.email || authForm.email;
-      const newRole = data.user?.role || 'TENANT_ADMIN';
+      const newEmail = toSafeDisplayText(data.user?.email || authForm.email);
+      const newRole = toSafeDisplayText(data.user?.role || 'TENANT_ADMIN');
 
       persistSessionData({
         token: data.token,
@@ -1557,7 +1622,7 @@ function SaareConsoleInner() {
       triggerGovernance(`Sesión iniciada${newTenant ? ` en [${newTenant}]` : ''}.`);
       await fetchTelemetryDirectFromVault(newTenant, data.token);
     } catch (err) {
-      setAuthError(err.message);
+      setAuthError(toSafeDisplayText(err?.message || err, 'Error de autenticación'));
     } finally {
       setAuthSubmitting(false);
     }
@@ -1717,7 +1782,7 @@ function SaareConsoleInner() {
       reportType: 'SAARE_ISO_42001_RGPD_COMPLIANCE_DOSSIER',
       generatedAt: new Date().toISOString(),
       tenantId: cleanTenant,
-      planId: billingInfo?.planId || readStorageItem('saare_plan_id') || 'N/A',
+      planId: toSafeDisplayText(billingInfo?.planId || readStorageItem('saare_plan_id'), 'N/A'),
       soaCompiledHash: soaCompiledHash || null,
       legalGovernance: legalGovernanceContext,
       metrics: {
@@ -2018,8 +2083,9 @@ function SaareConsoleInner() {
         tenantId={tenantId}
         authToken={authToken}
         onCompiled={(hash) => {
-          setSoaCompiledHash(hash);
-          triggerGovernance(`SoA ISO 42001 compilado (${hash.slice(0, 12)}...).`);
+          const cleanHash = toSafeDisplayText(hash);
+          setSoaCompiledHash(cleanHash);
+          triggerGovernance(`SoA ISO 42001 compilado (${cleanHash.slice(0, 12)}...).`);
         }}
       />
 
@@ -2197,7 +2263,7 @@ function SaareConsoleInner() {
 
               {authError && (
                 <p className="rounded border border-red-400 bg-red-50 p-2 font-medium text-red-800">
-                  {authError}
+                  {toSafeDisplayText(authError)}
                 </p>
               )}
 
@@ -2240,11 +2306,11 @@ function SaareConsoleInner() {
             }}
           >
             <h2 className="mb-2 text-sm font-bold uppercase text-red-700">
-              Confirmar {pendingDangerCommand.code}
+              Confirmar {toSafeDisplayText(pendingDangerCommand.code)}
             </h2>
             <p className="mb-4 text-xs" style={{ color: CR_PALETTE.textSecondary }}>
-              Vas a ejecutar <strong>{pendingDangerCommand.label}</strong> en el tenant{' '}
-              <strong>{tenantId || 'sin asignar'}</strong>.
+              Vas a ejecutar <strong>{toSafeDisplayText(pendingDangerCommand.label)}</strong> en el tenant{' '}
+              <strong>{toSafeDisplayText(tenantId, 'sin asignar')}</strong>.
             </p>
             <div className="flex justify-end gap-2 text-xs">
               <button
@@ -2277,7 +2343,13 @@ function SaareConsoleInner() {
 export function App() {
   return (
     <ConsoleProvider>
-      <SaareConsoleInner />
+      <ConsoleErrorBoundary onReset={() => {
+        if (typeof window !== 'undefined') {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+      }}>
+        <SaareConsoleInner />
+      </ConsoleErrorBoundary>
     </ConsoleProvider>
   );
 }
