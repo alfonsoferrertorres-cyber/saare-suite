@@ -15,6 +15,7 @@ routes = [
 ]
 
 [env.production.vars]
+ENVIRONMENT = "production"
 AUTHOR_NAME = "GABINETE MS3V · INGENIERÍA Y AUDITORÍA S.A.A.R.E. S.L."
 EXPEDIENTE_ID = "MS3V-SGP1.0-MASTER-2026"
 SGP_SPEC_VERSION = "SGP 1.0"

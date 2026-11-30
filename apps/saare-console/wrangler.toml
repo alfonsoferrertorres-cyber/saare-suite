@@ -7,16 +7,24 @@ compatibility_flags = ["nodejs_compat"]
 # Variables de entorno públicas inyectadas en tiempo de compilación/cliente (Vite)
 # Multitenant en producción: sin tenant ni rol privilegiado preasignado por defecto
 [vars]
+VITE_SPEC_VERSION = "v12.1"
+VITE_SGP_VERSION = "SGP 1.0"
 VITE_CONTROL_PLANE_URL = "https://api.saare.es"
 VITE_API_BASE_URL = "https://api.saare.es/api/v1"
 VITE_SAARE_TRUST_ANCHOR = "https://vault.saare.es"
 VITE_SAARE_SAFE_CREATIVE_ID = "RPI-2607076315021"
 VITE_SAARE_DEFAULT_TENANT = ""
+VITE_SAARE_DEFAULT_USER = ""
 VITE_SAARE_DEFAULT_ROLE = "READ_ONLY"
 
 # Configuración de entornos de vista previa (Pull Requests / Pre-producción)
 [env.preview.vars]
+VITE_SPEC_VERSION = "v12.1"
+VITE_SGP_VERSION = "SGP 1.0"
 VITE_CONTROL_PLANE_URL = "https://staging-api.saare.es"
 VITE_API_BASE_URL = "https://staging-api.saare.es/api/v1"
 VITE_SAARE_TRUST_ANCHOR = "https://vault.saare.es"
+VITE_SAARE_SAFE_CREATIVE_ID = "RPI-2607076315021"
 VITE_SAARE_DEFAULT_TENANT = ""
+VITE_SAARE_DEFAULT_USER = ""
+VITE_SAARE_DEFAULT_ROLE = "READ_ONLY"
