@@ -1,7 +1,9 @@
 // saare-console/src/Login.jsx — Acceso y aprovisionamiento de sesión multitenant
 import React, { useState } from 'react';
-import { api } from './services/apiService';
+import { api, sanitizeTenantCode, isValidTenantCode } from './services/apiService';
 import { SAARE_CONFIG } from './config/saareState';
+
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
 
 const setDualStorage = (key, value) => {
   if (!key) return;
@@ -38,11 +40,25 @@ const parseJsonSafely = async (response) => {
 };
 
 const normalizeTenant = (value = '') =>
-  String(value || '')
+  typeof sanitizeTenantCode === 'function'
+    ? sanitizeTenantCode(value)
+    : String(value || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '_')
+        .slice(0, 32);
+
+function resolveControlPlaneRoot() {
+  const envUrl = typeof import.meta !== 'undefined' ? import.meta.env?.VITE_API_URL : '';
+  return String(
+    envUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es'
+  )
     .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '_')
-    .slice(0, 32);
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v1$/i, '')
+    .replace(/\/api$/i, '')
+    .replace(/\/v1$/i, '');
+}
 
 export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
   const [authMode, setAuthMode] = useState('LOGIN');
@@ -61,18 +77,26 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
     const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
     const cleanTenant = normalizeTenant(tenantDomain);
 
+    setDualStorage(LOGGED_OUT_FLAG_KEY, '');
+
     if (cleanToken) {
       setDualStorage('saare_token', cleanToken);
       setDualStorage('saare_auth_token', cleanToken);
+      if (typeof api.setToken === 'function') {
+        api.setToken(cleanToken, { tenantId: cleanTenant });
+      }
     }
-    if (userEmail) setDualStorage('saare_user_email', userEmail);
-    if (userRole) setDualStorage('saare_user_role', userRole);
-    if (cleanTenant) {
+    if (userEmail) setDualStorage('saare_user_email', String(userEmail).trim().toLowerCase());
+    if (userRole) setDualStorage('saare_user_role', String(userRole).trim());
+    if (cleanTenant && (typeof isValidTenantCode !== 'function' || isValidTenantCode(cleanTenant))) {
       setDualStorage('saare_tenant_domain', cleanTenant);
       setDualStorage('saare_tenant', cleanTenant);
+      if (typeof api.setTenant === 'function') {
+        api.setTenant(cleanTenant);
+      }
     }
-    if (planId) setDualStorage('saare_plan_id', planId);
-    if (apiKey) setDualStorage('saare_api_key', apiKey);
+    if (planId) setDualStorage('saare_plan_id', String(planId).trim());
+    if (apiKey) setDualStorage('saare_api_key', String(apiKey).trim());
     setDualStorage('saare_consent_accepted', 'true');
   };
 
@@ -105,20 +129,16 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
     setLoading(true);
     setErrorMsg('');
 
-    const baseUrl = String(
-      SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es'
-    )
-      .trim()
-      .replace(/\/+$/, '')
-      .replace(/\/api\/v1$/i, '')
-      .replace(/\/api$/i, '')
-      .replace(/\/v1$/i, '');
+    const baseUrl = resolveControlPlaneRoot();
 
     try {
       if (authMode === 'SANDBOX') {
         const res = await fetch(`${baseUrl}/api/v1/sandbox/provision`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-saare-tenant': cleanTenant
+          },
           body: JSON.stringify({
             email: cleanEmail,
             companyName: cleanTenant,
@@ -198,7 +218,9 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
     } catch (err) {
       const rawMessage = String(err?.message || '');
       const friendlyMessage =
-        rawMessage.includes('401') || rawMessage.toLowerCase().includes('unauthorized')
+        err?.status === 401 ||
+        rawMessage.includes('401') ||
+        rawMessage.toLowerCase().includes('unauthorized')
           ? 'Credenciales inválidas o sesión no autorizada para el tenant indicado (HTTP 401).'
           : rawMessage || 'Error en el proceso de autenticación.';
       setErrorMsg(friendlyMessage);
@@ -323,7 +345,9 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
                 required={authMode === 'SANDBOX'}
                 value={tenant}
                 onChange={(e) => setTenant(e.target.value)}
-                placeholder={authMode === 'SANDBOX' ? 'Ej. ORG_CLIENT_01' : 'Opcional si va en el perfil'}
+                placeholder={
+                  authMode === 'SANDBOX' ? 'Ej. ORG_CLIENT_01' : 'Opcional si va en el perfil'
+                }
                 className="w-full bg-white border border-[#b5b7b9] rounded-lg px-3 py-2.5 text-xs font-mono text-[#1a1d20] placeholder:text-[#6c737c] focus:outline-none focus:border-[#4a5258]"
               />
             </div>
@@ -359,7 +383,8 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
               htmlFor="terms"
               className="text-[11px] text-[#4a5258] leading-snug cursor-pointer select-none"
             >
-              Acepto los términos operativos del tenant y la trazabilidad de auditoría asociada a mi sesión.
+              Acepto los términos operativos del tenant y la trazabilidad de auditoría asociada a mi
+              sesión.
             </label>
           </div>
 
@@ -372,6 +397,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
                   setEmail('');
                   setPassword('');
                   setTenant('');
+                  setErrorMsg('');
                 })
               }
               className="w-full py-3 bg-[#e4e2dc] hover:bg-[#d8dadf] text-[#1a1d20] border border-[#b5b7b9] rounded-xl text-xs font-bold transition uppercase tracking-wider cursor-pointer"

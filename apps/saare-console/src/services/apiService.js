@@ -55,6 +55,16 @@ export function isValidTenantCode(rawTenant = '') {
   return clean.length >= 2 && !String(rawTenant || '').includes('@');
 }
 
+function sanitizeTokenValue(rawToken = '') {
+  const clean = String(rawToken || '')
+    .replace(/^Bearer\s+/i, '')
+    .trim();
+  if (!clean || clean.toLowerCase() === 'null' || clean.toLowerCase() === 'undefined') {
+    return '';
+  }
+  return clean;
+}
+
 function buildTenantLegalGovernance(cleanTenant = '', extraGov = null) {
   const baseGov = SAARE_CONFIG?.GOVERNANCE || {};
   const incoming = extraGov && typeof extraGov === 'object' ? extraGov : {};
@@ -171,7 +181,7 @@ export function getAuthContext() {
     return { token: '', tenant: '', user: '', role: '', baseUrl, cleanRoot };
   }
 
-  const token = readStorage(TOKEN_KEYS).replace(/^Bearer\s+/i, '').trim();
+  const token = sanitizeTokenValue(readStorage(TOKEN_KEYS));
   const rawTenant = readStorage(TENANT_KEYS);
   const tenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
   const user = readStorage(USER_KEYS).trim();
@@ -216,11 +226,9 @@ export async function saareFetch(endpoint, options = {}) {
   const normalizedEndpoint = normalizeControlPlaneEndpoint(endpoint);
   const url = `${cleanRoot}${normalizedEndpoint}`;
 
-  const activeToken = String(
+  const activeToken = sanitizeTokenValue(
     options.overrideToken !== undefined ? options.overrideToken : token
-  )
-    .replace(/^Bearer\s+/i, '')
-    .trim();
+  );
 
   const rawTenantOverride =
     options.overrideTenant !== undefined ? options.overrideTenant : tenant;
@@ -266,6 +274,158 @@ export async function saareFetch(endpoint, options = {}) {
 
 export const apiService = {
   setUnauthorizedHandler,
+
+  getToken() {
+    if (isExplicitlyLoggedOut()) return '';
+    return sanitizeTokenValue(readStorage(TOKEN_KEYS));
+  },
+
+  hasToken() {
+    return Boolean(this.getToken());
+  },
+
+  setToken(nextToken = '', { tenantId = '' } = {}) {
+    const cleanToken = sanitizeTokenValue(nextToken);
+    if (cleanToken) {
+      writeStorage(LOGGED_OUT_FLAG_KEY, '');
+      writeStorageKeys(TOKEN_KEYS, cleanToken);
+      if (tenantId && isValidTenantCode(tenantId)) {
+        writeStorageKeys(TENANT_KEYS, sanitizeTenantCode(tenantId));
+      }
+    } else {
+      writeStorageKeys(TOKEN_KEYS, '');
+    }
+    return cleanToken;
+  },
+
+  clearToken() {
+    writeStorageKeys(TOKEN_KEYS, '');
+  },
+
+  async verifyToken(overrideToken = '', overrideTenant = '') {
+    const cleanToken = sanitizeTokenValue(
+      overrideToken !== undefined && overrideToken !== '' ? overrideToken : this.getToken()
+    );
+    if (!cleanToken) {
+      return { valid: false, status: 401, error: 'No hay token configurado.' };
+    }
+    try {
+      const res = await saareFetch('/auth/verify', {
+        method: 'GET',
+        overrideToken: cleanToken,
+        ...(overrideTenant ? { overrideTenant } : {})
+      });
+      const data = await res.json().catch(() => ({}));
+      return {
+        valid: Boolean(res?.ok),
+        status: res?.status || 0,
+        ...data
+      };
+    } catch (e) {
+      return { valid: false, status: 0, error: e?.message || 'Error verificando token.' };
+    }
+  },
+
+  async listApiTokens(overrideTenant = '') {
+    const { tenant } = getAuthContext();
+    const targetTenant = isValidTenantCode(overrideTenant || tenant)
+      ? sanitizeTenantCode(overrideTenant || tenant)
+      : '';
+    if (!targetTenant) return [];
+    try {
+      const res = await saareFetch(`/auth/tokens?tenant=${encodeURIComponent(targetTenant)}`, {
+        method: 'GET',
+        overrideTenant: targetTenant
+      });
+      if (!res || !res.ok) return [];
+      const data = await res.json().catch(() => ({}));
+      return Array.isArray(data) ? data : data?.tokens || data?.items || [];
+    } catch {
+      return [];
+    }
+  },
+
+  async createApiToken({ label = 'console-token', expiresInDays = 30, scopes = [], tenantId = '' } = {}) {
+    const { tenant } = getAuthContext();
+    const targetTenant = isValidTenantCode(tenantId || tenant)
+      ? sanitizeTenantCode(tenantId || tenant)
+      : '';
+    if (!targetTenant) {
+      throw new Error('Se requiere un Tenant ID válido para generar un token.');
+    }
+    const res = await saareFetch('/auth/tokens', {
+      method: 'POST',
+      overrideTenant: targetTenant,
+      body: JSON.stringify({
+        tenantId: targetTenant,
+        label: String(label || 'console-token').trim(),
+        expiresInDays: Number(expiresInDays) || 30,
+        scopes: Array.isArray(scopes) ? scopes : []
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data?.message || data?.error || `Error creando token (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
+    const issuedToken = sanitizeTokenValue(data?.token || data?.access_token || data?.apiKey || '');
+    return {
+      ...data,
+      token: issuedToken
+    };
+  },
+
+  async revokeApiToken(tokenId = '', overrideTenant = '') {
+    const cleanId = String(tokenId || '').trim();
+    if (!cleanId) {
+      throw new Error('Se requiere el identificador del token a revocar.');
+    }
+    const { tenant } = getAuthContext();
+    const targetTenant = isValidTenantCode(overrideTenant || tenant)
+      ? sanitizeTenantCode(overrideTenant || tenant)
+      : '';
+    const res = await saareFetch(`/auth/tokens/${encodeURIComponent(cleanId)}`, {
+      method: 'DELETE',
+      ...(targetTenant ? { overrideTenant: targetTenant } : {})
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data?.message || data?.error || `Error revocando token (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
+    return { revoked: true, id: cleanId, ...data };
+  },
+
+  async rotateToken({ tokenId = '', tenantId = '' } = {}) {
+    const { tenant } = getAuthContext();
+    const targetTenant = isValidTenantCode(tenantId || tenant)
+      ? sanitizeTenantCode(tenantId || tenant)
+      : '';
+    const res = await saareFetch('/auth/tokens/rotate', {
+      method: 'POST',
+      ...(targetTenant ? { overrideTenant: targetTenant } : {}),
+      body: JSON.stringify({
+        ...(tokenId ? { tokenId: String(tokenId).trim() } : {}),
+        ...(targetTenant ? { tenantId: targetTenant } : {})
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data?.message || data?.error || `Error rotando token (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
+    const nextToken = sanitizeTokenValue(data?.token || data?.access_token || '');
+    if (nextToken) {
+      this.setToken(nextToken, { tenantId: targetTenant });
+    }
+    return {
+      ...data,
+      token: nextToken
+    };
+  },
 
   setTenant(nextTenant = '') {
     const clean = isValidTenantCode(nextTenant) ? sanitizeTenantCode(nextTenant) : '';
@@ -329,9 +489,7 @@ export const apiService = {
       throw err;
     }
 
-    const token = String(data?.token || data?.access_token || '')
-      .replace(/^Bearer\s+/i, '')
-      .trim();
+    const token = sanitizeTokenValue(data?.token || data?.access_token || '');
     const candidateTenant = data?.user?.tenantId || data?.tenantId || cleanTenant;
     const resolvedTenant = isValidTenantCode(candidateTenant)
       ? sanitizeTenantCode(candidateTenant)
