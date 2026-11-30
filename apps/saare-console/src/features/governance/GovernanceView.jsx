@@ -206,10 +206,13 @@ export default function GovernanceView({
     setHitlChecklist(DEFAULT_HITL_CHECKLIST);
     setHitlStatus('PENDING_HUMAN_VERIFICATION');
     setLastArtifact(null);
+  }, [cleanTenant]);
+
+  useEffect(() => {
     if (userEmail) {
       setHitlReviewer((prev) => prev || userEmail);
     }
-  }, [cleanTenant, userEmail]);
+  }, [userEmail]);
 
   const activeRuleForm = externalRuleForm || localRuleForm;
   const updateRuleForm = externalSetRuleForm || setLocalRuleForm;
