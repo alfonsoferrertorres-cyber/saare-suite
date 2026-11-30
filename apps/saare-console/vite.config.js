@@ -27,7 +27,6 @@ export default defineConfig({
             return undefined
           }
 
-          // Núcleo de React aislado en su propio chunk estable
           if (
             normalizedId.includes('/node_modules/react/') ||
             normalizedId.includes('/node_modules/react-dom/') ||
@@ -36,12 +35,10 @@ export default defineConfig({
             return 'vendor-react'
           }
 
-          // Iconografía ligera separada
           if (normalizedId.includes('/node_modules/lucide-react/')) {
             return 'vendor-icons'
           }
 
-          // Resto de librerías de terceros (mejor cargar jspdf/html2canvas con dynamic import en el código)
           return 'vendor-deps'
         }
       }

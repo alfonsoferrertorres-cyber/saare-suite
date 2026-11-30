@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#030712" />
+    <meta name="description" content="S.A.A.R.E. Platform — Consola de Auditoría Ex-Ante, Bóveda Dual L7 e Infraestructura Soberana de Gobierno de IA." />
+
+    <!-- BRANDING E ICONOS DE NAVEGACIÓN -->
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
+    <title>S.A.A.R.E. Platform | Dual-Vault L7 & Audit Console</title>
+
+    <!-- BOOTSTRAP DE ESTADO DE SESIÓN MULTITENANT (SIN FALLBACKS DEMO EN PRODUCCIÓN) -->
+    <script>
+      (function() {
+        try {
+          var storedEmail = (localStorage.getItem('saare_user_email') || sessionStorage.getItem('saare_user_email') || '').trim();
+          var storedRole = (localStorage.getItem('saare_user_role') || sessionStorage.getItem('saare_user_role') || '').trim();
+          var storedTenant = (
+            localStorage.getItem('saare_tenant_domain') ||
+            sessionStorage.getItem('saare_tenant_domain') ||
+            localStorage.getItem('saare_tenant') ||
+            sessionStorage.getItem('saare_tenant') ||
+            localStorage.getItem('saare_tenant_id') ||
+            ''
+          ).trim();
+
+          if (storedTenant) {
+            if (!localStorage.getItem('saare_tenant_domain')) {
+              localStorage.setItem('saare_tenant_domain', storedTenant);
+            }
+            if (!localStorage.getItem('saare_tenant')) {
+              localStorage.setItem('saare_tenant', storedTenant);
+            }
+          }
+
+          if (storedEmail && !localStorage.getItem('saare_session_user')) {
+            localStorage.setItem('saare_session_user', JSON.stringify({
+              email: storedEmail,
+              role: storedRole || 'READ_ONLY',
+              tenantName: storedTenant || ''
+            }));
+          }
+        } catch (e) {
+          console.warn('[SAARE_INIT] Error sincronizando estado inicial de sesión:', e);
+        }
+      })();
+    </script>
+  </head>
+  <body style="margin: 0; padding: 0; background-color: #030712; color: #f8fafc;">
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

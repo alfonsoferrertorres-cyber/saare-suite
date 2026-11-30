@@ -5,34 +5,42 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#030712" />
     <meta name="description" content="S.A.A.R.E. Platform — Consola de Auditoría Ex-Ante, Bóveda Dual L7 e Infraestructura Soberana de Gobierno de IA." />
-    
-    <!-- BRANDING E ICONOS DE NAVEGACIÓN -->
+
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 
     <title>S.A.A.R.E. Platform | Dual-Vault L7 & Audit Console</title>
 
-    <!-- BOOTSTRAP DE ESTADO DE SESIÓN Y COMPATIBILIDAD CON API.JS / APP.JSX -->
     <script>
       (function() {
         try {
-          const storedEmail = localStorage.getItem('saare_user_email');
-          const storedRole = localStorage.getItem('saare_user_role') || 'CISO_ADMIN';
-          const storedTenant = localStorage.getItem('saare_tenant_domain') || localStorage.getItem('saare_tenant_id') || 'ORGANISMO_DEMO_01';
+          const readKey = (k) =>
+            window.sessionStorage?.getItem(k) || window.localStorage?.getItem(k) || '';
+          const writeKey = (k, v) => {
+            if (!v) return;
+            window.localStorage?.setItem(k, v);
+            window.sessionStorage?.setItem(k, v);
+          };
 
-          // Homologación de claves de almacenamiento local para api.js y saareState.js
-          if (!localStorage.getItem('saare_tenant_domain') && storedTenant) {
-            localStorage.setItem('saare_tenant_domain', storedTenant);
+          const storedEmail = readKey('saare_user_email');
+          const storedRole = readKey('saare_user_role');
+          const storedTenant = readKey('saare_tenant_domain') || readKey('saare_tenant');
+
+          if (storedTenant) {
+            writeKey('saare_tenant_domain', storedTenant);
+            writeKey('saare_tenant', storedTenant);
           }
-          if (!localStorage.getItem('saare_session_user') && storedEmail) {
-            localStorage.setItem('saare_session_user', JSON.stringify({
+          if (storedEmail && !readKey('saare_session_user')) {
+            const sessionPayload = JSON.stringify({
               email: storedEmail,
-              role: storedRole,
-              tenantName: storedTenant
-            }));
+              role: storedRole || 'READ_ONLY',
+              tenantId: storedTenant || ''
+            });
+            window.localStorage?.setItem('saare_session_user', sessionPayload);
+            window.sessionStorage?.setItem('saare_session_user', sessionPayload);
           }
         } catch (e) {
-          console.warn('[SAARE_INIT] Error sincronizando estado inicial de localStorage:', e);
+          console.warn('[SAARE_INIT] Error sincronizando estado inicial de sesión:', e);
         }
       })();
     </script>

@@ -16,12 +16,37 @@ const ConsoleContext = createContext(null);
 
 const TENANT_STORAGE_KEYS = ['saare_tenant_domain', 'saare_tenant'];
 const TOKEN_STORAGE_KEYS = ['saare_token', 'saare_auth_token'];
-const EXTRA_SESSION_KEYS = ['saare_api_key', 'saare_plan_id', 'saare_session', 'saare_consent_accepted'];
+const EXTRA_SESSION_KEYS = [
+  'saare_api_key',
+  'saare_plan_id',
+  'saare_session',
+  'saare_session_user',
+  'saare_consent_accepted'
+];
 const USER_STORAGE_KEY = 'saare_user_email';
 const ROLE_STORAGE_KEY = 'saare_user_role';
 
+function toSafeText(value, fallback = '') {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (typeof value === 'object') {
+    if (typeof value.name === 'string' && value.name.trim()) return value.name;
+    if (typeof value.label === 'string' && value.label.trim()) return value.label;
+    if (typeof value.title === 'string' && value.title.trim()) return value.title;
+    if (typeof value.id === 'string' && value.id.trim()) return value.id;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
 export function normalizeConsoleTenantId(id = '') {
-  return String(id || '')
+  return toSafeText(id)
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '_')
@@ -29,7 +54,7 @@ export function normalizeConsoleTenantId(id = '') {
 }
 
 function sanitizeTokenString(raw = '') {
-  const clean = String(raw || '')
+  const clean = toSafeText(raw)
     .replace(/^Bearer\s+/i, '')
     .trim();
   if (!clean || clean.toLowerCase() === 'null' || clean.toLowerCase() === 'undefined') {
@@ -58,7 +83,7 @@ function readStoredValue(keys = [], { isToken = false } = {}) {
 
 function writeStoredValue(keys = [], value = '') {
   if (typeof window === 'undefined') return;
-  const clean = String(value || '').trim();
+  const clean = toSafeText(value).trim();
   for (const key of keys) {
     try {
       if (clean) {
@@ -89,20 +114,20 @@ function readInitialSession() {
   const rawEmail = readStoredValue([USER_STORAGE_KEY]);
   const rawRole = readStoredValue([ROLE_STORAGE_KEY]);
 
-  const currentUser = apiService?.getCurrentUser?.() || {};
-  const finalTenant = normalizeConsoleTenantId(rawTenant || currentUser.tenantId || '');
-  const finalUser = String(rawEmail || currentUser.email || '').trim().toLowerCase();
   const hasSessionToken = Boolean(rawToken);
+  const currentUser = hasSessionToken ? apiService?.getCurrentUser?.() || {} : {};
+  const finalTenant = normalizeConsoleTenantId(rawTenant || (hasSessionToken ? currentUser.tenantId : '') || '');
+  const finalUser = toSafeText(rawEmail || (hasSessionToken ? currentUser.email : '')).trim().toLowerCase();
 
   const detectedRole =
     rawRole ||
-    currentUser.role ||
-    (hasSessionToken && finalTenant ? ROLES.TENANT_ADMIN : ROLES.READ_ONLY);
+    (hasSessionToken ? currentUser.role : '') ||
+    ROLES.READ_ONLY;
 
   return {
     tenantId: finalTenant,
     userEmail: finalUser,
-    role: normalizeRole(detectedRole),
+    role: normalizeRole(toSafeText(detectedRole)),
     hasSessionToken
   };
 }
@@ -122,7 +147,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   });
   const [userEmail, setUserEmailState] = useState(() => initialSession.userEmail || '');
   const [role, setRoleState] = useState(() =>
-    initialRole ? normalizeRole(initialRole) : initialSession.role
+    initialRole ? normalizeRole(toSafeText(initialRole)) : initialSession.role
   );
   const [hasSessionToken, setHasSessionToken] = useState(() => initialSession.hasSessionToken);
 
@@ -130,7 +155,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [routeMode, setRouteModeState] = useState(() =>
-    apiService?.getRouteMode ? apiService.getRouteMode() : 'CLOUD_EDGE'
+    toSafeText(apiService?.getRouteMode ? apiService.getRouteMode() : 'CLOUD_EDGE', 'CLOUD_EDGE')
   );
   const [nodeStatus, setNodeStatus] = useState(() =>
     normalizeNodeStatus({ status: 'NO_DISPONIBLE' }, startTenant)
@@ -169,7 +194,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
 
   useEffect(() => {
     if (initialRole) {
-      const norm = normalizeRole(initialRole);
+      const norm = normalizeRole(toSafeText(initialRole));
       setRoleState(norm);
       writeStoredValue([ROLE_STORAGE_KEY], norm);
     }
@@ -183,26 +208,27 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   }, []);
 
   const setUserEmail = useCallback((nextEmail = '') => {
-    const clean = String(nextEmail || '').trim().toLowerCase();
+    const clean = toSafeText(nextEmail).trim().toLowerCase();
     setUserEmailState(clean);
     writeStoredValue([USER_STORAGE_KEY], clean);
   }, []);
 
   const setRole = useCallback((nextRole = '') => {
-    const normalized = normalizeRole(nextRole);
+    const raw = toSafeText(nextRole).trim();
+    const normalized = normalizeRole(raw);
     setRoleState(normalized);
-    writeStoredValue([ROLE_STORAGE_KEY], nextRole ? normalized : '');
+    writeStoredValue([ROLE_STORAGE_KEY], raw ? normalized : '');
   }, []);
 
   const pushActivity = useCallback((entry = {}) => {
     const item = {
-      id: entry.id || `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      timestamp: entry.timestamp || new Date().toISOString(),
-      module: entry.module || 'SYSTEM',
-      action: entry.action || 'OPERATION',
-      status: entry.status || EXECUTION_STATUS.PENDING,
-      traceId: entry.traceId || '',
-      summary: entry.summary || ''
+      id: toSafeText(entry.id, `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
+      timestamp: toSafeText(entry.timestamp, new Date().toISOString()),
+      module: toSafeText(entry.module, 'SYSTEM'),
+      action: toSafeText(entry.action, 'OPERATION'),
+      status: toSafeText(entry.status, EXECUTION_STATUS.PENDING),
+      traceId: toSafeText(entry.traceId, ''),
+      summary: toSafeText(entry.summary, '')
     };
     setActivityLog((prev) => [item, ...prev].slice(0, 50));
   }, []);
@@ -240,7 +266,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
         module: 'SESSION',
         action: 'CLEAR_SESSION',
         status: EXECUTION_STATUS.VERIFIED,
-        summary: reason
+        summary: toSafeText(reason, 'Sesión cerrada.')
       });
     },
     [pushActivity]
@@ -250,16 +276,16 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
     (session = {}) => {
       const cleanToken = sanitizeTokenString(session.token || '');
       const cleanTenant = normalizeConsoleTenantId(session.tenantId || session.tenantName || '');
-      const cleanEmail = String(session.email || '').trim().toLowerCase();
-      const normRole = session.role ? normalizeRole(session.role) : ROLES.TENANT_ADMIN;
+      const cleanEmail = toSafeText(session.email).trim().toLowerCase();
+      const normRole = session.role ? normalizeRole(toSafeText(session.role)) : ROLES.TENANT_ADMIN;
 
       if (cleanToken) writeStoredValue(TOKEN_STORAGE_KEYS, cleanToken);
       if (cleanTenant) writeStoredValue(TENANT_STORAGE_KEYS, cleanTenant);
       if (cleanEmail) writeStoredValue([USER_STORAGE_KEY], cleanEmail);
       if (session.role) writeStoredValue([ROLE_STORAGE_KEY], normRole);
-      if (session.apiKey) writeStoredValue(['saare_api_key'], session.apiKey);
+      if (session.apiKey) writeStoredValue(['saare_api_key'], toSafeText(session.apiKey));
       if (session.planId || session.plan) {
-        writeStoredValue(['saare_plan_id'], session.planId || session.plan);
+        writeStoredValue(['saare_plan_id'], toSafeText(session.planId || session.plan));
       }
 
       nodeRequestSeqRef.current += 1;
@@ -295,8 +321,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       try {
         const currentPath = window.location.pathname;
         const search = window.location.search || '';
-        if (currentPath !== target.path) {
-          window.history.pushState({ routeId: target.id }, '', `${target.path}${search}`);
+        const targetPath = toSafeText(target?.path, '/overview');
+        if (currentPath !== targetPath) {
+          window.history.pushState({ routeId: toSafeText(target?.id) }, '', `${targetPath}${search}`);
         }
       } catch {
         // Ignorar si el historial no permite pushState
@@ -362,13 +389,14 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
 
   const changeRouteMode = useCallback(
     async (targetMode) => {
+      const safeTargetMode = toSafeText(targetMode, 'CLOUD_EDGE');
       if (!apiService?.setRouteMode) {
-        setRouteModeState(targetMode);
-        return { mode: targetMode };
+        setRouteModeState(safeTargetMode);
+        return { mode: safeTargetMode };
       }
       try {
-        const res = await apiService.setRouteMode(targetMode);
-        const applied = res?.mode || targetMode;
+        const res = await apiService.setRouteMode(safeTargetMode);
+        const applied = toSafeText(res?.mode, safeTargetMode);
         setRouteModeState(applied);
         pushActivity({
           module: 'RUNTIME',
@@ -382,7 +410,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
           module: 'RUNTIME',
           action: 'SET_ROUTE_MODE',
           status: EXECUTION_STATUS.FAILED,
-          summary: err?.message || `No se pudo cambiar la ruta a ${targetMode}.`
+          summary: toSafeText(err?.message, `No se pudo cambiar la ruta a ${safeTargetMode}.`)
         });
         throw err;
       }
@@ -393,8 +421,15 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   const refreshNodeStatus = useCallback(async () => {
     const reqTenant = normalizeConsoleTenantId(activeTenantRef.current || tenantId || '');
     const seq = ++nodeRequestSeqRef.current;
-    syncSessionTokenState();
+    const hasToken = syncSessionTokenState();
     syncApiTenant(reqTenant);
+
+    if (!reqTenant || !hasToken) {
+      setNodeStatus(normalizeNodeStatus({ status: 'NO_DISPONIBLE', healthy: false }, reqTenant));
+      setLoadingNode(false);
+      return null;
+    }
+
     setLoadingNode(true);
 
     try {
@@ -426,7 +461,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
         module: 'OVERVIEW',
         action: 'REFRESH_NODE_STATUS',
         status: EXECUTION_STATUS.FAILED,
-        summary: err?.message || 'Error consultando estado del nodo.'
+        summary: toSafeText(err?.message, 'Error consultando estado del nodo.')
       });
       return failed;
     } finally {

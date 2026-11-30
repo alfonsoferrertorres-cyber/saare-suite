@@ -121,6 +121,7 @@ const SESSION_STORAGE_KEYS = [
   'saare_user_email',
   'saare_user_role',
   'saare_session',
+  'saare_session_user',
   'saare_consent_accepted'
 ];
 
@@ -351,20 +352,8 @@ function SaareConsoleInner() {
     () => readStorageItem('saare_token') || readStorageItem('saare_auth_token') || ''
   );
 
-  const [availableTenants, setAvailableTenants] = useState(() => {
-    const initial = [];
-    const rawCurrent =
-      urlTenant ||
-      tenantId ||
-      readStorageItem('saare_tenant_domain') ||
-      readStorageItem('saare_tenant') ||
-      '';
-    const current = isValidTenantCode(rawCurrent) ? sanitizeTenantCode(rawCurrent) : '';
-    if (current) {
-      initial.push({ id: current, name: current });
-    }
-    return initial;
-  });
+  // Virginizado en producción: no preselecciona tenants demo automáticamente sin sesión o selección explícita
+  const [availableTenants, setAvailableTenants] = useState([]);
 
   const [secondaryMode, setSecondaryMode] = useState('');
   const [activeTab, setActiveTab] = useState('GLOBAL');
@@ -553,6 +542,16 @@ function SaareConsoleInner() {
     }
   }, [urlTenant, urlRole, tenantId, selectTenant, setRole]);
 
+  useEffect(() => {
+    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+    if (!cleanTenant || !authToken) return;
+    setAvailableTenants((prev) =>
+      prev.some((t) => t.id === cleanTenant)
+        ? prev
+        : [{ id: cleanTenant, name: cleanTenant }, ...prev]
+    );
+  }, [tenantId, authToken]);
+
   const persistSessionData = useCallback(
     ({ token, tenant, email, role: nextRole, planId, apiKey, companyName }) => {
       const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
@@ -576,7 +575,10 @@ function SaareConsoleInner() {
           prev.some((t) => t.id === cleanTenant)
             ? prev
             : [
-                { id: cleanTenant, name: companyName ? `${toSafeDisplayText(companyName)} (${cleanTenant})` : cleanTenant },
+                {
+                  id: cleanTenant,
+                  name: companyName ? `${toSafeDisplayText(companyName)} (${cleanTenant})` : cleanTenant
+                },
                 ...prev
               ]
         );
@@ -610,7 +612,7 @@ function SaareConsoleInner() {
       const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
       const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
-      if (!targetTenant) {
+      if (!targetTenant || !activeTok) {
         setSoaCompiledHash('');
         return;
       }
@@ -640,7 +642,7 @@ function SaareConsoleInner() {
       const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
       const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
-      if (!targetTenant) {
+      if (!targetTenant || !activeTok) {
         setBillingInfo(null);
         return;
       }
@@ -671,7 +673,7 @@ function SaareConsoleInner() {
       const rawTarget = overrideTenant !== null ? overrideTenant : tenantId;
       const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
-      if (!targetTenant) {
+      if (!targetTenant || !activeTok) {
         setCustomRules([]);
         return;
       }
@@ -778,6 +780,16 @@ function SaareConsoleInner() {
       const desiredState = Boolean(nextEnabled);
       setTenantRulesEnabled(desiredState);
       writeStorageItem(getRulesEnabledStorageKey(cleanTenant), String(desiredState));
+
+      if (!authToken) {
+        triggerGovernance(
+          desiredState
+            ? `Reglas marcadas como activas en sesión para [${cleanTenant}].`
+            : `Reglas marcadas como desactivadas en sesión para [${cleanTenant}].`
+        );
+        return;
+      }
+
       setIsRulesLoading(true);
 
       try {
@@ -820,7 +832,15 @@ function SaareConsoleInner() {
         setIsRulesLoading(false);
       }
     },
-    [tenantId, authToken, customRules, protocolCommandsEnabled, buildTenantHeaders, handleUnauthorizedSession, triggerGovernance]
+    [
+      tenantId,
+      authToken,
+      customRules,
+      protocolCommandsEnabled,
+      buildTenantHeaders,
+      handleUnauthorizedSession,
+      triggerGovernance
+    ]
   );
 
   const handleApplyIso42001Governance = async () => {
@@ -829,7 +849,7 @@ function SaareConsoleInner() {
       triggerGovernance('Carga tu token y Tenant ID antes de aplicar políticas.');
       return;
     }
-    setIsRulesLoading(true);
+
     const mergedById = new Map();
     [...customRules, ...ISO_42001_PRESET_RULES].forEach((r, i) => {
       const key = r.id || `ISO42001-${i}`;
@@ -837,6 +857,13 @@ function SaareConsoleInner() {
     });
     const finalRules = Array.from(mergedById.values());
 
+    if (!authToken) {
+      setCustomRules(finalRules);
+      triggerGovernance('Base DLP/AIMS ISO 42001 cargada en sesión.');
+      return;
+    }
+
+    setIsRulesLoading(true);
     try {
       const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
         method: 'POST',
@@ -887,6 +914,13 @@ function SaareConsoleInner() {
       return;
     }
 
+    if (!authToken) {
+      setAuthError('Introduce un Token Bearer o inicia sesión para guardar reglas en D1.');
+      setAuthTab('TOKEN');
+      setShowAuthModal(true);
+      return;
+    }
+
     setIsRulesLoading(true);
     try {
       const newRule = { id: `RULE-${Date.now()}`, name: trimmedName, pattern: trimmedPattern };
@@ -924,6 +958,14 @@ function SaareConsoleInner() {
   const handleRemoveCustomRule = async (ruleId) => {
     const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
     if (!cleanTenant || !ruleId) return;
+
+    if (!authToken) {
+      setAuthError('Introduce un Token Bearer o inicia sesión para modificar reglas en D1.');
+      setAuthTab('TOKEN');
+      setShowAuthModal(true);
+      return;
+    }
+
     setIsRulesLoading(true);
     const updatedRules = customRules.filter((r) => r.id !== ruleId);
     try {
@@ -1029,9 +1071,12 @@ function SaareConsoleInner() {
           : activeTenantId;
 
         return {
-          id: toSafeDisplayText(item.evidenceId || item.id || raw.trace_id || raw.evidence_id || `EV-L7-${1000 + idx}`),
-          evidenceId:
-            toSafeDisplayText(item.evidenceId || raw.evidence_id || raw.trace_id || item.id || `EV-L7-${1000 + idx}`),
+          id: toSafeDisplayText(
+            item.evidenceId || item.id || raw.trace_id || raw.evidence_id || `EV-L7-${1000 + idx}`
+          ),
+          evidenceId: toSafeDisplayText(
+            item.evidenceId || raw.evidence_id || raw.trace_id || item.id || `EV-L7-${1000 + idx}`
+          ),
           time: new Date(resolvedTs).toLocaleTimeString(),
           rawTimestamp: resolvedTs,
           cat: toSafeDisplayText(resolvedCategory),
@@ -1047,7 +1092,9 @@ function SaareConsoleInner() {
             : 'INBOUND_RAM -> DLP_CLEAN -> ALLOW -> D1_CHAINED',
           anchored: raw.anchored !== undefined ? raw.anchored : 0,
           hitlRequired: Boolean(raw.hitl_required || raw.hitlRequired || item.hitlRequired),
-          hitlStatus: toSafeDisplayText(raw.hitl_status || raw.hitlStatus || item.hitlStatus || 'PENDING_HUMAN_VERIFICATION'),
+          hitlStatus: toSafeDisplayText(
+            raw.hitl_status || raw.hitlStatus || item.hitlStatus || 'PENDING_HUMAN_VERIFICATION'
+          ),
           type: isDeny ? 'PRIVACIDAD' : 'WORKFLOWS',
           user: toSafeDisplayText(item.user || raw.user || raw.user_email || ''),
           tenant: resolvedTenant,
@@ -1065,7 +1112,7 @@ function SaareConsoleInner() {
       const targetTenant = isValidTenantCode(rawTarget) ? sanitizeTenantCode(rawTarget) : '';
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       const activeRole = overrideRole || role;
-      if (!targetTenant) {
+      if (!targetTenant || !activeTok) {
         setTenantMetrics([]);
         return;
       }
@@ -1123,6 +1170,19 @@ function SaareConsoleInner() {
         setForensicBatch(null);
         setInclusionStatusByEvidence({});
         setSoaCompiledHash('');
+        setMetricsError('');
+        return;
+      }
+
+      if (!activeTok) {
+        setEvidences([]);
+        setTenantMetrics([]);
+        setBillingInfo(null);
+        setForensicBatch(null);
+        setInclusionStatusByEvidence({});
+        setSoaCompiledHash('');
+        setMetricsError('');
+        setSelectedEvidenceDetail(null);
         return;
       }
 
@@ -1475,9 +1535,11 @@ function SaareConsoleInner() {
     if (newTenant) {
       writeStorageItem('saare_tenant_domain', newTenant);
       writeStorageItem('saare_tenant', newTenant);
-      fetchTelemetryDirectFromVault(newTenant, authToken);
-      if (activeTab === 'RULES') {
-        fetchCustomRules(newTenant, authToken);
+      if (authToken) {
+        fetchTelemetryDirectFromVault(newTenant, authToken);
+        if (activeTab === 'RULES') {
+          fetchCustomRules(newTenant, authToken);
+        }
       }
     } else {
       writeStorageItem('saare_tenant_domain', '');
@@ -1532,7 +1594,7 @@ function SaareConsoleInner() {
   }, []);
 
   useEffect(() => {
-    if (isValidTenantCode(tenantId)) {
+    if (isValidTenantCode(tenantId) && authToken) {
       fetchTelemetryDirectFromVault(sanitizeTenantCode(tenantId), authToken);
     }
   }, [tenantId, authToken, fetchTelemetryDirectFromVault]);
@@ -1845,7 +1907,7 @@ function SaareConsoleInner() {
           legalGovernance: legalGovernanceContext
         });
         setTestResult(res);
-        if (isValidTenantCode(tenantId)) {
+        if (isValidTenantCode(tenantId) && authToken) {
           await fetchTelemetryDirectFromVault(sanitizeTenantCode(tenantId), authToken);
         }
       } finally {
@@ -1879,7 +1941,7 @@ function SaareConsoleInner() {
           result: res
         });
         triggerGovernance(`Protocolo ${cmd.code} ejecutado.`);
-        if (isValidTenantCode(tenantId)) {
+        if (isValidTenantCode(tenantId) && authToken) {
           await fetchTelemetryDirectFromVault(sanitizeTenantCode(tenantId), authToken);
         }
       } finally {
@@ -2145,7 +2207,10 @@ function SaareConsoleInner() {
               color: CR_PALETTE.textPrimary
             }}
           >
-            <div className="mb-4 flex items-center justify-between border-b pb-2" style={{ borderColor: CR_PALETTE.borderSubtle }}>
+            <div
+              className="mb-4 flex items-center justify-between border-b pb-2"
+              style={{ borderColor: CR_PALETTE.borderSubtle }}
+            >
               <h2 className="text-sm font-bold uppercase tracking-wider">
                 Acceso S.A.A.R.E. Control Plane
               </h2>
@@ -2186,7 +2251,7 @@ function SaareConsoleInner() {
                   type="text"
                   value={authForm.tenantId}
                   onChange={(e) => setAuthForm((prev) => ({ ...prev, tenantId: e.target.value }))}
-                  placeholder={tenantId || 'TENANT_DEMO'}
+                  placeholder={tenantId || 'TENANT_ORGANIZACION'}
                   className="w-full rounded border px-2.5 py-1.5"
                   style={{
                     backgroundColor: CR_PALETTE.surfaceInput,
@@ -2343,11 +2408,13 @@ function SaareConsoleInner() {
 export function App() {
   return (
     <ConsoleProvider>
-      <ConsoleErrorBoundary onReset={() => {
-        if (typeof window !== 'undefined') {
-          window.history.replaceState({}, document.title, window.location.pathname);
-        }
-      }}>
+      <ConsoleErrorBoundary
+        onReset={() => {
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+        }}
+      >
         <SaareConsoleInner />
       </ConsoleErrorBoundary>
     </ConsoleProvider>
