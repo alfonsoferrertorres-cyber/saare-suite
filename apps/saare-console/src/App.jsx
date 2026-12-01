@@ -1133,6 +1133,29 @@ function SaareConsoleInner() {
     ]
   );
 
+  const handleRevokeSeat = useCallback(
+    async ({ tenant, email }) => {
+      const targetTenant = normalizeTenantId(tenant || tenantId);
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      if (!targetTenant || !cleanEmail) {
+        throw new Error('Indica un tenant válido y un correo de asiento a retirar.');
+      }
+
+      const result = await apiService.revokeExecutiveSeat(targetTenant, cleanEmail);
+      const msg =
+        result?.message || `Asiento retirado para ${cleanEmail} en [${targetTenant}].`;
+      triggerGovernance(msg);
+      pushActivity({
+        module: 'ADMINISTRATION',
+        action: 'REVOKE_SEAT',
+        status: 'VERIFIED',
+        summary: msg
+      });
+      return result;
+    },
+    [tenantId, triggerGovernance, pushActivity]
+  );
+
   const handleSealForensicBatch = useCallback(async () => {
     if (!tenantId) {
       triggerGovernance('Configura un Tenant ID antes de sellar un lote forense.');
@@ -2402,6 +2425,7 @@ function SaareConsoleInner() {
       isFetchingMetrics,
       metricsError,
       onTenantChange: handleTenantChange,
+      onRevokeSeat: handleRevokeSeat,
       onOpenAuthModal: (tab = 'TOKEN') => {
         setAuthError('');
         setAuthTab(tab);

@@ -34,6 +34,11 @@ const UI_THEME = {
   redBg: '#FEE2E2'
 };
 
+const REJES_DLP_PRESET = {
+  name: 'REJES (Regla DLP / Identificadores)',
+  pattern: '\\b(?:REJES[-_:]?[A-Z0-9]{4,16}|[0-9]{8}[A-Z]|[A-Z][0-9]{7}[A-Z0-9])\\b'
+};
+
 const LEGAL_RESPONSIBILITY_CHAIN = [
   'ABOGADO_PROFESIONAL',
   'DESPACHO_EMPRESA',
@@ -593,6 +598,22 @@ export default function GovernanceView({
     setFeedback('Guarda de reglas no configurada en este entorno.', 'info');
   };
 
+  const handleLoadRejesPreset = () => {
+    if (!canManageRules) {
+      setFeedback('Permiso denegado para modificar reglas DLP con el rol actual.', 'error');
+      return;
+    }
+    updateRuleForm((prev) => ({
+      ...(prev || {}),
+      name: REJES_DLP_PRESET.name,
+      pattern: REJES_DLP_PRESET.pattern
+    }));
+    setFeedback(
+      'Plantilla REJES cargada en el formulario. Revisa o ajusta la expresión regular y pulsa "Guardar regla".',
+      'info'
+    );
+  };
+
   const bannerStyle =
     statusTone === 'error'
       ? { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' }
@@ -893,7 +914,7 @@ export default function GovernanceView({
           <div>
             <h3 style={sectionTitleStyle}>Reglas DLP y Políticas de Tenant ({tenantLabel})</h3>
             <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: UI_THEME.textSecondary }}>
-              Filtrado ex-ante en tiempo de ejecución y reglas personalizadas del tenant.
+              Filtrado ex-ante en tiempo de ejecución y reglas personalizadas del tenant (incluye preset REJES).
             </p>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -904,6 +925,14 @@ export default function GovernanceView({
               style={secondaryBtnStyle(!canManageRules || isRulesLoading)}
             >
               {tenantRulesEnabled ? 'Desactivar reglas' : 'Activar reglas'}
+            </button>
+            <button
+              type="button"
+              disabled={!canManageRules || isRulesLoading}
+              onClick={handleLoadRejesPreset}
+              style={secondaryBtnStyle(!canManageRules || isRulesLoading)}
+            >
+              Añadir regla REJES
             </button>
             {typeof onApplyIso42001 === 'function' && (
               <button
@@ -944,7 +973,7 @@ export default function GovernanceView({
             onChange={(e) =>
               updateRuleForm((prev) => ({ ...(prev || {}), name: e.target.value }))
             }
-            placeholder="Nombre de la regla"
+            placeholder="Nombre de la regla (ej. REJES)"
             aria-label="Nombre de la regla DLP"
             style={{
               flex: '1 1 190px',

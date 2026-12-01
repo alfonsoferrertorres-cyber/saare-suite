@@ -110,10 +110,12 @@ export default function OverviewView({
   onStartStripeUpgrade,
   onOpenStripePortal,
   onOpenAuthModal,
+  onRevokeSeat,
   ConsultantPortfolioSlot = null
 }) {
   const {
     tenantId,
+    selectTenant,
     routeMode,
     nodeStatus,
     loadingNode,
@@ -135,6 +137,98 @@ export default function OverviewView({
   });
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [loadingKpis, setLoadingKpis] = useState(false);
+
+  // Estado para gestión directa de asientos y retirada
+  const [seatsOpen, setSeatsOpen] = useState(false);
+  const [seatsList, setSeatsList] = useState([]);
+  const [loadingSeats, setLoadingSeats] = useState(false);
+  const [seatEmailToRevoke, setSeatEmailToRevoke] = useState('');
+  const [revokingSeat, setRevokingSeat] = useState(false);
+  const [seatFeedback, setSeatFeedback] = useState(null);
+
+  const loadSeatsForTenant = useCallback(async (targetTenant) => {
+    const resolvedTenant = sanitizeTenantCode(targetTenant || '');
+    if (!resolvedTenant) {
+      setSeatsList([]);
+      return;
+    }
+
+    setLoadingSeats(true);
+    setSeatFeedback(null);
+    try {
+      let rows = [];
+      if (typeof apiService?.getExecutiveSeats === 'function') {
+        const res = await apiService.getExecutiveSeats(resolvedTenant);
+        rows = Array.isArray(res?.seats) ? res.seats : Array.isArray(res) ? res : [];
+      } else if (typeof apiService?.request === 'function') {
+        const res = await apiService.request(
+          `/api/v1/executive/seats?tenant=${encodeURIComponent(resolvedTenant)}`
+        );
+        rows = Array.isArray(res?.seats) ? res.seats : Array.isArray(res) ? res : [];
+      }
+
+      const normalized = rows
+        .map((item) => ({
+          email: String(item?.email || item?.userEmail || item?.user_email || '').trim(),
+          role: String(item?.role || item?.userRole || 'MEMBER').trim(),
+          status: String(item?.status || 'ACTIVE').trim()
+        }))
+        .filter((r) => r.email);
+
+      setSeatsList(normalized);
+      if (normalized.length > 0 && !seatEmailToRevoke) {
+        setSeatEmailToRevoke(normalized[0].email);
+      }
+    } catch {
+      setSeatsList([]);
+    } finally {
+      setLoadingSeats(false);
+    }
+  }, [seatEmailToRevoke]);
+
+  const handleRevokeSeatSubmit = async (overrideEmail = null) => {
+    const emailTarget = String(overrideEmail || seatEmailToRevoke || '').trim();
+    if (!cleanTenant) {
+      setSeatFeedback({ type: 'error', text: 'Selecciona primero un tenant activo.' });
+      return;
+    }
+    if (!emailTarget || !emailTarget.includes('@')) {
+      setSeatFeedback({
+        type: 'error',
+        text: 'Introduce o selecciona un correo válido del asiento a retirar.'
+      });
+      return;
+    }
+
+    setRevokingSeat(true);
+    setSeatFeedback(null);
+    try {
+      if (typeof onRevokeSeat === 'function') {
+        await onRevokeSeat({ tenant: cleanTenant, email: emailTarget });
+      } else if (typeof apiService?.revokeExecutiveSeat === 'function') {
+        await apiService.revokeExecutiveSeat(cleanTenant, emailTarget);
+      } else if (typeof apiService?.request === 'function') {
+        await apiService.request('/api/v1/executive/seats/revoke', {
+          method: 'POST',
+          body: JSON.stringify({ tenant: cleanTenant, email: emailTarget })
+        });
+      }
+
+      setSeatFeedback({
+        type: 'success',
+        text: `Asiento retirado para ${emailTarget} en ${cleanTenant}.`
+      });
+      setSeatEmailToRevoke('');
+      await loadSeatsForTenant(cleanTenant);
+    } catch (err) {
+      setSeatFeedback({
+        type: 'error',
+        text: err?.message || 'No se pudo retirar el asiento.'
+      });
+    } finally {
+      setRevokingSeat(false);
+    }
+  };
 
   const loadOverviewMetrics = useCallback(async () => {
     const list = Array.isArray(evidences) ? evidences : [];
@@ -228,12 +322,29 @@ export default function OverviewView({
     loadOverviewMetrics();
   }, [loadOverviewMetrics]);
 
+  useEffect(() => {
+    if (seatsOpen && cleanTenant) {
+      loadSeatsForTenant(cleanTenant);
+    }
+  }, [seatsOpen, cleanTenant, loadSeatsForTenant]);
+
   const handleRefreshAll = async () => {
     const tasks = [refreshNodeStatus(), loadOverviewMetrics()];
     if (typeof onSyncVault === 'function' && cleanTenant) {
       tasks.push(onSyncVault(cleanTenant));
     }
+    if (seatsOpen && cleanTenant) {
+      tasks.push(loadSeatsForTenant(cleanTenant));
+    }
     await Promise.all(tasks);
+  };
+
+  const handleSelectTenantFromContext = async (nextTenant) => {
+    const target = sanitizeTenantCode(nextTenant || '');
+    if (!target) return;
+    if (typeof selectTenant === 'function') {
+      await selectTenant(target);
+    }
   };
 
   const isRuntimeOk = Boolean(nodeStatus?.healthy);
@@ -302,6 +413,37 @@ export default function OverviewView({
     whiteSpace: 'nowrap'
   });
 
+  const dangerBtnStyle = (disabled = false) => ({
+    padding: '8px 13px',
+    borderRadius: '8px',
+    background: disabled ? UI_THEME.mutedBarBg : UI_THEME.redBg,
+    color: disabled ? UI_THEME.textMuted : UI_THEME.red,
+    border: `1px solid ${disabled ? UI_THEME.border : '#FCA5A5'}`,
+    fontSize: '0.75rem',
+    fontWeight: '700',
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    whiteSpace: 'nowrap'
+  });
+
+  const renderedPortfolioSlot =
+    typeof ConsultantPortfolioSlot === 'function'
+      ? ConsultantPortfolioSlot({
+          activeTenant: cleanTenant,
+          onSelectTenant: handleSelectTenantFromContext,
+          onOpenGovernance: () => navigateTo(routes.GOVERNANCE),
+          onOpenSeatsManager: (targetTenant) => {
+            if (targetTenant) handleSelectTenantFromContext(targetTenant);
+            setSeatsOpen(true);
+          },
+          onRevokeSeat: (targetTenant, email) => {
+            if (targetTenant) handleSelectTenantFromContext(targetTenant);
+            setSeatsOpen(true);
+            if (email) setSeatEmailToRevoke(email);
+            return handleRevokeSeatSubmit(email);
+          }
+        })
+      : ConsultantPortfolioSlot;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
       <section
@@ -362,6 +504,32 @@ export default function OverviewView({
             Verificar evidencias
           </button>
 
+          {cleanTenant && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSeatsOpen((prev) => !prev)}
+                style={secondaryBtnStyle(false)}
+              >
+                {seatsOpen ? 'Ocultar asientos' : 'Gestionar asientos'}
+              </button>
+
+              <button
+                type="button"
+                disabled={revokingSeat}
+                onClick={() => {
+                  setSeatsOpen(true);
+                  if (seatEmailToRevoke) {
+                    handleRevokeSeatSubmit(seatEmailToRevoke);
+                  }
+                }}
+                style={dangerBtnStyle(revokingSeat)}
+              >
+                {revokingSeat ? 'Retirando...' : 'Retirar asiento'}
+              </button>
+            </>
+          )}
+
           {!cleanTenant && typeof onOpenAuthModal === 'function' && (
             <button
               type="button"
@@ -385,6 +553,135 @@ export default function OverviewView({
           </button>
         </div>
       </section>
+
+      {seatsOpen && cleanTenant && (
+        <section style={cardStyle} aria-label="Gestión y retirada de asientos por tenant">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '8px',
+              flexWrap: 'wrap'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
+                Asientos del Tenant: {cleanTenant}
+              </h3>
+              <StatusPill text={`${seatsList.length} ASIGNADOS`} tone="blue" />
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => navigateTo(routes.GOVERNANCE)}
+                style={secondaryBtnStyle(false)}
+              >
+                Ver GRC
+              </button>
+              <button
+                type="button"
+                disabled={loadingSeats}
+                onClick={() => loadSeatsForTenant(cleanTenant)}
+                style={secondaryBtnStyle(loadingSeats)}
+              >
+                {loadingSeats ? 'Cargando...' : 'Recargar asientos'}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              type="email"
+              value={seatEmailToRevoke}
+              onChange={(e) => setSeatEmailToRevoke(e.target.value)}
+              placeholder="Correo del usuario a retirar (ej. usuario@empresa.es)"
+              style={{
+                flex: '1 1 260px',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                background: UI_THEME.softBg,
+                color: UI_THEME.textPrimary,
+                border: `1px solid ${UI_THEME.borderStrong}`,
+                fontSize: '0.76rem'
+              }}
+            />
+            <button
+              type="button"
+              disabled={revokingSeat || !seatEmailToRevoke.trim()}
+              onClick={() => handleRevokeSeatSubmit()}
+              style={dangerBtnStyle(revokingSeat || !seatEmailToRevoke.trim())}
+            >
+              {revokingSeat ? 'Retirando asiento...' : 'Retirar asiento'}
+            </button>
+          </div>
+
+          {seatsList.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {seatsList.map((seat) => (
+                <div
+                  key={`${seat.email}-${seat.role}`}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '10px',
+                    flexWrap: 'wrap',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    background: UI_THEME.softBg,
+                    border: `1px solid ${UI_THEME.border}`,
+                    fontSize: '0.75rem'
+                  }}
+                >
+                  <div>
+                    <strong style={{ color: UI_THEME.textPrimary }}>{seat.email}</strong>{' '}
+                    <span className="saare-mono" style={{ color: UI_THEME.textMuted, fontSize: '0.7rem' }}>
+                      · {seat.role} · {seat.status}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setSeatEmailToRevoke(seat.email)}
+                      style={{ ...secondaryBtnStyle(false), padding: '5px 10px', fontSize: '0.7rem' }}
+                    >
+                      Seleccionar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={revokingSeat}
+                      onClick={() => handleRevokeSeatSubmit(seat.email)}
+                      style={{ ...dangerBtnStyle(revokingSeat), padding: '5px 10px', fontSize: '0.7rem' }}
+                    >
+                      Retirar asiento
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {seatFeedback && (
+            <div
+              role="status"
+              style={{
+                padding: '9px 12px',
+                borderRadius: '8px',
+                background: seatFeedback.type === 'success' ? UI_THEME.greenBg : UI_THEME.redBg,
+                border: `1px solid ${seatFeedback.type === 'success' ? '#86EFAC' : '#FCA5A5'}`,
+                color: seatFeedback.type === 'success' ? UI_THEME.green : UI_THEME.red,
+                fontSize: '0.74rem',
+                fontWeight: '600'
+              }}
+            >
+              {seatFeedback.text}
+            </div>
+          )}
+        </section>
+      )}
 
       <section
         aria-label="Indicadores operativos"
@@ -632,7 +929,7 @@ export default function OverviewView({
         </section>
       )}
 
-      {ConsultantPortfolioSlot}
+      {renderedPortfolioSlot}
     </div>
   );
 }

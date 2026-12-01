@@ -22,12 +22,14 @@ const UI_THEME = {
   tealBg: '#CCFBF1',
   green: '#15803D',
   greenBg: '#DCFCE7',
+  greenBorder: '#86EFAC',
   blue: '#1D4ED8',
   blueBg: '#DBEAFE',
   amber: '#B45309',
   amberBg: '#FEF3C7',
   red: '#B91C1C',
-  redBg: '#FEE2E2'
+  redBg: '#FEE2E2',
+  redBorder: '#FCA5A5'
 };
 
 const SAMPLE_PROMPTS = [
@@ -49,11 +51,11 @@ const SAMPLE_PROMPTS = [
 
 function StatusPill({ text, tone = 'neutral' }) {
   const paletteMap = {
-    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' },
+    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: UI_THEME.greenBorder },
     teal: { bg: UI_THEME.tealBg, color: UI_THEME.teal, border: '#99F6E4' },
     blue: { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' },
     warning: { bg: UI_THEME.amberBg, color: UI_THEME.amber, border: '#FCD34D' },
-    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' },
+    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: UI_THEME.redBorder },
     neutral: { bg: '#F1F5F9', color: '#334155', border: '#CBD5E1' }
   };
   const colors = paletteMap[tone] || paletteMap.neutral;
@@ -143,6 +145,12 @@ export default function RuntimeView({
     setLocalError('');
     if (!cmd) return;
 
+    const isEnabled = protocolCommandsEnabled?.[cmd.code] !== false;
+    if (!isEnabled) {
+      setLocalError(`El comando ${cmd.code} está desactivado en este tenant.`);
+      return;
+    }
+
     if (!canExecuteCommands) {
       setLocalError(`El rol actual no tiene permisos para ejecutar ${cmd.code}.`);
       return;
@@ -154,6 +162,28 @@ export default function RuntimeView({
       } catch (err) {
         setLocalError(err?.message || `Error al ejecutar el comando ${cmd.code}.`);
       }
+    }
+  };
+
+  const handleToggleCommandState = async (event, code) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (typeof onToggleProtocolCommand !== 'function') return;
+    setLocalError('');
+    try {
+      await onToggleProtocolCommand(code);
+    } catch (err) {
+      setLocalError(err?.message || `No se pudo cambiar el estado de ${code}.`);
+    }
+  };
+
+  const handleSetAllCommandsState = async (enabled) => {
+    if (typeof onSetAllProtocolCommands !== 'function') return;
+    setLocalError('');
+    try {
+      await onSetAllProtocolCommands(enabled);
+    } catch (err) {
+      setLocalError(err?.message || 'No se pudo actualizar el estado de los comandos.');
     }
   };
 
@@ -173,14 +203,6 @@ export default function RuntimeView({
     flexDirection: 'column',
     gap: '12px',
     minWidth: 0
-  };
-
-  const labelStyle = {
-    fontSize: '0.68rem',
-    fontWeight: '700',
-    color: UI_THEME.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em'
   };
 
   const primaryBtnStyle = (disabled = false) => ({
@@ -313,7 +335,7 @@ export default function RuntimeView({
               padding: '10px 14px',
               borderRadius: '8px',
               background: UI_THEME.redBg,
-              border: '1px solid #FCA5A5',
+              border: `1px solid ${UI_THEME.redBorder}`,
               color: UI_THEME.red,
               fontSize: '0.75rem',
               fontWeight: '600'
@@ -329,7 +351,7 @@ export default function RuntimeView({
               padding: '12px 14px',
               borderRadius: '10px',
               background: UI_THEME.softBg,
-              border: `1px solid ${isDenyVerdict ? '#FCA5A5' : '#86EFAC'}`,
+              border: `1px solid ${isDenyVerdict ? UI_THEME.redBorder : UI_THEME.greenBorder}`,
               display: 'flex',
               flexDirection: 'column',
               gap: '6px',
@@ -391,21 +413,63 @@ export default function RuntimeView({
           <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
             Comandos de Protocolo
           </h3>
-          <input
-            type="text"
-            value={dossierValue}
-            onChange={(e) => setDossierValue(e.target.value)}
-            placeholder="Referencia de expediente o activo (opcional)"
-            style={{
-              padding: '7px 12px',
-              borderRadius: '8px',
-              background: UI_THEME.softBg,
-              color: UI_THEME.textPrimary,
-              border: `1px solid ${UI_THEME.borderStrong}`,
-              fontSize: '0.74rem',
-              minWidth: '230px'
-            }}
-          />
+
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {commandsList.length > 0 && typeof onSetAllProtocolCommands === 'function' && (
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => handleSetAllCommandsState(true)}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '8px',
+                    background: UI_THEME.greenBg,
+                    color: UI_THEME.green,
+                    border: `1px solid ${UI_THEME.greenBorder}`,
+                    fontSize: '0.7rem',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  Activar todos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetAllCommandsState(false)}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '8px',
+                    background: UI_THEME.redBg,
+                    color: UI_THEME.red,
+                    border: `1px solid ${UI_THEME.redBorder}`,
+                    fontSize: '0.7rem',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  Desactivar todos
+                </button>
+              </div>
+            )}
+
+            <input
+              type="text"
+              value={dossierValue}
+              onChange={(e) => setDossierValue(e.target.value)}
+              placeholder="Referencia de expediente o activo (opcional)"
+              style={{
+                padding: '7px 12px',
+                borderRadius: '8px',
+                background: UI_THEME.softBg,
+                color: UI_THEME.textPrimary,
+                border: `1px solid ${UI_THEME.borderStrong}`,
+                fontSize: '0.74rem',
+                minWidth: '230px'
+              }}
+            />
+          </div>
         </div>
 
         {commandsList.length > 0 ? (
@@ -413,46 +477,98 @@ export default function RuntimeView({
             {commandsList.map((cmd) => {
               const isEnabled = protocolCommandsEnabled?.[cmd.code] !== false;
               const isRunning = runningProtocolCode === cmd.code;
-              const disabled = !isEnabled || Boolean(runningProtocolCode) || !canExecuteCommands;
+              const executeDisabled = !isEnabled || Boolean(runningProtocolCode) || !canExecuteCommands;
+              const canToggle = typeof onToggleProtocolCommand === 'function';
+
+              const cardBg = !isEnabled
+                ? UI_THEME.softBg
+                : cmd.danger
+                  ? UI_THEME.redBg
+                  : UI_THEME.greenBg;
+              const cardBorder = !isEnabled
+                ? UI_THEME.borderStrong
+                : cmd.danger
+                  ? UI_THEME.redBorder
+                  : UI_THEME.greenBorder;
+              const mainTextColor = !isEnabled
+                ? UI_THEME.textMuted
+                : cmd.danger
+                  ? UI_THEME.red
+                  : UI_THEME.green;
+
+              const badgeBg = !isEnabled
+                ? UI_THEME.mutedBarBg
+                : cmd.danger
+                  ? '#FCA5A5'
+                  : '#86EFAC';
+              const badgeColor = !isEnabled
+                ? UI_THEME.textSecondary
+                : cmd.danger
+                  ? '#7F1D1D'
+                  : '#14532D';
 
               return (
-                <button
+                <div
                   key={cmd.code}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => handleRunCommand(cmd)}
                   style={{
-                    padding: '7px 12px',
-                    borderRadius: '8px',
-                    background: !isEnabled
-                      ? UI_THEME.mutedBarBg
-                      : cmd.danger
-                        ? UI_THEME.redBg
-                        : UI_THEME.secondaryBtnBg,
-                    color: !isEnabled
-                      ? UI_THEME.textMuted
-                      : cmd.danger
-                        ? UI_THEME.red
-                        : UI_THEME.textPrimary,
-                    border: `1px solid ${
-                      !isEnabled
-                        ? UI_THEME.border
-                        : cmd.danger
-                          ? '#FCA5A5'
-                          : UI_THEME.borderStrong
-                    }`,
-                    fontSize: '0.72rem',
-                    fontWeight: '600',
-                    cursor: runningProtocolCode
-                      ? 'wait'
-                      : disabled
-                        ? 'not-allowed'
-                        : 'pointer',
-                    whiteSpace: 'nowrap'
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    borderRadius: '10px',
+                    background: cardBg,
+                    border: `1px solid ${cardBorder}`,
+                    overflow: 'hidden',
+                    opacity: isEnabled ? 1 : 0.85
                   }}
                 >
-                  {isRunning ? `Ejecutando ${cmd.code}...` : `${cmd.label} (${cmd.code})`}
-                </button>
+                  <button
+                    type="button"
+                    disabled={executeDisabled}
+                    onClick={() => handleRunCommand(cmd)}
+                    title={
+                      isEnabled
+                        ? `Ejecutar ${cmd.code}`
+                        : `${cmd.code} está desactivado (OFF)`
+                    }
+                    style={{
+                      padding: '7px 11px',
+                      background: 'transparent',
+                      color: mainTextColor,
+                      border: 'none',
+                      fontSize: '0.72rem',
+                      fontWeight: '700',
+                      cursor: runningProtocolCode
+                        ? 'wait'
+                        : executeDisabled
+                          ? 'not-allowed'
+                          : 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {isRunning ? `Ejecutando ${cmd.code}...` : `${cmd.label} (${cmd.code})`}
+                  </button>
+
+                  {canToggle && (
+                    <button
+                      type="button"
+                      onClick={(e) => handleToggleCommandState(e, cmd.code)}
+                      title={`Cambiar disponibilidad de ${cmd.code} (${isEnabled ? 'ON → OFF' : 'OFF → ON'})`}
+                      className="saare-mono"
+                      style={{
+                        padding: '7px 9px',
+                        background: badgeBg,
+                        color: badgeColor,
+                        border: 'none',
+                        borderLeft: `1px solid ${cardBorder}`,
+                        fontSize: '0.68rem',
+                        fontWeight: '800',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {isEnabled ? 'ON' : 'OFF'}
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -523,66 +639,6 @@ export default function RuntimeView({
           </div>
         )}
       </section>
-
-      {commandsList.length > 0 && typeof onToggleProtocolCommand === 'function' && (
-        <section style={cardStyle} aria-label="Habilitación de comandos de protocolo">
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '8px',
-              flexWrap: 'wrap'
-            }}
-          >
-            <span style={labelStyle}>Disponibilidad de comandos en consola</span>
-
-            {typeof onSetAllProtocolCommands === 'function' && (
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  onClick={() => onSetAllProtocolCommands(true)}
-                  style={{ ...secondaryBtnStyle(false), padding: '5px 10px', fontSize: '0.7rem' }}
-                >
-                  Activar todos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSetAllProtocolCommands(false)}
-                  style={{ ...secondaryBtnStyle(false), padding: '5px 10px', fontSize: '0.7rem' }}
-                >
-                  Desactivar todos
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {commandsList.map((cmd) => {
-              const active = protocolCommandsEnabled?.[cmd.code] !== false;
-              return (
-                <button
-                  key={cmd.code}
-                  type="button"
-                  onClick={() => onToggleProtocolCommand(cmd.code)}
-                  style={{
-                    padding: '5px 11px',
-                    borderRadius: '999px',
-                    background: active ? UI_THEME.greenBg : UI_THEME.mutedBarBg,
-                    color: active ? UI_THEME.green : UI_THEME.textMuted,
-                    border: `1px solid ${active ? '#86EFAC' : UI_THEME.border}`,
-                    fontSize: '0.7rem',
-                    fontWeight: '700',
-                    cursor: 'pointer'
-                  }}
-                >
-                  {cmd.code}: {active ? 'ON' : 'OFF'}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
     </div>
   );
 }
