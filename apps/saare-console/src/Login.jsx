@@ -236,28 +236,28 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#e9eaec] flex items-center justify-center p-4 font-sans text-[#1a1d20]">
-      <div className="bg-[#f6f6f5] border border-[#c8ccd1] rounded-2xl max-w-xl w-full p-8 shadow-xl space-y-6">
-        <div className="p-4 bg-[#e4e2dc] border border-[#c8ccd1] rounded-xl text-center">
-          <h1 className="text-base font-black text-[#1a1d20] tracking-wider uppercase">
+    <div className="min-h-screen bg-[#f1f5f9] flex items-center justify-center p-4 font-sans text-[#0f172a]">
+      <div className="bg-white border border-[#e2e8f0] rounded-xl max-w-xl w-full p-7 shadow-sm space-y-5">
+        <div className="p-4 bg-[#f8fafc] border border-[#e2e8f0] rounded-xl text-center">
+          <span className="inline-block px-2.5 py-0.5 mb-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ccfbf1] text-[#0f766e] border border-[#99f6e4]">
+            S.A.A.R.E. CONSOLE GRC &amp; COMPLIANCE
+          </span>
+          <h1 className="text-sm font-bold text-[#0f172a] tracking-wide uppercase">
             Sistema de Alineamiento, Auditoría y Resiliencia Estructural
           </h1>
-          <p className="text-[11px] text-[#4a5258] font-mono mt-1">
-            S.A.A.R.E. CONSOLE GRC &amp; COMPLIANCE
-          </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 p-1 bg-[#e4e2dc] border border-[#c8ccd1] rounded-xl">
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#f1f5f9] border border-[#e2e8f0] rounded-lg">
           <button
             type="button"
             onClick={() => {
               setAuthMode('LOGIN');
               setErrorMsg('');
             }}
-            className={`py-2.5 px-3 rounded-lg text-xs font-mono font-bold uppercase transition cursor-pointer ${
+            className={`py-2 px-3 rounded-md text-xs font-mono font-bold uppercase transition cursor-pointer ${
               authMode === 'LOGIN'
-                ? 'bg-[#4a5258] text-[#f6f6f5] border border-[#1a1d20]'
-                : 'text-[#4a5258] hover:text-[#1a1d20]'
+                ? 'bg-[#334155] text-white shadow-xs'
+                : 'text-[#475569] hover:text-[#0f172a]'
             }`}
           >
             Acceso Operador
@@ -268,23 +268,23 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
               setAuthMode('SANDBOX');
               setErrorMsg('');
             }}
-            className={`py-2.5 px-3 rounded-lg text-xs font-mono font-bold uppercase transition cursor-pointer ${
+            className={`py-2 px-3 rounded-md text-xs font-mono font-bold uppercase transition cursor-pointer ${
               authMode === 'SANDBOX'
-                ? 'bg-[#4a5258] text-[#f6f6f5] border border-[#1a1d20]'
-                : 'text-[#4a5258] hover:text-[#1a1d20]'
+                ? 'bg-[#334155] text-white shadow-xs'
+                : 'text-[#475569] hover:text-[#0f172a]'
             }`}
           >
             Alta Sandbox
           </button>
         </div>
 
-        <div className="text-center space-y-1.5">
-          <h2 className="text-base font-extrabold uppercase text-[#1a1d20] tracking-wide">
+        <div className="text-center space-y-1">
+          <h2 className="text-sm font-bold uppercase text-[#0f172a] tracking-wide">
             {authMode === 'SANDBOX'
-              ? 'ALTA DE ENTORNO SANDBOX MULTITENANT'
-              : 'ACCESO A NODO MULTITENANT Y BÓVEDA D1'}
+              ? 'Alta de Entorno Sandbox Multitenant'
+              : 'Acceso a Nodo Multitenant y Bóveda D1'}
           </h2>
-          <p className="text-xs text-[#4a5258] leading-relaxed max-w-md mx-auto">
+          <p className="text-xs text-[#475569] leading-relaxed max-w-md mx-auto">
             {authMode === 'SANDBOX'
               ? 'Crea un entorno aislado para probar políticas DLP, SoA/FRIA y sellado forense.'
               : 'Inicia sesión con aislamiento estricto por tenant y trazabilidad de auditoría.'}
@@ -292,7 +292,7 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
         </div>
 
         {errorMsg && (
-          <div className="p-3 bg-[#e4e2dc] border border-[#4a5258] text-[#1a1d20] text-xs rounded-lg text-center font-mono">
+          <div className="p-3 bg-[#fef2f2] border border-[#fecaca] text-[#b91c1c] text-xs rounded-lg text-center font-mono">
             {errorMsg}
           </div>
         )}
@@ -300,8 +300,8 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
         <form onSubmit={handleActivationSubmit} className="space-y-4">
           {authMode === 'SANDBOX' && (
             <div>
-              <label className="block text-[11px] font-mono font-bold text-[#4a5258] uppercase mb-1">
-                NOMBRE DEL RESPONSABLE:
+              <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                Nombre del responsable:
               </label>
               <input
                 type="text"
@@ -309,14 +309,14 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Nombre y apellidos"
-                className="w-full bg-white border border-[#b5b7b9] rounded-lg px-3 py-2.5 text-xs font-mono text-[#1a1d20] placeholder:text-[#6c737c] focus:outline-none focus:border-[#4a5258]"
+                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-[11px] font-mono font-bold text-[#4a5258] uppercase mb-1">
-              CORREO CORPORATIVO:
+            <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+              Correo corporativo:
             </label>
             <input
               type="email"
@@ -324,13 +324,13 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="operador@organizacion.es"
-              className="w-full bg-white border border-[#b5b7b9] rounded-lg px-3 py-2.5 text-xs font-mono text-[#1a1d20] placeholder:text-[#6c737c] focus:outline-none focus:border-[#4a5258]"
+              className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
             />
           </div>
 
           <div>
-            <label className="block text-[11px] font-mono font-bold text-[#4a5258] uppercase mb-1">
-              CONTRASEÑA:
+            <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+              Contraseña:
             </label>
             <input
               type="password"
@@ -338,14 +338,14 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••••••"
-              className="w-full bg-white border border-[#b5b7b9] rounded-lg px-3 py-2.5 text-xs font-mono text-[#1a1d20] placeholder:text-[#6c737c] focus:outline-none focus:border-[#4a5258]"
+              className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-mono font-bold text-[#4a5258] uppercase mb-1">
-                TENANT / ORGANIZACIÓN:
+              <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                Tenant / Organización:
               </label>
               <input
                 type="text"
@@ -355,19 +355,19 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
                 placeholder={
                   authMode === 'SANDBOX' ? 'Ej. ORG_CLIENT_01' : 'Opcional si va en el perfil'
                 }
-                className="w-full bg-white border border-[#b5b7b9] rounded-lg px-3 py-2.5 text-xs font-mono text-[#1a1d20] placeholder:text-[#6c737c] focus:outline-none focus:border-[#4a5258]"
+                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono font-bold text-[#4a5258] uppercase mb-1">
-                ROL DE OPERADOR:
+              <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                Rol de operador:
               </label>
               <select
                 value={authMode === 'SANDBOX' ? 'CISO_ADMIN' : role}
                 disabled={authMode === 'SANDBOX'}
                 onChange={(e) => setRole(e.target.value)}
-                className="w-full bg-white border border-[#b5b7b9] rounded-lg px-3 py-2.5 text-xs font-mono text-[#1a1d20] font-bold focus:outline-none focus:border-[#4a5258] cursor-pointer disabled:opacity-80"
+                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] font-semibold focus:outline-none focus:border-[#0f766e] cursor-pointer disabled:opacity-75"
               >
                 <option value="CISO_ADMIN">CISO ADMIN (L4)</option>
                 <option value="CISO_SECOPS_LEVEL_3">SECOPS (L3)</option>
@@ -384,11 +384,11 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
               id="terms"
               checked={acceptedTerms}
               onChange={(e) => setAcceptedTerms(e.target.checked)}
-              className="mt-0.5 accent-[#4a5258] cursor-pointer w-4 h-4"
+              className="mt-0.5 accent-[#334155] cursor-pointer w-4 h-4"
             />
             <label
               htmlFor="terms"
-              className="text-[11px] text-[#4a5258] leading-snug cursor-pointer select-none"
+              className="text-[11px] text-[#475569] leading-snug cursor-pointer select-none"
             >
               Acepto los términos operativos del tenant y la trazabilidad de auditoría asociada a mi
               sesión.
@@ -407,27 +407,27 @@ export default function Login({ onLoginSuccess, onBack, selectedPlan = '' }) {
                   setErrorMsg('');
                 })
               }
-              className="w-full py-3 bg-[#e4e2dc] hover:bg-[#d8dadf] text-[#1a1d20] border border-[#b5b7b9] rounded-xl text-xs font-bold transition uppercase tracking-wider cursor-pointer"
+              className="w-full py-2.5 bg-white hover:bg-[#f8fafc] text-[#1e293b] border border-[#cbd5e1] rounded-lg text-xs font-semibold transition uppercase tracking-wider cursor-pointer"
             >
-              {onBack ? 'VOLVER' : 'LIMPIAR'}
+              {onBack ? 'Volver' : 'Limpiar'}
             </button>
 
             <button
               type="submit"
               disabled={!acceptedTerms || loading}
-              className="w-full py-3 bg-[#4a5258] hover:bg-[#1a1d20] disabled:bg-[#c8ccd1] disabled:text-[#4a5258] text-[#f6f6f5] font-black rounded-xl text-xs transition uppercase tracking-wider shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-2.5 bg-[#334155] hover:bg-[#1e293b] disabled:bg-[#e2e8f0] disabled:text-[#64748b] text-white font-semibold rounded-lg text-xs transition uppercase tracking-wider shadow-xs flex items-center justify-center gap-2 cursor-pointer"
             >
               {loading
-                ? 'PROCESANDO...'
+                ? 'Procesando...'
                 : authMode === 'SANDBOX'
-                  ? 'CREAR ENTORNO Y ENTRAR'
-                  : 'ACTIVAR SESIÓN Y ENTRAR'}
+                  ? 'Crear entorno y entrar'
+                  : 'Activar sesión y entrar'}
             </button>
           </div>
         </form>
 
         {SAARE_CONFIG?.TRUST_ANCHOR && (
-          <div className="text-center text-[10px] font-mono text-[#6c737c] border-t border-[#c8ccd1] pt-3">
+          <div className="text-center text-[10px] font-mono text-[#64748b] border-t border-[#e2e8f0] pt-3">
             Trust Anchor: {SAARE_CONFIG.TRUST_ANCHOR}
           </div>
         )}
