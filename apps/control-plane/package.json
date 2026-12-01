@@ -1,7 +1,8 @@
 {
   "name": "control-plane",
   "version": "1.5.0",
-  "description": "S.A.A.R.E. Enterprise Control Plane - SGP 1.0 / MS3V (BLOCK LOGIC + SEMANTIC DETOX RAM)",
+  "description": "S.A.A.R.E. Enterprise Control Plane - SGP 1.0 / MS3V",
+  "type": "module",
   "main": "worker.js",
   "scripts": {
     "dev": "wrangler dev worker.js",
@@ -22,6 +23,13 @@
   ],
   "author": "S.A.A.R.E. Engineering",
   "license": "PROPRIETARY",
+  "dependencies": {
+    "@saare/ai-orchestrator": "workspace:*",
+    "@saare/audit-ledger": "workspace:*",
+    "@saare/boundary-validator": "workspace:*",
+    "@saare/database": "workspace:*",
+    "@saare/tenant-context": "workspace:*"
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261123.1",
     "@types/node": "^26.6.7",

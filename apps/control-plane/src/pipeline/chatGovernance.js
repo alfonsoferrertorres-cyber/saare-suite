@@ -1,6 +1,12 @@
 // control-plane/src/pipeline/chatGovernance.js
 // Pipeline de gobernanza en Capa 7 (S.A.A.R.E. / SGP 1.0 / Manual v4 AST & Detox)
 
+import { resolveTenantContext, runWithTenantContext } from "@saare/tenant-context";
+import { validateExAnte } from "@saare/boundary-validator";
+import { orchestrateModelTurn } from "@saare/ai-orchestrator";
+import { buildAuditRecord } from "@saare/audit-ledger";
+import { createTenantRepository } from "@saare/database";
+
 import { ComplianceEngine } from "../engines/complianceEngine.js";
 import { EvidenceVaultEngine } from "../engines/evidenceVaultEngine.js";
 import { generateProofBundle } from "../services/proofBundle.js";
@@ -555,6 +561,35 @@ async function invokeAgnosticLlmProvider(providerKey, sanitizedPrompt, modelName
   return `[S.A.A.R.E. SGP-1.0 NATIVE GOVERNANCE NODE / MS3V BLOCK LOGIC] Inferencia ejecutada bajo política ex-ante sobre ${provider.name}. Evidencia sellada (${authorName}).`;
 }
 
+async function persistWorkspaceLedgerRecord({
+  db,
+  tenantId,
+  traceId,
+  workerName,
+  eventType,
+  verdict,
+  payload,
+  previousHash
+}) {
+  if (!db) return null;
+  try {
+    const record = buildAuditRecord({
+      tenantId,
+      traceId,
+      eventType,
+      verdict,
+      payload,
+      previousHash
+    });
+    const repo = createTenantRepository(db, tenantId);
+    await repo.appendAuditEntry(record, { workerName: workerName || "saare-control-plane" });
+    return record;
+  } catch (err) {
+    console.error("[persistWorkspaceLedgerRecord] Error persistiendo en @saare/database:", err?.message || err);
+    return null;
+  }
+}
+
 export async function runChatGovernancePipeline({
   request,
   env,
@@ -692,291 +727,346 @@ export async function runChatGovernancePipeline({
 
   const tenant = normalizeTenantCode(scope.tenantId);
   const profileContext = resolveClientProfileContext(request, payloadBody, identity, cfIdentity);
+  const requestTraceId = `tr_llm_${Date.now()}_${crypto.randomUUID().substring(0, 8)}`;
 
-  const quotaCheck = await checkTenantQuotaAndStatus(env?.DB, tenant, tenantPlan, isMasterSession);
-  if (!quotaCheck.allowed) {
-    return jsonResponse({
-      error: quotaCheck.reason,
-      message: quotaCheck.reason === "MONTHLY_QUOTA_EXCEEDED"
-        ? "Cuota mensual de veredictos agotada para este tenant."
-        : "La suscripción del tenant no está activa.",
-      tenant,
-      usage: { used: quotaCheck.used, quota: quotaCheck.quota, status: quotaCheck.status }
-    }, 402, corsHeaders);
-  }
-
-  const effectiveEnv = payloadBody.dossierRef
-    ? { ...env, EXPEDIENTE_ID: String(payloadBody.dossierRef).trim().slice(0, 80) }
-    : env;
-
-  const [rulesEnabled, protocolCommandsMap, prevHash, customRulesRows] = await Promise.all([
-    getTenantRulesEnabled(env, tenant),
-    getTenantProtocolCommands(env, tenant),
-    getLatestTenantTraceHash ? getLatestTenantTraceHash(env?.DB, tenant) : Promise.resolve(GENESIS_TRACE_HASH),
-    env?.DB
-      ? env.DB.prepare(
-          "SELECT id, name, pattern, action, priority, enabled FROM custom_rules WHERE tenant_id = ? AND COALESCE(enabled, 1) = 1 ORDER BY COALESCE(priority, 100) ASC, name ASC"
-        ).bind(tenant).all().then((r) => r?.results || []).catch(() => [])
-      : Promise.resolve([])
-  ]);
-
-  const semanticCmd = parseSemanticCommand ? parseSemanticCommand(rawPrompt, effectiveEnv, payloadBody.commandCode) : null;
-  const commandCodeToCheck = semanticCmd?.code || (payloadBody.commandCode ? String(payloadBody.commandCode).trim().toUpperCase() : "");
-
-  if (commandCodeToCheck && !isMasterSession && !isProtocolCommandEnabled(protocolCommandsMap, commandCodeToCheck)) {
-    return jsonResponse({
-      error: "PROTOCOL_COMMAND_DISABLED",
-      message: `El comando de protocolo [${commandCodeToCheck}] está desactivado para el tenant [${tenant}].`,
-      commandCode: commandCodeToCheck,
-      tenant,
-      decision: "DENY",
-      verdict: "RECHAZADO"
-    }, 403, corsHeaders, { "X-SAARE-Verdict": "DENY", "X-SAARE-Tenant": tenant });
-  }
-
-  const ms3vVerdict = await engineBlockLogic(rawPrompt, approvedCommands, effectiveEnv).catch(() => ({
-    HASH: "",
-    TS: `${Date.now()}000000`,
-    EXECUTE: "EXEC_RESILIENT_OK",
-    STATUS: "ALLOW"
-  }));
-
-  if (ms3vVerdict.STATUS === "ABORT_SEQUENCE") {
-    return jsonResponse({
-      error: "MS3V_BLOCK_LOGIC_SECURITY_ABORT",
-      message: "Acceso bloqueado por el disyuntor lógico de la arquitectura MS3V.",
-      ms3vStatus: "ABORT_SEQUENCE",
-      tenant,
-      profile_context: profileContext
-    }, 400, corsHeaders);
-  }
-
-  const tenantCustomRules = rulesEnabled
-    ? customRulesRows.filter((r) => isSafeRegexPattern(r?.pattern) && Boolean(normalizeRuleAction(r?.action)))
-    : [];
-
-  const detoxResult = rulesEnabled && semanticDetox
-    ? semanticDetox.detoxify(rawPrompt, tenantCustomRules, { wrapUntrusted: true })
-    : {
-        status: rulesEnabled ? "DETOX_UNAVAILABLE" : "BYPASSED_RULES_DISABLED",
-        sanitizedText: rawPrompt,
-        cleanPrompt: rawPrompt,
-        rulesTriggered: [],
-        findings: [],
-        jailbreakDetected: false,
-        highRiskDetected: false,
-        piiDetected: false
-      };
-
-  const piiPass = sanitizePiiAndCustomRules(detoxResult.sanitizedText || rawPrompt, tenantCustomRules, rulesEnabled);
-  const sanitizedText = piiPass.sanitizedText;
-  const rulesTriggered = [...new Set([...(detoxResult.rulesTriggered || []), ...piiPass.extraRules])];
-
-  const astCheck = rulesEnabled ? inspectSyntacticToolCalls(rawPrompt, payloadBody) : { astInjectionDetected: false, violations: [] };
-  if (astCheck.astInjectionDetected && !rulesTriggered.includes("AST_TOOL_CALL_INJECTION")) {
-    rulesTriggered.push("AST_TOOL_CALL_INJECTION");
-  }
-
-  const mahalanobis = evaluateMahalanobisL7(rawPrompt, rulesTriggered, hasMediaAttachment);
-  const hasSpanishId = rulesEnabled && (hasSpanishIdCandidate(rawPrompt) || hasVerifiedSpanishId(rawPrompt));
-
-  const customHardBlockHit = rulesEnabled && tenantCustomRules.some((r) => {
-    if (!r?.pattern || !safeRegexTest(r.pattern, rawPrompt)) return false;
-    const actionUpper = normalizeRuleAction(r.action) || "BLOCK";
-    if (actionUpper === "ALLOW" || actionUpper === "LOG") return false;
-    const meta = `${r.name || ""} ${r.id || ""} ${actionUpper}`.toUpperCase();
-    const isPii = meta.includes("DNI") || meta.includes("NIE") || meta.includes("IBAN") || meta.includes("EMAIL") || meta.includes("RGPD") || meta.includes("DLP");
-    return !isPii && (actionUpper === "BLOCK" || meta.includes("INJECTION") || meta.includes("JAILBREAK"));
-  });
-
-  const strictHighRisk = !semanticCmd && rulesEnabled && (
-    Boolean(detoxResult.jailbreakDetected) ||
-    Boolean(detoxResult.highRiskDetected) ||
-    Boolean(pdfUnreadableOrScanned) ||
-    Boolean(astCheck.astInjectionDetected) ||
-    customHardBlockHit
-  );
-
-  const standardPiiRisk = !semanticCmd && rulesEnabled && !strictHighRisk && (
-    Boolean(detoxResult.piiDetected) ||
-    hasSpanishId ||
-    piiPass.extraRules.length > 0
-  );
-
-  const userChoice = payloadBody.userAction || "DEFAULT_POLICY";
-  const isBlocked = strictHighRisk || (standardPiiRisk && userChoice !== "SANITIZE_AND_SEND");
-  const finalDecision = semanticCmd ? semanticCmd.decision : (isBlocked ? "DENY" : "ALLOW");
-  const finalVerdict = semanticCmd ? semanticCmd.verdict : (isBlocked ? "RECHAZADO" : (rulesTriggered.length > 0 ? "SANCP_SANITIZED" : "PERMITIDO"));
-
-  const targetProvider = (payloadBody.provider || request.headers.get("x-saare-provider") || "GEMINI").toUpperCase();
-  const providerMeta = LLM_AGNOSTIC_PROVIDERS[targetProvider] || LLM_AGNOSTIC_PROVIDERS.GEMINI;
-  const user = profileContext.resolvedSubject;
-  const activeScenarioId = payloadBody.scenarioId || semanticCmd?.scenarioId || "cumplimiento_corporativo_integral";
-
-  const sgp7Dims = evaluateSgp1SevenDimensions({
-    isAuthenticated: Boolean(kvLicenseTenant || isAuthenticated),
-    user,
-    profileContext,
-    method,
-    clientIp,
-    tenant,
-    endpointPath: path,
-    rulesTriggered,
-    isBlocked,
-    activeScenarioId,
-    mahalanobis
-  });
-
-  const complianceAssessment = ComplianceEngine.mapExecutionToCompliance(activeScenarioId, finalDecision, rulesTriggered.join(", "));
-  const promptForLlm = (!isBlocked && userChoice === "SANITIZE_AND_SEND") ? sanitizedText : detoxResult.cleanPrompt;
-  const rawOutput = isBlocked
-    ? "[BLOQUEO EX-ANTE L7 / AST SHIELD] Petición interceptada y neutralizada en RAM antes de invocar al proveedor LLM."
-    : await invokeAgnosticLlmProvider(targetProvider, promptForLlm, payloadBody.model, effectiveEnv);
-  const llmOutputContent = sanitizePiiAndCustomRules(rawOutput, tenantCustomRules, rulesEnabled).sanitizedText;
-
-  const canonicalJcsSha256 = await computeSha256(
-    canonicalizeRfc8785(typeof payloadBody === "object" && payloadBody !== null ? { ...payloadBody, prompt: rawPrompt } : { prompt: rawPrompt })
-  );
-  const runId = await generateDeterministicEvidenceId(user, rawPrompt, payloadBody.evidence_id, tenant);
-  const rawPromptHash = await computeSha256(rawPrompt);
-  const verdictId = payloadBody.verdictId || `VRD-${new Date().getUTCFullYear()}-${runId.replace("EV-L7-", "")}`;
-  const traceId = `tr_llm_${Date.now()}_${crypto.randomUUID().substring(0, 8)}`;
-  const eventTimestamp = new Date().toISOString();
-  const latencyMs = parseFloat((performance.now() - startTime).toFixed(2));
-
-  const traceIntegrityHash = await computeTraceIntegrityHash({
-    traceId,
-    evidenceId: runId,
+  const tenantExecutionCtx = resolveTenantContext({
     tenantId: tenant,
-    user,
-    decision: finalDecision,
-    verdict: finalVerdict,
-    timestamp: eventTimestamp,
-    sanitizedPayload: sanitizedText,
-    payloadHash: rawPromptHash,
-    prevHash,
-    canonicalJcs: canonicalJcsSha256
+    traceId: requestTraceId,
+    actorId: profileContext.profileEmail || null,
+    metadata: {
+      path,
+      method,
+      browserProfile: profileContext.browserProfile,
+      clientProfile: profileContext.clientProfile
+    }
   });
 
-  const vaultEngine = new EvidenceVaultEngine(effectiveEnv);
-  const [, proofBundle] = await Promise.all([
-    vaultEngine.recordNodeEvidence({
-      trace_id: traceId,
-      evidence_id: runId,
-      verdictId,
-      tenant_id: tenant,
+  return runWithTenantContext(tenantExecutionCtx, async () => {
+    const quotaCheck = await checkTenantQuotaAndStatus(env?.DB, tenant, tenantPlan, isMasterSession);
+    if (!quotaCheck.allowed) {
+      return jsonResponse({
+        error: quotaCheck.reason,
+        message: quotaCheck.reason === "MONTHLY_QUOTA_EXCEEDED"
+          ? "Cuota mensual de veredictos agotada para este tenant."
+          : "La suscripción del tenant no está activa.",
+        tenant,
+        usage: { used: quotaCheck.used, quota: quotaCheck.quota, status: quotaCheck.status }
+      }, 402, corsHeaders);
+    }
+
+    const effectiveEnv = payloadBody.dossierRef
+      ? { ...env, EXPEDIENTE_ID: String(payloadBody.dossierRef).trim().slice(0, 80) }
+      : env;
+
+    const [rulesEnabled, protocolCommandsMap, prevHash, customRulesRows] = await Promise.all([
+      getTenantRulesEnabled(env, tenant),
+      getTenantProtocolCommands(env, tenant),
+      getLatestTenantTraceHash ? getLatestTenantTraceHash(env?.DB, tenant) : Promise.resolve(GENESIS_TRACE_HASH),
+      env?.DB
+        ? env.DB.prepare(
+            "SELECT id, name, pattern, action, priority, enabled FROM custom_rules WHERE tenant_id = ? AND COALESCE(enabled, 1) = 1 ORDER BY COALESCE(priority, 100) ASC, name ASC"
+          ).bind(tenant).all().then((r) => r?.results || []).catch(() => [])
+        : Promise.resolve([])
+    ]);
+
+    const semanticCmd = parseSemanticCommand ? parseSemanticCommand(rawPrompt, effectiveEnv, payloadBody.commandCode) : null;
+    const commandCodeToCheck = semanticCmd?.code || (payloadBody.commandCode ? String(payloadBody.commandCode).trim().toUpperCase() : "");
+
+    if (commandCodeToCheck && !isMasterSession && !isProtocolCommandEnabled(protocolCommandsMap, commandCodeToCheck)) {
+      return jsonResponse({
+        error: "PROTOCOL_COMMAND_DISABLED",
+        message: `El comando de protocolo [${commandCodeToCheck}] está desactivado para el tenant [${tenant}].`,
+        commandCode: commandCodeToCheck,
+        tenant,
+        decision: "DENY",
+        verdict: "RECHAZADO"
+      }, 403, corsHeaders, { "X-SAARE-Verdict": "DENY", "X-SAARE-Tenant": tenant });
+    }
+
+    const ms3vVerdict = await engineBlockLogic(rawPrompt, approvedCommands, effectiveEnv).catch(() => ({
+      HASH: "",
+      TS: `${Date.now()}000000`,
+      EXECUTE: "EXEC_RESILIENT_OK",
+      STATUS: "ALLOW"
+    }));
+
+    if (ms3vVerdict.STATUS === "ABORT_SEQUENCE") {
+      return jsonResponse({
+        error: "MS3V_BLOCK_LOGIC_SECURITY_ABORT",
+        message: "Acceso bloqueado por el disyuntor lógico de la arquitectura MS3V.",
+        ms3vStatus: "ABORT_SEQUENCE",
+        tenant,
+        profile_context: profileContext
+      }, 400, corsHeaders);
+    }
+
+    const boundaryCheck = validateExAnte({
+      ...payloadBody,
+      tenantId: tenant,
+      prompt: rawPrompt
+    });
+
+    const tenantCustomRules = rulesEnabled
+      ? customRulesRows.filter((r) => isSafeRegexPattern(r?.pattern) && Boolean(normalizeRuleAction(r?.action)))
+      : [];
+
+    const detoxResult = rulesEnabled && semanticDetox
+      ? semanticDetox.detoxify(rawPrompt, tenantCustomRules, { wrapUntrusted: true })
+      : {
+          status: rulesEnabled ? "DETOX_UNAVAILABLE" : "BYPASSED_RULES_DISABLED",
+          sanitizedText: rawPrompt,
+          cleanPrompt: rawPrompt,
+          rulesTriggered: [],
+          findings: [],
+          jailbreakDetected: false,
+          highRiskDetected: false,
+          piiDetected: false
+        };
+
+    const piiPass = sanitizePiiAndCustomRules(detoxResult.sanitizedText || rawPrompt, tenantCustomRules, rulesEnabled);
+    const sanitizedText = piiPass.sanitizedText;
+    const rulesTriggered = [...new Set([
+      ...(detoxResult.rulesTriggered || []),
+      ...piiPass.extraRules,
+      ...(boundaryCheck?.verdict === "RECHAZADO" ? ["BOUNDARY_EX_ANTE_REJECTED"] : [])
+    ])];
+
+    const astCheck = rulesEnabled ? inspectSyntacticToolCalls(rawPrompt, payloadBody) : { astInjectionDetected: false, violations: [] };
+    if (astCheck.astInjectionDetected && !rulesTriggered.includes("AST_TOOL_CALL_INJECTION")) {
+      rulesTriggered.push("AST_TOOL_CALL_INJECTION");
+    }
+
+    const mahalanobis = evaluateMahalanobisL7(rawPrompt, rulesTriggered, hasMediaAttachment);
+    const hasSpanishId = rulesEnabled && (hasSpanishIdCandidate(rawPrompt) || hasVerifiedSpanishId(rawPrompt));
+
+    const customHardBlockHit = rulesEnabled && tenantCustomRules.some((r) => {
+      if (!r?.pattern || !safeRegexTest(r.pattern, rawPrompt)) return false;
+      const actionUpper = normalizeRuleAction(r.action) || "BLOCK";
+      if (actionUpper === "ALLOW" || actionUpper === "LOG") return false;
+      const meta = `${r.name || ""} ${r.id || ""} ${actionUpper}`.toUpperCase();
+      const isPii = meta.includes("DNI") || meta.includes("NIE") || meta.includes("IBAN") || meta.includes("EMAIL") || meta.includes("RGPD") || meta.includes("DLP");
+      return !isPii && (actionUpper === "BLOCK" || meta.includes("INJECTION") || meta.includes("JAILBREAK"));
+    });
+
+    const strictHighRisk = !semanticCmd && rulesEnabled && (
+      Boolean(detoxResult.jailbreakDetected) ||
+      Boolean(detoxResult.highRiskDetected) ||
+      Boolean(pdfUnreadableOrScanned) ||
+      Boolean(astCheck.astInjectionDetected) ||
+      customHardBlockHit
+    );
+
+    const standardPiiRisk = !semanticCmd && rulesEnabled && !strictHighRisk && (
+      Boolean(detoxResult.piiDetected) ||
+      hasSpanishId ||
+      piiPass.extraRules.length > 0
+    );
+
+    const userChoice = payloadBody.userAction || "DEFAULT_POLICY";
+    const isBlocked = strictHighRisk || (standardPiiRisk && userChoice !== "SANITIZE_AND_SEND");
+    const finalDecision = semanticCmd ? semanticCmd.decision : (isBlocked ? "DENY" : "ALLOW");
+    const finalVerdict = semanticCmd ? semanticCmd.verdict : (isBlocked ? "RECHAZADO" : (rulesTriggered.length > 0 ? "SANCP_SANITIZED" : "PERMITIDO"));
+
+    const targetProvider = (payloadBody.provider || request.headers.get("x-saare-provider") || "GEMINI").toUpperCase();
+    const providerMeta = LLM_AGNOSTIC_PROVIDERS[targetProvider] || LLM_AGNOSTIC_PROVIDERS.GEMINI;
+    const user = profileContext.resolvedSubject;
+    const activeScenarioId = payloadBody.scenarioId || semanticCmd?.scenarioId || "cumplimiento_corporativo_integral";
+
+    const sgp7Dims = evaluateSgp1SevenDimensions({
+      isAuthenticated: Boolean(kvLicenseTenant || isAuthenticated),
       user,
-      prompt: rawPrompt,
-      sanitized_payload: sanitizedText,
-      responseOutput: llmOutputContent,
-      latency: latencyMs,
-      evaluator_chain: {
-        final_evaluator: `MS3V_BLOCK_LOGIC_PEP_L7 + AST_SHIELD [${providerMeta.name}]`,
-        profile_context: profileContext,
-        sgp1_dimensions: sgp7Dims,
-        mahalanobis_evaluation: mahalanobis,
-        canonical_jcs_sha256: canonicalJcsSha256,
-        prev_hash: prevHash,
-        trace_integrity_hash: traceIntegrityHash
-      },
-      verdict_data: {
-        verdict: finalVerdict,
-        action: finalDecision,
-        rules: rulesTriggered,
-        ms3vHash: traceIntegrityHash,
-        ms3vTimestampNs: ms3vVerdict.TS,
-        executedCommand: ms3vVerdict.EXECUTE
-      },
-      compliance: complianceAssessment,
-      payload_hash: rawPromptHash
-    }).catch((e) => console.error("[runChatGovernancePipeline] recordNodeEvidence:", e?.message || e)),
-    generateProofBundle({
-      id: runId,
-      evidence_id: runId,
-      trace_id: traceId,
-      verdictId,
+      profileContext,
+      method,
+      clientIp,
+      tenant,
+      endpointPath: path,
+      rulesTriggered,
+      isBlocked,
+      activeScenarioId,
+      mahalanobis
+    });
+
+    const complianceAssessment = ComplianceEngine.mapExecutionToCompliance(activeScenarioId, finalDecision, rulesTriggered.join(", "));
+    const promptForLlm = (!isBlocked && userChoice === "SANITIZE_AND_SEND") ? sanitizedText : detoxResult.cleanPrompt;
+
+    let llmOutputContent;
+    let orchestrationResult = null;
+
+    if (isBlocked) {
+      llmOutputContent = "[BLOQUEO EX-ANTE L7 / AST SHIELD] Petición interceptada y neutralizada en RAM antes de invocar al proveedor LLM.";
+    } else {
+      orchestrationResult = await orchestrateModelTurn({
+        sanitizedInput: boundaryCheck?.sanitizedPayload?.prompt || promptForLlm,
+        previousHash: prevHash,
+        modelRunner: async () => invokeAgnosticLlmProvider(targetProvider, promptForLlm, payloadBody.model, effectiveEnv)
+      }).catch(() => null);
+
+      const candidateOutput = orchestrationResult?.output ?? await invokeAgnosticLlmProvider(targetProvider, promptForLlm, payloadBody.model, effectiveEnv);
+      llmOutputContent = sanitizePiiAndCustomRules(candidateOutput, tenantCustomRules, rulesEnabled).sanitizedText;
+    }
+
+    const canonicalJcsSha256 = await computeSha256(
+      canonicalizeRfc8785(typeof payloadBody === "object" && payloadBody !== null ? { ...payloadBody, prompt: rawPrompt } : { prompt: rawPrompt })
+    );
+    const runId = await generateDeterministicEvidenceId(user, rawPrompt, payloadBody.evidence_id, tenant);
+    const rawPromptHash = await computeSha256(rawPrompt);
+    const verdictId = payloadBody.verdictId || `VRD-${new Date().getUTCFullYear()}-${runId.replace("EV-L7-", "")}`;
+    const traceId = requestTraceId;
+    const eventTimestamp = new Date().toISOString();
+    const latencyMs = parseFloat((performance.now() - startTime).toFixed(2));
+
+    const traceIntegrityHash = await computeTraceIntegrityHash({
+      traceId,
+      evidenceId: runId,
+      tenantId: tenant,
+      user,
       decision: finalDecision,
       verdict: finalVerdict,
-      user,
+      timestamp: eventTimestamp,
+      sanitizedPayload: sanitizedText,
+      payloadHash: rawPromptHash,
+      prevHash,
+      canonicalJcs: canonicalJcsSha256
+    });
+
+    const vaultEngine = new EvidenceVaultEngine(effectiveEnv);
+    const [, proofBundle, workspaceLedgerRecord] = await Promise.all([
+      vaultEngine.recordNodeEvidence({
+        trace_id: traceId,
+        evidence_id: runId,
+        verdictId,
+        tenant_id: tenant,
+        user,
+        prompt: rawPrompt,
+        sanitized_payload: sanitizedText,
+        responseOutput: llmOutputContent,
+        latency: latencyMs,
+        evaluator_chain: {
+          final_evaluator: `MS3V_BLOCK_LOGIC_PEP_L7 + AST_SHIELD [${providerMeta.name}]`,
+          profile_context: profileContext,
+          sgp1_dimensions: sgp7Dims,
+          mahalanobis_evaluation: mahalanobis,
+          canonical_jcs_sha256: canonicalJcsSha256,
+          prev_hash: prevHash,
+          trace_integrity_hash: traceIntegrityHash
+        },
+        verdict_data: {
+          verdict: finalVerdict,
+          action: finalDecision,
+          rules: rulesTriggered,
+          ms3vHash: traceIntegrityHash,
+          ms3vTimestampNs: ms3vVerdict.TS,
+          executedCommand: ms3vVerdict.EXECUTE
+        },
+        compliance: complianceAssessment,
+        payload_hash: rawPromptHash
+      }).catch((e) => console.error("[runChatGovernancePipeline] recordNodeEvidence:", e?.message || e)),
+      generateProofBundle({
+        id: runId,
+        evidence_id: runId,
+        trace_id: traceId,
+        verdictId,
+        decision: finalDecision,
+        verdict: finalVerdict,
+        user,
+        tenant,
+        profile_context: profileContext,
+        prompt: rawPrompt,
+        timestamp: eventTimestamp,
+        ms3vAudit: {
+          hash: traceIntegrityHash,
+          prevHash,
+          canonicalJcsSha256,
+          mahalanobisDistance: mahalanobis.distance,
+          timestampNs: ms3vVerdict.TS,
+          executedCommand: ms3vVerdict.EXECUTE
+        },
+        complianceImpact: complianceAssessment.compliance_impact,
+        doubleChainOfCustody: { doubleChainOfCustody: true }
+      }, effectiveEnv).catch(() => null),
+      persistWorkspaceLedgerRecord({
+        db: env?.DB,
+        tenantId: tenant,
+        traceId,
+        workerName: env?.WORKER_NAME || "saare-control-plane",
+        eventType: isBlocked ? "L7_PIPELINE_BLOCKED" : "L7_PIPELINE_EVALUATED",
+        verdict: isBlocked ? "RECHAZADO" : "VALIDADO",
+        payload: {
+          evidenceId: runId,
+          decision: finalDecision,
+          verdict: finalVerdict,
+          rulesTriggered,
+          traceIntegrityHash
+        },
+        previousHash: prevHash
+      })
+    ]);
+
+    const usageOp = incrementTenantUsage(env?.DB, tenant, 1);
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(usageOp);
+    } else {
+      await usageOp;
+    }
+
+    const sgp1ProofContract = buildSgp1ProofContract({
+      nodeId: profileContext.nodeId,
+      verdict: finalDecision,
+      structuralDelta: sgp7Dims.structural_delta,
+      ms3vHash: traceIntegrityHash,
+      proofBundle,
+      env: effectiveEnv,
+      canonicalJcsHash: canonicalJcsSha256
+    });
+
+    if (isBlocked) {
+      return buildUnifiedBlockResponse({
+        isAstInjection: astCheck.astInjectionDetected,
+        finalDecision,
+        finalVerdict,
+        tenant,
+        latencyMs,
+        traceIntegrityHash,
+        canonicalJcsSha256,
+        rulesTriggered,
+        sgp1ProofContract,
+        evidenceId: runId,
+        traceId,
+        jsonResponse,
+        corsHeaders
+      });
+    }
+
+    return jsonResponse({
+      success: true,
       tenant,
       profile_context: profileContext,
-      prompt: rawPrompt,
-      timestamp: eventTimestamp,
-      ms3vAudit: {
-        hash: traceIntegrityHash,
-        prevHash,
-        canonicalJcsSha256,
-        mahalanobisDistance: mahalanobis.distance,
-        timestampNs: ms3vVerdict.TS,
-        executedCommand: ms3vVerdict.EXECUTE
+      evidence_id: runId,
+      trace_id: traceId,
+      canonical_jcs_sha256: canonicalJcsSha256,
+      mahalanobis,
+      chainHash: traceIntegrityHash,
+      prevHash,
+      decision: finalDecision,
+      verdict: finalVerdict,
+      sanitizedPrompt: sanitizedText,
+      sanitizedOutput: llmOutputContent,
+      sgp1: sgp7Dims,
+      proof_block: sgp1ProofContract,
+      compliance: complianceAssessment,
+      orchestration: orchestrationResult ? { verdict: orchestrationResult.verdict, hash: orchestrationResult.entryHash } : null,
+      ledger_record: workspaceLedgerRecord ? { entryHash: workspaceLedgerRecord.entryHash, eventType: workspaceLedgerRecord.eventType } : null,
+      inference: {
+        provider: targetProvider,
+        model: payloadBody.model || "gpt-4o",
+        responseContent: llmOutputContent
       },
-      complianceImpact: complianceAssessment.compliance_impact,
-      doubleChainOfCustody: { doubleChainOfCustody: true }
-    }, effectiveEnv).catch(() => null)
-  ]);
-
-  const usageOp = incrementTenantUsage(env?.DB, tenant, 1);
-  if (ctx && typeof ctx.waitUntil === "function") {
-    ctx.waitUntil(usageOp);
-  } else {
-    await usageOp;
-  }
-
-  const sgp1ProofContract = buildSgp1ProofContract({
-    nodeId: profileContext.nodeId,
-    verdict: finalDecision,
-    structuralDelta: sgp7Dims.structural_delta,
-    ms3vHash: traceIntegrityHash,
-    proofBundle,
-    env: effectiveEnv,
-    canonicalJcsHash: canonicalJcsSha256
-  });
-
-  if (isBlocked) {
-    return buildUnifiedBlockResponse({
-      isAstInjection: astCheck.astInjectionDetected,
-      finalDecision,
-      finalVerdict,
-      tenant,
-      latencyMs,
-      traceIntegrityHash,
-      canonicalJcsSha256,
-      rulesTriggered,
-      sgp1ProofContract,
-      evidenceId: runId,
-      traceId,
-      jsonResponse,
-      corsHeaders
+      proofBundle
+    }, 200, corsHeaders, {
+      "X-SAARE-Verdict": finalDecision,
+      "X-SAARE-Tenant": tenant,
+      "X-SAARE-Latency-Ms": latencyMs.toString(),
+      "X-SAARE-MS3V-Hash": traceIntegrityHash
     });
-  }
-
-  return jsonResponse({
-    success: true,
-    tenant,
-    profile_context: profileContext,
-    evidence_id: runId,
-    trace_id: traceId,
-    canonical_jcs_sha256: canonicalJcsSha256,
-    mahalanobis,
-    chainHash: traceIntegrityHash,
-    prevHash,
-    decision: finalDecision,
-    verdict: finalVerdict,
-    sanitizedPrompt: sanitizedText,
-    sanitizedOutput: llmOutputContent,
-    sgp1: sgp7Dims,
-    proof_block: sgp1ProofContract,
-    compliance: complianceAssessment,
-    inference: {
-      provider: targetProvider,
-      model: payloadBody.model || "gpt-4o",
-      responseContent: llmOutputContent
-    },
-    proofBundle
-  }, 200, corsHeaders, {
-    "X-SAARE-Verdict": finalDecision,
-    "X-SAARE-Tenant": tenant,
-    "X-SAARE-Latency-Ms": latencyMs.toString(),
-    "X-SAARE-MS3V-Hash": traceIntegrityHash
   });
 }

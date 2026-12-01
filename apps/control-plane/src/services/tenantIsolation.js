@@ -1,14 +1,14 @@
 // control-plane/src/services/tenantIsolation.js
-// Aislamiento multitenant determinista y validación de conflictos en Capa 7 (S.A.A.R.E. / SGP 1.0)
+// Adaptador HTTP/Worker de aislamiento multitenant sobre @saare/tenant-context
+
+import {
+  normalizeTenantId,
+  resolveTenantContext,
+  runWithTenantContext
+} from "@saare/tenant-context";
 
 export function normalizeTenantCode(rawTenant = "") {
-  return String(rawTenant || "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^_|_$/g, "")
-    .slice(0, 32);
+  return normalizeTenantId(rawTenant, { maxLength: 32 });
 }
 
 export function resolveConfiguredDefaultTenant(env = {}) {
@@ -156,4 +156,22 @@ export function assertTenantScope({
     requestedTenant: effectiveRequested || null,
     tenantId: resolved.tenantId
   };
+}
+
+export function buildTenantExecutionContext(scopeResult, { traceId, actorId = null, metadata = {} } = {}) {
+  return resolveTenantContext({
+    tenantId: scopeResult?.tenantId,
+    traceId,
+    actorId,
+    metadata: {
+      ...metadata,
+      boundTenant: scopeResult?.boundTenant || null,
+      requestedTenant: scopeResult?.requestedTenant || null
+    }
+  });
+}
+
+export function withTenantScope(scopeResult, fn, options = {}) {
+  const ctx = buildTenantExecutionContext(scopeResult, options);
+  return runWithTenantContext(ctx, () => fn(ctx));
 }
