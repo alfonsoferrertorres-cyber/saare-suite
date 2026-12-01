@@ -389,15 +389,19 @@ export default function AdministrationView({
     if (typeof apiService?.clearToken === 'function') {
       apiService.clearToken();
     }
-    if (typeof clearSession === 'function') {
-      clearSession('Token y sesión revocados desde administración.');
-    } else if (typeof syncSessionTokenState === 'function') {
+    if (typeof syncSessionTokenState === 'function') {
       syncSessionTokenState();
     }
     setIssuedTokenOnce('');
-    setApiTokensList([]);
     setLicenseSummary(null);
-    setFeedback('Token eliminado y sesión cerrada.', 'info');
+    const msg = `Token local limpiado para ${tenantLabel}.`;
+    setFeedback(msg, 'info');
+    pushActivity({
+      module: 'ADMINISTRATION',
+      action: 'CLEAR_TOKEN',
+      status: EXECUTION_STATUS.VERIFIED,
+      summary: msg
+    });
   };
 
   const handleApplyTenantContext = (e) => {
@@ -517,7 +521,7 @@ export default function AdministrationView({
     });
   };
 
-  const handleDownloadManifest = async () => {
+  const handleDownloadManifest = async (preferIso27037 = false) => {
     if (manifestBusy) return;
     if (!can(CONSOLE_ACTIONS.EXPORT_CUSTODY) && !can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS)) {
       setFeedback('Permiso denegado para descargar manifiestos.', 'error');
@@ -525,10 +529,15 @@ export default function AdministrationView({
     }
 
     setManifestBusy(true);
-    setFeedback(`Solicitando manifiesto técnico ISO/IEC 27037 para ${tenantLabel}...`, 'info');
+    setFeedback(
+      preferIso27037
+        ? `Solicitando manifiesto técnico ISO/IEC 27037 para ${tenantLabel}...`
+        : `Solicitando manifiesto técnico para ${tenantLabel}...`,
+      'info'
+    );
 
     try {
-      if (typeof onDownloadIso27037Manifest === 'function') {
+      if (preferIso27037 && typeof onDownloadIso27037Manifest === 'function') {
         const result = await onDownloadIso27037Manifest();
         if (result && result.ok === false) {
           throw new Error(result.error || 'No se pudo descargar el manifiesto ISO/IEC 27037');
@@ -537,7 +546,7 @@ export default function AdministrationView({
         setFeedback(msg, 'success');
         pushActivity({
           module: 'ADMINISTRATION',
-          action: 'DOWNLOAD_MANIFEST',
+          action: 'DOWNLOAD_ISO27037_MANIFEST',
           status: EXECUTION_STATUS.VERIFIED,
           summary: msg
         });
@@ -750,7 +759,10 @@ export default function AdministrationView({
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Tenant activo</span>
-            <StatusPill text={activeTenant ? 'AISLADO' : 'VACÍO'} tone={activeTenant ? 'teal' : 'neutral'} />
+            <StatusPill
+              text={activeTenant ? 'AISLADO' : 'VACÍO'}
+              tone={activeTenant ? 'teal' : 'neutral'}
+            />
           </div>
           <strong
             className="saare-mono"
@@ -848,6 +860,10 @@ export default function AdministrationView({
               <span style={{ color: UI_THEME.textMuted }}>Referencia clave:</span>{' '}
               <strong className="saare-mono">{licenseSummary.keyRef}</strong>
             </div>
+            <div>
+              <span style={{ color: UI_THEME.textMuted }}>Caducidad:</span>{' '}
+              <strong className="saare-mono">{licenseSummary.expiresAt}</strong>
+            </div>
           </div>
         </section>
       )}
@@ -878,7 +894,8 @@ export default function AdministrationView({
         </form>
       </section>
 
-      <section style={cardStyle} aria-label="Credenciales, sesión y despliegue">
+      {/* 1. SESIÓN */}
+      <section style={cardStyle} aria-label="Sesión">
         <div
           style={{
             display: 'flex',
@@ -888,12 +905,18 @@ export default function AdministrationView({
             flexWrap: 'wrap'
           }}
         >
-          <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
-            Credenciales, Sesión y Despliegue
-          </h3>
-          <span style={{ fontSize: '0.72rem', color: UI_THEME.textMuted }}>
-            El acceso y las operaciones dependen del rol activo ({role})
-          </span>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
+              Sesión
+            </h3>
+            <span style={{ fontSize: '0.72rem', color: UI_THEME.textMuted }}>
+              Autenticación del operador, rotación de token, plazas y cierre de sesión ({role})
+            </span>
+          </div>
+          <StatusPill
+            text={effectiveTokenPresent ? 'SESIÓN ACTIVA' : 'SIN SESIÓN'}
+            tone={effectiveTokenPresent ? 'success' : 'warning'}
+          />
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -901,117 +924,20 @@ export default function AdministrationView({
             {effectiveTokenPresent ? 'Gestionar token / sesión' : 'Cargar token / iniciar sesión'}
           </button>
 
-          {effectiveTokenPresent && (
+          {effectiveTokenPresent && can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS) && (
             <button
               type="button"
-              onClick={handleClearTokenOnly}
+              onClick={handleRotateActiveToken}
               disabled={tokenBusy}
               style={secondaryBtnStyle(tokenBusy)}
             >
-              Limpiar token
+              {tokenBusy ? 'Rotando...' : 'Rotar token'}
             </button>
           )}
-
-          <button
-            type="button"
-            disabled={licenseBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)}
-            onClick={handleVerifyCredential}
-            style={{
-              ...secondaryBtnStyle(licenseBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)),
-              cursor: licenseBusy
-                ? 'wait'
-                : can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)
-                  ? 'pointer'
-                  : 'not-allowed'
-            }}
-          >
-            {licenseBusy ? 'Verificando...' : 'Verificar credencial'}
-          </button>
-
-          <button
-            type="button"
-            disabled={tokenBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)}
-            onClick={handleGenerateAuditToken}
-            style={{
-              ...secondaryBtnStyle(tokenBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)),
-              cursor: tokenBusy
-                ? 'wait'
-                : can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)
-                  ? 'pointer'
-                  : 'not-allowed'
-            }}
-          >
-            {tokenBusy ? 'Generando...' : 'Credencial auditoría'}
-          </button>
-
-          <button
-            type="button"
-            disabled={!can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS)}
-            onClick={handleDownloadSidecar}
-            style={secondaryBtnStyle(!can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS))}
-          >
-            Descargar Sidecar L7
-          </button>
-
-          <button
-            type="button"
-            disabled={
-              manifestBusy ||
-              (!can(CONSOLE_ACTIONS.EXPORT_CUSTODY) &&
-                !can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS))
-            }
-            onClick={handleDownloadManifest}
-            style={{
-              ...secondaryBtnStyle(
-                manifestBusy ||
-                  (!can(CONSOLE_ACTIONS.EXPORT_CUSTODY) &&
-                    !can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS))
-              ),
-              cursor: manifestBusy ? 'wait' : 'pointer'
-            }}
-          >
-            {manifestBusy ? 'Descargando...' : 'Manifiesto técnico'}
-          </button>
 
           {typeof onOpenSeatsModal === 'function' && (
             <button type="button" onClick={onOpenSeatsModal} style={secondaryBtnStyle(false)}>
               Gestionar plazas
-            </button>
-          )}
-
-          {typeof onDownloadL7Extension === 'function' && (
-            <button type="button" onClick={onDownloadL7Extension} style={secondaryBtnStyle(false)}>
-              Extensión L7
-            </button>
-          )}
-
-          {typeof onDownloadGpoReg === 'function' && (
-            <button type="button" onClick={onDownloadGpoReg} style={secondaryBtnStyle(false)}>
-              Política GPO (.reg)
-            </button>
-          )}
-
-          {typeof onDownloadK8sManifest === 'function' && (
-            <button type="button" onClick={onDownloadK8sManifest} style={secondaryBtnStyle(false)}>
-              Manifiesto K8s
-            </button>
-          )}
-
-          {typeof onDownloadIso42001Dossier === 'function' && (
-            <button type="button" onClick={onDownloadIso42001Dossier} style={secondaryBtnStyle(false)}>
-              Dossier ISO 42001
-            </button>
-          )}
-
-          {typeof onExportSovereigntyCert === 'function' && (
-            <button type="button" onClick={onExportSovereigntyCert} style={secondaryBtnStyle(false)}>
-              Certificado soberanía
-            </button>
-          )}
-
-          {typeof onExportTracesJson === 'function' && (
-            <button type="button" onClick={onExportTracesJson} style={secondaryBtnStyle(false)}>
-              Exportar trazas
             </button>
           )}
 
@@ -1025,7 +951,7 @@ export default function AdministrationView({
         {tokenPanelOpen && typeof onOpenAuthModal !== 'function' && (
           <div
             style={{
-              marginTop: '8px',
+              marginTop: '6px',
               padding: '14px',
               borderRadius: '10px',
               background: UI_THEME.softBg,
@@ -1057,16 +983,6 @@ export default function AdministrationView({
               >
                 Emitir API token
               </button>
-              {effectiveTokenPresent && can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS) && (
-                <button
-                  type="button"
-                  onClick={handleRotateActiveToken}
-                  disabled={tokenBusy}
-                  style={secondaryBtnStyle(tokenBusy)}
-                >
-                  Rotar token activo
-                </button>
-              )}
             </div>
 
             {tokenMode === 'MANUAL' && (
@@ -1157,7 +1073,12 @@ export default function AdministrationView({
                 <strong>Token emitido (cópialo ahora, solo se muestra una vez):</strong>
                 <div
                   className="saare-mono"
-                  style={{ marginTop: '4px', wordBreak: 'break-all', userSelect: 'all', color: UI_THEME.textPrimary }}
+                  style={{
+                    marginTop: '4px',
+                    wordBreak: 'break-all',
+                    userSelect: 'all',
+                    color: UI_THEME.textPrimary
+                  }}
                 >
                   {issuedTokenOnce}
                 </div>
@@ -1204,6 +1125,182 @@ export default function AdministrationView({
             )}
           </div>
         )}
+      </section>
+
+      {/* 2. CREDENCIALES */}
+      <section style={cardStyle} aria-label="Credenciales">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <div>
+            <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
+              Credenciales
+            </h3>
+            <span style={{ fontSize: '0.72rem', color: UI_THEME.textMuted }}>
+              Validación de licencia, tokens de auditoría y exportación de evidencias/certificados
+            </span>
+          </div>
+          <StatusPill
+            text={effectiveTokenPresent ? 'TOKEN ACTIVO' : 'SIN TOKEN'}
+            tone={effectiveTokenPresent ? 'teal' : 'neutral'}
+          />
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            disabled={licenseBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)}
+            onClick={handleVerifyCredential}
+            style={{
+              ...secondaryBtnStyle(licenseBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)),
+              cursor: licenseBusy
+                ? 'wait'
+                : can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)
+                  ? 'pointer'
+                  : 'not-allowed'
+            }}
+          >
+            {licenseBusy ? 'Verificando...' : 'Verificar credencial'}
+          </button>
+
+          <button
+            type="button"
+            disabled={tokenBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)}
+            onClick={handleGenerateAuditToken}
+            style={{
+              ...secondaryBtnStyle(tokenBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)),
+              cursor: tokenBusy
+                ? 'wait'
+                : can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)
+                  ? 'pointer'
+                  : 'not-allowed'
+            }}
+          >
+            {tokenBusy ? 'Generando...' : 'Credencial auditoría'}
+          </button>
+
+          {effectiveTokenPresent && (
+            <button
+              type="button"
+              onClick={handleClearTokenOnly}
+              disabled={tokenBusy}
+              style={secondaryBtnStyle(tokenBusy)}
+            >
+              Limpiar token
+            </button>
+          )}
+
+          {typeof onDownloadIso42001Dossier === 'function' && (
+            <button type="button" onClick={onDownloadIso42001Dossier} style={secondaryBtnStyle(false)}>
+              Dossier ISO 42001
+            </button>
+          )}
+
+          {typeof onExportSovereigntyCert === 'function' && (
+            <button type="button" onClick={onExportSovereigntyCert} style={secondaryBtnStyle(false)}>
+              Certificado soberanía
+            </button>
+          )}
+
+          {typeof onExportTracesJson === 'function' && (
+            <button type="button" onClick={onExportTracesJson} style={secondaryBtnStyle(false)}>
+              Exportar trazas
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* 3. DESPLIEGUE */}
+      <section style={cardStyle} aria-label="Despliegue">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <div>
+            <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
+              Despliegue
+            </h3>
+            <span style={{ fontSize: '0.72rem', color: UI_THEME.textMuted }}>
+              Agentes L7, directivas de entorno y manifiestos técnicos para {tenantLabel}
+            </span>
+          </div>
+          <StatusPill text="ACTIVOS L7" tone="blue" />
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            disabled={!can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS)}
+            onClick={handleDownloadSidecar}
+            style={secondaryBtnStyle(!can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS))}
+          >
+            Descargar Sidecar L7
+          </button>
+
+          {typeof onDownloadL7Extension === 'function' && (
+            <button type="button" onClick={onDownloadL7Extension} style={secondaryBtnStyle(false)}>
+              Extensión L7
+            </button>
+          )}
+
+          {typeof onDownloadGpoReg === 'function' && (
+            <button type="button" onClick={onDownloadGpoReg} style={secondaryBtnStyle(false)}>
+              Política GPO (.reg)
+            </button>
+          )}
+
+          {typeof onDownloadK8sManifest === 'function' && (
+            <button type="button" onClick={onDownloadK8sManifest} style={secondaryBtnStyle(false)}>
+              Manifiesto K8s
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={
+              manifestBusy ||
+              (!can(CONSOLE_ACTIONS.EXPORT_CUSTODY) &&
+                !can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS))
+            }
+            onClick={() => handleDownloadManifest(false)}
+            style={{
+              ...secondaryBtnStyle(
+                manifestBusy ||
+                  (!can(CONSOLE_ACTIONS.EXPORT_CUSTODY) &&
+                    !can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS))
+              ),
+              cursor: manifestBusy ? 'wait' : 'pointer'
+            }}
+          >
+            {manifestBusy ? 'Descargando...' : 'Manifiesto técnico'}
+          </button>
+
+          {typeof onDownloadIso27037Manifest === 'function' && (
+            <button
+              type="button"
+              disabled={
+                manifestBusy ||
+                (!can(CONSOLE_ACTIONS.EXPORT_CUSTODY) &&
+                  !can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS))
+              }
+              onClick={() => handleDownloadManifest(true)}
+              style={secondaryBtnStyle(manifestBusy)}
+            >
+              Manifiesto ISO 27037
+            </button>
+          )}
+        </div>
       </section>
     </div>
   );

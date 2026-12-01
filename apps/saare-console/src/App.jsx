@@ -190,6 +190,46 @@ const getApiEndpoint = (path = '') => {
   return `${cleanBase}${cleanPath}`;
 };
 
+const formatRulesApiError = async (res, err, actionLabel, targetTenant) => {
+  const tenantTag = targetTenant ? `[${targetTenant}]` : '[sin tenant]';
+  let serverDetail = '';
+
+  if (res) {
+    try {
+      const contentType = res.headers?.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const body = await res.json();
+        serverDetail = body?.message || body?.error || body?.detail || '';
+      } else {
+        const text = await res.text();
+        serverDetail = String(text || '').slice(0, 140).trim();
+      }
+    } catch {
+      serverDetail = '';
+    }
+
+    if (res.status === 401) {
+      return `HTTP 401 (No autorizado) en ${actionLabel} para ${tenantTag}: token ausente, inválido o caducado.`;
+    }
+    if (res.status === 403) {
+      return `HTTP 403 (Acceso denegado) en ${actionLabel} para ${tenantTag}: el rol o tenant no tiene permisos${serverDetail ? ` (${serverDetail})` : ''}.`;
+    }
+    if (res.status === 404) {
+      return `HTTP 404 (Ruta no encontrada) en ${actionLabel} para ${tenantTag}: revisa que /api/v1/custom-rules exista en ${getApiEndpoint('/api/v1/custom-rules')}.`;
+    }
+    if (res.status >= 500) {
+      return `HTTP ${res.status} (Error del servidor) en ${actionLabel} para ${tenantTag}${serverDetail ? `: ${serverDetail}` : '.'}`;
+    }
+    return `HTTP ${res.status} en ${actionLabel} para ${tenantTag}${serverDetail ? `: ${serverDetail}` : '.'}`;
+  }
+
+  const rawMsg = String(err?.message || '').trim();
+  if (!rawMsg || /failed to fetch|networkerror|load failed/i.test(rawMsg)) {
+    return `Fallo de red o CORS en ${actionLabel} para ${tenantTag} al conectar con ${getApiEndpoint('/api/v1/custom-rules')}. Verifica conexión y URL de API.`;
+  }
+  return `Error en ${actionLabel} para ${tenantTag}: ${rawMsg}`;
+};
+
 const isSafeRedirectUrl = (url = '') => {
   try {
     const parsed = new URL(url);
@@ -353,6 +393,8 @@ function SaareConsoleInner() {
       normalizeTenantId(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
     return readStoredRulesEnabled(isValidTenantId(candidate) ? candidate : '');
   });
+  const [rulesBackendSynced, setRulesBackendSynced] = useState(false);
+  const [rulesLastSyncAt, setRulesLastSyncAt] = useState('');
   const [ruleForm, setRuleForm] = useState({ name: '', pattern: '' });
   const [isRulesLoading, setIsRulesLoading] = useState(false);
 
@@ -361,6 +403,8 @@ function SaareConsoleInner() {
 
   const toastTimerRef = useRef(null);
   const loggedOutRef = useRef(readStorageItem(LOGGED_OUT_FLAG_KEY) === '1');
+  const lastFetchedRulesTenantRef = useRef('');
+  const hydratedInitialTenantRef = useRef(false);
 
   const isExplicitlyLoggedOut = useCallback(() => {
     if (loggedOutRef.current) return true;
@@ -374,7 +418,7 @@ function SaareConsoleInner() {
     }
     toastTimerRef.current = setTimeout(() => {
       setGovernanceStatus('');
-    }, 4500);
+    }, 5500);
   }, []);
 
   const handleUnauthorizedSession = useCallback(
@@ -382,8 +426,9 @@ function SaareConsoleInner() {
       writeStorageItem('saare_token', '');
       writeStorageItem('saare_auth_token', '');
       setAuthToken('');
+      setRulesBackendSynced(false);
       triggerGovernance(
-        `Sesión no autorizada o caducada (HTTP 401) en ${contextLabel}. Vuelve a cargar el token o iniciar sesión.`
+        `HTTP 401 — Sesión no autorizada o caducada en ${contextLabel}. Vuelve a cargar el token o iniciar sesión.`
       );
     },
     [triggerGovernance]
@@ -425,7 +470,14 @@ function SaareConsoleInner() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [    showAuthModal,    showOfficialReportModal,    showSeatsModal,    showExportModal,    showFriaModal,    pendingDangerCommand  ]);
+  }, [
+    showAuthModal,
+    showOfficialReportModal,
+    showSeatsModal,
+    showExportModal,
+    showFriaModal,
+    pendingDangerCommand
+  ]);
 
   useEffect(() => {
     if (isExplicitlyLoggedOut()) return;
@@ -436,6 +488,20 @@ function SaareConsoleInner() {
       setRole(urlRole);
     }
   }, [urlTenant, urlRole, tenantId, selectTenant, setRole, isExplicitlyLoggedOut]);
+
+  useEffect(() => {
+    if (hydratedInitialTenantRef.current) return;
+    hydratedInitialTenantRef.current = true;
+    if (isExplicitlyLoggedOut()) return;
+
+    const storedTenant = normalizeTenantId(
+      readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || ''
+    );
+    const initialCandidate = urlTenant || tenantId || storedTenant;
+    if (initialCandidate && isValidTenantId(initialCandidate) && initialCandidate !== tenantId) {
+      selectTenant(initialCandidate);
+    }
+  }, [urlTenant, tenantId, selectTenant, isExplicitlyLoggedOut]);
 
   const persistSessionData = useCallback(
     ({ token, tenant, email, role: nextRole, planId, apiKey, companyName }) => {
@@ -527,45 +593,64 @@ function SaareConsoleInner() {
   );
 
   const fetchCustomRules = useCallback(
-    async (overrideTenant = null, overrideToken = null) => {
+    async (overrideTenant = null, overrideToken = null, { silentError = false } = {}) => {
       if (isExplicitlyLoggedOut()) {
         setCustomRules([]);
+        setRulesBackendSynced(false);
+        setIsRulesLoading(false);
         return;
       }
       const targetTenant = normalizeTenantId(overrideTenant || tenantId);
       const activeTok = String(overrideToken !== null ? overrideToken : authToken).trim();
       if (!targetTenant) {
         setCustomRules([]);
+        setRulesBackendSynced(false);
+        setIsRulesLoading(false);
         return;
       }
       setIsRulesLoading(true);
+      let res = null;
       try {
         const headers = { 'x-saare-tenant': targetTenant, 'Content-Type': 'application/json' };
         if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
-        const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), { headers });
+        res = await fetch(getApiEndpoint('/api/v1/custom-rules'), { headers });
         if (res.status === 401) {
-          handleUnauthorizedSession('reglas de gobernanza');
+          setRulesBackendSynced(false);
+          handleUnauthorizedSession('lectura de reglas personalizadas');
           return;
         }
-        if (res.ok) {
-          const data = await res.json();
-          setCustomRules(Array.isArray(data?.rules) ? data.rules : []);
-          if (typeof data?.enabled === 'boolean') {
-            setTenantRulesEnabled(data.enabled);
-            writeStorageItem(getRulesEnabledStorageKey(targetTenant), String(data.enabled));
-          } else {
-            setTenantRulesEnabled(readStoredRulesEnabled(targetTenant));
-          }
-          if (data?.protocolCommands && typeof data.protocolCommands === 'object') {
-            const mergedCmds = { ...DEFAULT_PROTOCOL_COMMANDS_STATE, ...data.protocolCommands };
-            setProtocolCommandsEnabled(mergedCmds);
-            writeStorageItem(getProtocolCommandsStorageKey(targetTenant), JSON.stringify(mergedCmds));
-          }
-        } else {
-          throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const errMsg = await formatRulesApiError(res, null, 'GET /api/v1/custom-rules', targetTenant);
+          throw new Error(errMsg);
         }
-      } catch {
-        triggerGovernance('Error al cargar reglas personalizadas desde D1.');
+
+        const data = await res.json();
+        const nextRules = Array.isArray(data?.rules) ? data.rules : [];
+        setCustomRules(nextRules);
+        setRulesBackendSynced(true);
+        setRulesLastSyncAt(new Date().toISOString());
+        lastFetchedRulesTenantRef.current = `${targetTenant}:${activeTok ? 'auth' : 'anon'}`;
+
+        if (typeof data?.enabled === 'boolean') {
+          setTenantRulesEnabled(data.enabled);
+          writeStorageItem(getRulesEnabledStorageKey(targetTenant), String(data.enabled));
+        } else {
+          setTenantRulesEnabled(readStoredRulesEnabled(targetTenant));
+        }
+        if (data?.protocolCommands && typeof data.protocolCommands === 'object') {
+          const mergedCmds = { ...DEFAULT_PROTOCOL_COMMANDS_STATE, ...data.protocolCommands };
+          setProtocolCommandsEnabled(mergedCmds);
+          writeStorageItem(getProtocolCommandsStorageKey(targetTenant), JSON.stringify(mergedCmds));
+        }
+      } catch (err) {
+        setRulesBackendSynced(false);
+        if (!silentError) {
+          const formatted =
+            err?.message && !res
+              ? await formatRulesApiError(null, err, 'GET /api/v1/custom-rules', targetTenant)
+              : err?.message || `Error al cargar reglas de [${targetTenant}].`;
+          triggerGovernance(formatted);
+        }
       } finally {
         setIsRulesLoading(false);
       }
@@ -634,21 +719,23 @@ function SaareConsoleInner() {
 
   const handleToggleTenantRules = useCallback(
     async (nextEnabled) => {
-      if (!tenantId) {
+      const cleanTarget = normalizeTenantId(tenantId);
+      if (!cleanTarget) {
         triggerGovernance('Configura un Tenant ID antes de cambiar el estado de las reglas.');
         return;
       }
 
       const desiredState = Boolean(nextEnabled);
       setTenantRulesEnabled(desiredState);
-      writeStorageItem(getRulesEnabledStorageKey(tenantId), String(desiredState));
+      writeStorageItem(getRulesEnabledStorageKey(cleanTarget), String(desiredState));
       setIsRulesLoading(true);
+      let res = null;
 
       try {
-        const headers = { 'x-saare-tenant': tenantId, 'Content-Type': 'application/json' };
+        const headers = { 'x-saare-tenant': cleanTarget, 'Content-Type': 'application/json' };
         if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-        const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
+        res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -659,14 +746,22 @@ function SaareConsoleInner() {
         });
 
         if (res.status === 401) {
+          setRulesBackendSynced(false);
           handleUnauthorizedSession('actualización de reglas');
           return;
         }
 
-        const data = res.ok ? await res.json().catch(() => null) : null;
+        if (!res.ok) {
+          const errMsg = await formatRulesApiError(res, null, 'POST /api/v1/custom-rules', cleanTarget);
+          throw new Error(errMsg);
+        }
+
+        const data = await res.json().catch(() => null);
         const effectiveEnabled = typeof data?.enabled === 'boolean' ? data.enabled : desiredState;
         setTenantRulesEnabled(effectiveEnabled);
-        writeStorageItem(getRulesEnabledStorageKey(tenantId), String(effectiveEnabled));
+        writeStorageItem(getRulesEnabledStorageKey(cleanTarget), String(effectiveEnabled));
+        setRulesBackendSynced(true);
+        setRulesLastSyncAt(new Date().toISOString());
 
         if (Array.isArray(data?.rules)) {
           setCustomRules(data.rules);
@@ -674,15 +769,16 @@ function SaareConsoleInner() {
 
         triggerGovernance(
           effectiveEnabled
-            ? `Reglas DLP / políticas activadas para [${tenantId}].`
-            : `Reglas DLP / políticas desactivadas para [${tenantId}].`
+            ? `Reglas DLP activadas y sincronizadas en [${cleanTarget}].`
+            : `Reglas DLP desactivadas y sincronizadas en [${cleanTarget}].`
         );
-      } catch {
-        triggerGovernance(
-          desiredState
-            ? `Reglas marcadas como activas en sesión para [${tenantId}].`
-            : `Reglas marcadas como desactivadas en sesión para [${tenantId}].`
-        );
+      } catch (err) {
+        setRulesBackendSynced(false);
+        const errMsg =
+          err?.message && !res
+            ? await formatRulesApiError(null, err, 'POST /api/v1/custom-rules', cleanTarget)
+            : err?.message || `No se pudo sincronizar el estado de reglas para [${cleanTarget}].`;
+        triggerGovernance(`${errMsg} Estado conservado localmente en esta sesión.`);
       } finally {
         setIsRulesLoading(false);
       }
@@ -691,8 +787,9 @@ function SaareConsoleInner() {
   );
 
   const handleApplyIso42001Governance = async () => {
-    if (!tenantId) {
-      triggerGovernance('Carga tu token y Tenant ID antes de aplicar políticas.');
+    const cleanTarget = normalizeTenantId(tenantId);
+    if (!cleanTarget) {
+      triggerGovernance('Configura un Tenant ID antes de aplicar la base ISO 42001.');
       return;
     }
     setIsRulesLoading(true);
@@ -702,12 +799,13 @@ function SaareConsoleInner() {
       mergedById.set(key, r);
     });
     const finalRules = Array.from(mergedById.values());
+    let res = null;
 
     try {
-      const headers = { 'x-saare-tenant': tenantId, 'Content-Type': 'application/json' };
+      const headers = { 'x-saare-tenant': cleanTarget, 'Content-Type': 'application/json' };
       if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-      const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
+      res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -719,21 +817,30 @@ function SaareConsoleInner() {
       });
 
       if (res.status === 401) {
-        handleUnauthorizedSession('políticas ISO 42001');
+        setRulesBackendSynced(false);
+        handleUnauthorizedSession('aplicar base ISO 42001');
         return;
       }
 
-      const data = res.ok ? await res.json().catch(() => null) : null;
-      setCustomRules(Array.isArray(data?.rules) ? data.rules : finalRules);
-
-      if (res.ok) {
-        triggerGovernance(`Gobernanza ISO 42001 aplicada y sincronizada para [${tenantId}].`);
-      } else {
-        triggerGovernance(`Gobernanza ISO 42001 cargada en sesión para [${tenantId}].`);
+      if (!res.ok) {
+        const errMsg = await formatRulesApiError(res, null, 'POST /api/v1/custom-rules (ISO 42001)', cleanTarget);
+        throw new Error(errMsg);
       }
-    } catch {
+
+      const data = await res.json().catch(() => null);
+      setCustomRules(Array.isArray(data?.rules) ? data.rules : finalRules);
+      setRulesBackendSynced(true);
+      setRulesLastSyncAt(new Date().toISOString());
+      lastFetchedRulesTenantRef.current = `${cleanTarget}:${authToken ? 'auth' : 'anon'}`;
+      triggerGovernance(`Base ISO 42001 aplicada y sincronizada en [${cleanTarget}].`);
+    } catch (err) {
       setCustomRules(finalRules);
-      triggerGovernance('Gobernanza ISO 42001 cargada en modo local.');
+      setRulesBackendSynced(false);
+      const errMsg =
+        err?.message && !res
+          ? await formatRulesApiError(null, err, 'POST /api/v1/custom-rules (ISO 42001)', cleanTarget)
+          : err?.message || `Error al persistir base ISO 42001 en [${cleanTarget}].`;
+      triggerGovernance(`${errMsg} Cargada solo en memoria local (no confirmada en servidor).`);
     } finally {
       setIsRulesLoading(false);
     }
@@ -741,7 +848,8 @@ function SaareConsoleInner() {
 
   const handleSaveCustomRule = async (e) => {
     e.preventDefault();
-    if (!tenantId) {
+    const cleanTarget = normalizeTenantId(tenantId);
+    if (!cleanTarget) {
       triggerGovernance('Configura tu Tenant ID antes de guardar reglas.');
       return;
     }
@@ -750,6 +858,7 @@ function SaareConsoleInner() {
     if (!trimmedName || !trimmedPattern) return;
 
     try {
+      // eslint-disable-next-line no-new
       new RegExp(trimmedPattern);
     } catch {
       triggerGovernance('Expresión regular inválida en el patrón de la regla.');
@@ -757,13 +866,14 @@ function SaareConsoleInner() {
     }
 
     setIsRulesLoading(true);
+    let res = null;
     try {
       const newRule = { id: `RULE-${Date.now()}`, name: trimmedName, pattern: trimmedPattern };
       const updatedRules = [...customRules, newRule];
-      const headers = { 'x-saare-tenant': tenantId, 'Content-Type': 'application/json' };
+      const headers = { 'x-saare-tenant': cleanTarget, 'Content-Type': 'application/json' };
       if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-      const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
+      res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -774,34 +884,45 @@ function SaareConsoleInner() {
       });
 
       if (res.status === 401) {
+        setRulesBackendSynced(false);
         handleUnauthorizedSession('guardado de regla DLP');
         return;
       }
 
       if (!res.ok) {
-        throw new Error('Error al sincronizar regla en Bóveda D1');
+        const errMsg = await formatRulesApiError(res, null, 'POST /api/v1/custom-rules', cleanTarget);
+        throw new Error(errMsg);
       }
 
       const data = await res.json().catch(() => null);
       setCustomRules(Array.isArray(data?.rules) ? data.rules : updatedRules);
+      setRulesBackendSynced(true);
+      setRulesLastSyncAt(new Date().toISOString());
       setRuleForm({ name: '', pattern: '' });
-      triggerGovernance('Regla DLP personalizada guardada y sincronizada.');
-    } catch {
-      triggerGovernance('Error al guardar la regla personalizada.');
+      triggerGovernance(`Regla DLP [${trimmedName}] guardada y sincronizada en [${cleanTarget}].`);
+    } catch (err) {
+      setRulesBackendSynced(false);
+      const errMsg =
+        err?.message && !res
+          ? await formatRulesApiError(null, err, 'POST /api/v1/custom-rules', cleanTarget)
+          : err?.message || `Error al guardar regla en [${cleanTarget}].`;
+      triggerGovernance(errMsg);
     } finally {
       setIsRulesLoading(false);
     }
   };
 
   const handleRemoveCustomRule = async (ruleId) => {
-    if (!tenantId || !ruleId) return;
+    const cleanTarget = normalizeTenantId(tenantId);
+    if (!cleanTarget || !ruleId) return;
     setIsRulesLoading(true);
     const updatedRules = customRules.filter((r) => r.id !== ruleId);
+    let res = null;
     try {
-      const headers = { 'x-saare-tenant': tenantId, 'Content-Type': 'application/json' };
+      const headers = { 'x-saare-tenant': cleanTarget, 'Content-Type': 'application/json' };
       if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-      const res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
+      res = await fetch(getApiEndpoint('/api/v1/custom-rules'), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -812,19 +933,28 @@ function SaareConsoleInner() {
       });
 
       if (res.status === 401) {
+        setRulesBackendSynced(false);
         handleUnauthorizedSession('eliminación de regla DLP');
         return;
       }
 
       if (!res.ok) {
-        throw new Error('Error al eliminar regla en Bóveda D1');
+        const errMsg = await formatRulesApiError(res, null, 'POST /api/v1/custom-rules', cleanTarget);
+        throw new Error(errMsg);
       }
 
       const data = await res.json().catch(() => null);
       setCustomRules(Array.isArray(data?.rules) ? data.rules : updatedRules);
-      triggerGovernance('Regla personalizada eliminada.');
-    } catch {
-      triggerGovernance('Error al eliminar la regla personalizada.');
+      setRulesBackendSynced(true);
+      setRulesLastSyncAt(new Date().toISOString());
+      triggerGovernance(`Regla personalizada eliminada en [${cleanTarget}].`);
+    } catch (err) {
+      setRulesBackendSynced(false);
+      const errMsg =
+        err?.message && !res
+          ? await formatRulesApiError(null, err, 'POST /api/v1/custom-rules', cleanTarget)
+          : err?.message || `Error al eliminar regla en [${cleanTarget}].`;
+      triggerGovernance(errMsg);
     } finally {
       setIsRulesLoading(false);
     }
@@ -976,7 +1106,11 @@ function SaareConsoleInner() {
         });
         triggerGovernance(`Bóveda D1 [${targetTenant}] sincronizada (${mapped.length} registros).`);
 
-        await Promise.all([          fetchTenantMetrics(targetTenant, activeTok, role),          fetchBillingUsage(targetTenant, activeTok)        ]);
+        await Promise.all([
+          fetchTenantMetrics(targetTenant, activeTok, role),
+          fetchBillingUsage(targetTenant, activeTok),
+          fetchCustomRules(targetTenant, activeTok, { silentError: true })
+        ]);
       } catch {
         setEvidences([]);
         setSelectedEvidenceDetail(null);
@@ -985,7 +1119,18 @@ function SaareConsoleInner() {
         setIsFetchingVault(false);
       }
     },
-    [      tenantId,      userEmail,      authToken,      role,      mapEvidences,      fetchTenantMetrics,      fetchBillingUsage,      triggerGovernance,      isExplicitlyLoggedOut    ]
+    [
+      tenantId,
+      userEmail,
+      authToken,
+      role,
+      mapEvidences,
+      fetchTenantMetrics,
+      fetchBillingUsage,
+      fetchCustomRules,
+      triggerGovernance,
+      isExplicitlyLoggedOut
+    ]
   );
 
   const handleSealForensicBatch = useCallback(async () => {
@@ -1270,6 +1415,9 @@ function SaareConsoleInner() {
     setTestResult(null);
     setProtocolOutput(null);
     setCustomRules([]);
+    setRulesBackendSynced(false);
+    setRulesLastSyncAt('');
+    lastFetchedRulesTenantRef.current = '';
     setBillingInfo(null);
     setTenantMetrics([]);
     setForensicBatch(null);
@@ -1280,9 +1428,6 @@ function SaareConsoleInner() {
       writeStorageItem('saare_tenant_domain', newTenant);
       writeStorageItem('saare_tenant', newTenant);
       fetchTelemetryDirectFromVault(newTenant);
-      if (activeTab === 'RULES') {
-        fetchCustomRules(newTenant);
-      }
     } else {
       writeStorageItem('saare_tenant_domain', '');
       writeStorageItem('saare_tenant', '');
@@ -1292,9 +1437,21 @@ function SaareConsoleInner() {
 
   const handleLogout = () => {
     loggedOutRef.current = true;
+    lastFetchedRulesTenantRef.current = '';
     writeStorageItem(LOGGED_OUT_FLAG_KEY, '1');
 
-    [      'saare_token',      'saare_auth_token',      'saare_api_key',      'saare_plan_id',      'saare_tenant_domain',      'saare_tenant',      'saare_user_email',      'saare_user_role',      'saare_session',      'saare_consent_accepted'    ].forEach((k) => {
+    [
+      'saare_token',
+      'saare_auth_token',
+      'saare_api_key',
+      'saare_plan_id',
+      'saare_tenant_domain',
+      'saare_tenant',
+      'saare_user_email',
+      'saare_user_role',
+      'saare_session',
+      'saare_consent_accepted'
+    ].forEach((k) => {
       writeStorageItem(k, '');
     });
 
@@ -1313,6 +1470,8 @@ function SaareConsoleInner() {
     setForensicBatch(null);
     setInclusionStatusByEvidence({});
     setCustomRules([]);
+    setRulesBackendSynced(false);
+    setRulesLastSyncAt('');
     setTenantRulesEnabled(true);
     setProtocolCommandsEnabled({ ...DEFAULT_PROTOCOL_COMMANDS_STATE });
     setTestResult(null);
@@ -1359,6 +1518,15 @@ function SaareConsoleInner() {
       fetchTelemetryDirectFromVault(tenantId, authToken);
     }
   }, [tenantId, authToken, fetchTelemetryDirectFromVault, isExplicitlyLoggedOut]);
+
+  useEffect(() => {
+    if (isExplicitlyLoggedOut() || !tenantId) return;
+    const isGovernanceRoute = activeRoute?.id === routes?.GOVERNANCE?.id;
+    const fetchKey = `${normalizeTenantId(tenantId)}:${authToken ? 'auth' : 'anon'}`;
+    if (isGovernanceRoute && lastFetchedRulesTenantRef.current !== fetchKey) {
+      fetchCustomRules(tenantId, authToken, { silentError: false });
+    }
+  }, [activeRoute?.id, routes?.GOVERNANCE?.id, tenantId, authToken, fetchCustomRules, isExplicitlyLoggedOut]);
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
@@ -1557,7 +1725,10 @@ function SaareConsoleInner() {
     const trustAnchor = SAARE_CONFIG?.TRUST_ANCHOR || '';
     const extensionId = String(SAARE_CONFIG?.EXTENSION_ID || '').trim();
 
-    const lines = [      'Windows Registry Editor Version 5.00',      '',      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
+    const lines = [
+      'Windows Registry Editor Version 5.00',
+      '',
+      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
       `"TenantId"="${tenantId}"`,
       '"LicenseKey"=""',
       `"ProxyGateway"="${gateway}"`,
@@ -1576,7 +1747,16 @@ function SaareConsoleInner() {
 
   const handleDownloadK8sManifest = () => {
     const yamlContent =
-      [        'apiVersion: v1',        'kind: ConfigMap',        'metadata:',        '  name: saare-ip-manifest',        '  namespace: saare-system',        'data:',        `  TENANT_ID: "${tenantId}"`,        `  GATEWAY_URL: "${getApiEndpoint('/v1/chat/completions')}"`      ].join('\n') + '\n';
+      [
+        'apiVersion: v1',
+        'kind: ConfigMap',
+        'metadata:',
+        '  name: saare-ip-manifest',
+        '  namespace: saare-system',
+        'data:',
+        `  TENANT_ID: "${tenantId}"`,
+        `  GATEWAY_URL: "${getApiEndpoint('/v1/chat/completions')}"`
+      ].join('\n') + '\n';
 
     triggerBlobDownload(
       yamlContent,
@@ -1617,6 +1797,8 @@ function SaareConsoleInner() {
           }
         : null,
       rulesEnabled: tenantRulesEnabled,
+      rulesBackendSynced,
+      rulesLastSyncAt: rulesLastSyncAt || null,
       activeCustomRulesCount: customRules.length,
       customRules,
       protocolCommandsEnabled,
@@ -1635,7 +1817,18 @@ function SaareConsoleInner() {
       'application/json;charset=utf-8'
     );
     triggerGovernance(`Dossier ISO 42001 / RGPD descargado para [${tenantId || 'cliente'}].`);
-  }, [    evidences,    tenantId,    billingInfo,    forensicBatch,    tenantRulesEnabled,    customRules,    protocolCommandsEnabled,    triggerGovernance  ]);
+  }, [
+    evidences,
+    tenantId,
+    billingInfo,
+    forensicBatch,
+    tenantRulesEnabled,
+    rulesBackendSynced,
+    rulesLastSyncAt,
+    customRules,
+    protocolCommandsEnabled,
+    triggerGovernance
+  ]);
 
   const handleExportTracesJson = useCallback(() => {
     const payload = {
@@ -1794,7 +1987,14 @@ function SaareConsoleInner() {
           break;
       }
     },
-    [      exportFormat,      handleDownloadIso42001Dossier,      handleDownloadIso27037Manifest,      handleExportTracesJson,      handleExportTenantSovereigntyCertificate,      handleExportLecActa    ]
+    [
+      exportFormat,
+      handleDownloadIso42001Dossier,
+      handleDownloadIso27037Manifest,
+      handleExportTracesJson,
+      handleExportTenantSovereigntyCertificate,
+      handleExportLecActa
+    ]
   );
 
   const runProtocolCommandNow = useCallback(
@@ -1861,7 +2061,16 @@ function SaareConsoleInner() {
         setRunningProtocolCode('');
       }
     },
-    [      dossierRef,      tenantId,      authToken,      userEmail,      role,      handleUnauthorizedSession,      triggerGovernance,      fetchTelemetryDirectFromVault    ]
+    [
+      dossierRef,
+      tenantId,
+      authToken,
+      userEmail,
+      role,
+      handleUnauthorizedSession,
+      triggerGovernance,
+      fetchTelemetryDirectFromVault
+    ]
   );
 
   const handleExecuteProtocolCommand = useCallback(
@@ -2167,6 +2376,8 @@ function SaareConsoleInner() {
       tenantMetrics,
       customRules,
       tenantRulesEnabled,
+      rulesBackendSynced,
+      rulesLastSyncAt,
       ruleForm,
       setRuleForm,
       isRulesLoading,
@@ -2308,7 +2519,8 @@ function SaareConsoleInner() {
             zIndex: 10000,
             fontWeight: '600',
             fontSize: '0.78rem',
-            boxShadow: '0 8px 20px rgba(15, 23, 42, 0.14)'
+            boxShadow: '0 8px 20px rgba(15, 23, 42, 0.14)',
+            maxWidth: '460px'
           }}
         >
           {governanceStatus}

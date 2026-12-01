@@ -93,7 +93,8 @@ export default function ConsoleShell({
   detailPanel = null,
   availableTenants = [],
   onLogout,
-  headerActions = null
+  headerActions = null,
+  logoSrc = '/assets/logo-saare.jpg'
 }) {
   const {
     tenantId,
@@ -122,10 +123,15 @@ export default function ConsoleShell({
   const [manualTenantInput, setManualTenantInput] = useState(safeTenantId);
   const [routeBusy, setRouteBusy] = useState(false);
   const [routeError, setRouteError] = useState('');
+  const [logoLoadFailed, setLogoLoadFailed] = useState(false);
 
   useEffect(() => {
     setManualTenantInput(safeTenantId);
   }, [safeTenantId]);
+
+  useEffect(() => {
+    setLogoLoadFailed(false);
+  }, [logoSrc]);
 
   const handleApplyTenant = (e) => {
     e.preventDefault();
@@ -576,6 +582,36 @@ export default function ConsoleShell({
                 </button>
               );
             })}
+
+            {!logoLoadFailed && logoSrc && (
+              <div
+                style={{
+                  marginTop: '14px',
+                  padding: '10px',
+                  borderRadius: '8px',
+                  background: SHELL_PALETTE.insetBg,
+                  border: `1px solid ${SHELL_PALETTE.border}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <img
+                  src={logoSrc}
+                  alt="S.A.A.R.E. — Motor Perimetral L7 S.L."
+                  onError={() => setLogoLoadFailed(true)}
+                  style={{
+                    width: '100%',
+                    maxWidth: '196px',
+                    height: 'auto',
+                    maxHeight: '110px',
+                    objectFit: 'contain',
+                    borderRadius: '4px',
+                    display: 'block'
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           <div

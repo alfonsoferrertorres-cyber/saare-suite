@@ -1,5 +1,5 @@
 // saare-console/src/features/governance/GovernanceView.jsx
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
 import { apiService, saareFetch, sanitizeTenantCode } from '../../services/apiService';
 import {
@@ -255,6 +255,7 @@ export default function GovernanceView({
   ruleForm: externalRuleForm,
   setRuleForm: externalSetRuleForm,
   isRulesLoading = false,
+  onFetchRules,
   onToggleTenantRules,
   onApplyIso42001,
   onSaveCustomRule,
@@ -265,7 +266,7 @@ export default function GovernanceView({
   SoaCompilerSlot = null,
   ConsultantPortfolioSlot = null
 }) {
-  const { tenantId, userEmail, can, pushActivity } = useConsole();
+  const { tenantId, userEmail, role, can, pushActivity } = useConsole();
 
   const [busyKey, setBusyKey] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -277,6 +278,7 @@ export default function GovernanceView({
   const tenantLabel = cleanTenant || 'Sin asignar';
   const fileTenantSlug = cleanTenant || 'CONTEXTO';
   const canManageRules = can(CONSOLE_ACTIONS.TOGGLE_TENANT_RULES);
+  const fetchedMountKeyRef = useRef('');
 
   const [hitlChecklist, setHitlChecklist] = useState(INITIAL_HITL_STATE);
   const [hitlReviewer, setHitlReviewer] = useState(userEmail || '');
@@ -293,6 +295,15 @@ export default function GovernanceView({
       setHitlReviewer((prev) => prev || userEmail);
     }
   }, [userEmail]);
+
+  useEffect(() => {
+    if (!cleanTenant || typeof onFetchRules !== 'function') return;
+    const mountKey = `${cleanTenant}:${role || ''}`;
+    if (fetchedMountKeyRef.current !== mountKey) {
+      fetchedMountKeyRef.current = mountKey;
+      onFetchRules(cleanTenant, undefined, { silentError: true });
+    }
+  }, [cleanTenant, role, onFetchRules]);
 
   const activeRuleForm = externalRuleForm || localRuleForm;
   const updateRuleForm = externalSetRuleForm || setLocalRuleForm;
@@ -644,7 +655,6 @@ export default function GovernanceView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
-      {/* Fila superior de KPIs con barras de progreso */}
       <section
         aria-label="Indicadores de políticas y gobernanza"
         style={{
@@ -735,7 +745,6 @@ export default function GovernanceView({
         </div>
       </section>
 
-      {/* Cadena de responsabilidad jurídica y checklist HITL */}
       <section aria-label="Cadena de responsabilidad jurídica y control HITL" style={cardStyle}>
         <div
           style={{
@@ -871,7 +880,6 @@ export default function GovernanceView({
         </section>
       )}
 
-      {/* Reglas DLP y políticas de tenant */}
       <section aria-label="Gestión de reglas DLP del tenant" style={cardStyle}>
         <div
           style={{
@@ -909,6 +917,22 @@ export default function GovernanceView({
             )}
           </div>
         </div>
+
+        {!canManageRules && (
+          <div
+            style={{
+              padding: '8px 12px',
+              borderRadius: '8px',
+              background: UI_THEME.amberBg,
+              border: '1px solid #FCD34D',
+              color: UI_THEME.amber,
+              fontSize: '0.73rem',
+              fontWeight: '600'
+            }}
+          >
+            El rol activo ({role || 'READ_ONLY'}) no tiene permiso para modificar reglas DLP ni aplicar la base ISO 42001.
+          </div>
+        )}
 
         <form
           onSubmit={handleRuleSubmit}
@@ -1016,7 +1040,6 @@ export default function GovernanceView({
         )}
       </section>
 
-      {/* Expedientes y exportación de gobernanza */}
       <section aria-label="Artefactos y expedientes de gobernanza" style={cardStyle}>
         <div
           style={{
@@ -1105,7 +1128,6 @@ export default function GovernanceView({
 
       {ConsultantPortfolioSlot}
 
-      {/* Referencia CCN-STIC 863 con barras de progreso */}
       <section aria-label="Marco de referencia CCN-STIC 863" style={cardStyle}>
         <h3 style={sectionTitleStyle}>Referencia de Controles CCN-STIC 863</h3>
         <div
