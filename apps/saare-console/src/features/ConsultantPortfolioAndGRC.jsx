@@ -45,64 +45,6 @@ const UI_THEME = {
   redBg: '#FEE2E2'
 };
 
-const BASELINE_TENANTS = [
-  {
-    tenantId: 'ENTERPRISE',
-    clientName: 'Grupo Industrial Norte S.L.',
-    routeMode: 'CLOUD_EDGE',
-    iso42001Score: 89,
-    ccnStic863Score: 92,
-    merkleSealed: false,
-    verifiedProofs: '0 / 0',
-    lastBatchId: 'SIN_LOTE_SELLADO',
-    grantEligibleTag: 'KIT_CONSULTING / ISO-42001'
-  },
-  {
-    tenantId: 'ALFONSO_REGLAS_3_',
-    clientName: 'Alfonso Reglas 3 (Entorno Piloto)',
-    routeMode: 'LOCAL_SIDECAR',
-    iso42001Score: 74,
-    ccnStic863Score: 81,
-    merkleSealed: false,
-    verifiedProofs: '0 / 0',
-    lastBatchId: 'SIN_LOTE_SELLADO',
-    grantEligibleTag: 'FASE_BORRADOR'
-  }
-];
-
-const INITIAL_PDCA_INCIDENTS = [
-  {
-    id: 'NC-104',
-    tenantId: 'ENTERPRISE',
-    controlId: 'SAARE-GRC-03',
-    title: 'Intento de prompt injection / bypass L7',
-    decision: 'DENY',
-    pdcaStage: 'PLAN',
-    owner: 'Consultor Calidad IA',
-    updatedAt: '2026-11-29T22:06:22Z'
-  },
-  {
-    id: 'NC-103',
-    tenantId: 'ENTERPRISE',
-    controlId: 'SAARE-GRC-02',
-    title: 'Detección de PII (DNI/IBAN) en entrada ex-ante',
-    decision: 'DENY',
-    pdcaStage: 'DO',
-    owner: 'DPO / Responsable Seguridad',
-    updatedAt: '2026-11-29T21:54:47Z'
-  },
-  {
-    id: 'NC-102',
-    tenantId: 'ALFONSO_REGLAS_3_',
-    controlId: 'SAARE-GRC-05',
-    title: 'Lote Merkle pendiente de sellado RFC 3161 y pruebas de inclusión',
-    decision: 'DENY',
-    pdcaStage: 'CHECK',
-    owner: 'Auditor Técnico',
-    updatedAt: '2026-11-29T23:39:48Z'
-  }
-];
-
 const PDCA_LABELS = {
   PLAN: 'Planificar (Hallazgo / Riesgo)',
   DO: 'Hacer (Contención / Mitigación)',
@@ -204,7 +146,7 @@ function DonutGauge({ percent = 0, color = '#0F766E' }) {
 }
 
 export default function ConsultantPortfolioAndGRC({
-  activeTenantId = 'ENTERPRISE',
+  activeTenantId = '',
   availableTenants = [],
   evidences = [],
   forensicBatch = null,
@@ -222,7 +164,7 @@ export default function ConsultantPortfolioAndGRC({
   const [selectedFramework, setSelectedFramework] = useState('ALL');
   const [exportStatus, setExportStatus] = useState('');
 
-  const resolvedCurrentTenant = String(activeTenantId || '').trim().toUpperCase() || 'ENTERPRISE';
+  const resolvedCurrentTenant = String(activeTenantId || '').trim().toUpperCase();
 
   const scopedEvidences = useMemo(() => {
     const list = Array.isArray(evidences) ? evidences : [];
@@ -232,7 +174,7 @@ export default function ConsultantPortfolioAndGRC({
       )
         .trim()
         .toUpperCase();
-      return !evTenant || evTenant === resolvedCurrentTenant;
+      return !resolvedCurrentTenant || !evTenant || evTenant === resolvedCurrentTenant;
     });
   }, [evidences, resolvedCurrentTenant]);
 
@@ -243,7 +185,7 @@ export default function ConsultantPortfolioAndGRC({
     )
       .trim()
       .toUpperCase();
-    if (batchTenant && batchTenant !== resolvedCurrentTenant) {
+    if (resolvedCurrentTenant && batchTenant && batchTenant !== resolvedCurrentTenant) {
       return null;
     }
     return forensicBatch;
@@ -258,7 +200,6 @@ export default function ConsultantPortfolioAndGRC({
 
   const tenants = useMemo(() => {
     const map = new Map();
-    BASELINE_TENANTS.forEach((t) => map.set(t.tenantId, { ...t }));
 
     (Array.isArray(availableTenants) ? availableTenants : []).forEach((item) => {
       const id =
@@ -266,87 +207,105 @@ export default function ConsultantPortfolioAndGRC({
           ? item.trim().toUpperCase()
           : String(item?.id || item?.tenantId || '').trim().toUpperCase();
       if (!id) return;
-      const existing = map.get(id) || {
+      map.set(id, {
         tenantId: id,
         clientName: typeof item === 'object' && item?.name ? item.name : id,
         routeMode: 'CLOUD_EDGE',
-        iso42001Score: 80,
-        ccnStic863Score: 84,
+        iso42001Score: 0,
+        ccnStic863Score: 0,
         merkleSealed: false,
         verifiedProofs: '0 / 0',
         lastBatchId: 'SIN_LOTE_SELLADO',
-        grantEligibleTag: 'ACTIVO'
-      };
-      map.set(id, existing);
+        tsaStatus: 'PENDIENTE'
+      });
     });
 
-    if (!map.has(resolvedCurrentTenant)) {
+    (Array.isArray(tenantMetrics) ? tenantMetrics : []).forEach((row) => {
+      const id = String(row?.tenant_id || '').trim().toUpperCase();
+      if (!id) return;
+      const prev = map.get(id) || {
+        tenantId: id,
+        clientName: id,
+        routeMode: 'CLOUD_EDGE',
+        iso42001Score: 0,
+        ccnStic863Score: 0,
+        merkleSealed: false,
+        verifiedProofs: '0 / 0',
+        lastBatchId: 'SIN_LOTE_SELLADO',
+        tsaStatus: 'PENDIENTE'
+      };
+      map.set(id, {
+        ...prev,
+        routeMode: row?.route_mode || prev.routeMode
+      });
+    });
+
+    if (resolvedCurrentTenant && !map.has(resolvedCurrentTenant)) {
       map.set(resolvedCurrentTenant, {
         tenantId: resolvedCurrentTenant,
         clientName: billingInfo?.companyName || resolvedCurrentTenant,
         routeMode: 'CLOUD_EDGE',
-        iso42001Score: 82,
-        ccnStic863Score: 85,
+        iso42001Score: 0,
+        ccnStic863Score: 0,
         merkleSealed: false,
         verifiedProofs: '0 / 0',
         lastBatchId: 'SIN_LOTE_SELLADO',
-        grantEligibleTag: billingInfo?.planId || 'STANDARD'
+        tsaStatus: 'PENDIENTE'
       });
     }
 
-    const current = map.get(resolvedCurrentTenant);
-    const totalEv = scopedEvidences.length;
-    const deniedEv = scopedEvidences.filter(
-      (e) => e?.decision === 'DENY' || e?.verdict === 'RECHAZADO'
-    ).length;
-    const metricRow = Array.isArray(tenantMetrics)
-      ? tenantMetrics.find((m) => String(m?.tenant_id || '').toUpperCase() === resolvedCurrentTenant)
-      : null;
+    if (resolvedCurrentTenant && map.has(resolvedCurrentTenant)) {
+      const current = map.get(resolvedCurrentTenant);
+      const totalEv = scopedEvidences.length;
+      const deniedEv = scopedEvidences.filter(
+        (e) => e?.decision === 'DENY' || e?.verdict === 'RECHAZADO'
+      ).length;
+      const metricRow = Array.isArray(tenantMetrics)
+        ? tenantMetrics.find((m) => String(m?.tenant_id || '').toUpperCase() === resolvedCurrentTenant)
+        : null;
 
-    const rulesBonus = Math.min(10, (Array.isArray(customRules) ? customRules.length : 0) * 2);
-    const dynamicIsoScore = Math.min(
-      99,
-      Math.max(
-        current.iso42001Score,
-        70 + rulesBonus + (totalEv > 0 ? 5 : 0) + (scopedBatch?.merkleRoot ? 4 : 0)
-      )
-    );
-    const dynamicCcnScore = Math.min(
-      99,
-      Math.max(
-        current.ccnStic863Score,
-        75 + rulesBonus + (deniedEv > 0 ? 4 : 0) + (scopedBatch?.timestampSeal ? 5 : 0)
-      )
-    );
+      const rulesBonus = Math.min(20, (Array.isArray(customRules) ? customRules.length : 0) * 5);
+      const isSealed = Boolean(scopedBatch?.batchId || scopedBatch?.merkleRoot);
+      const dynamicIsoScore =
+        totalEv === 0 && !isSealed && rulesBonus === 0
+          ? 0
+          : Math.min(100, rulesBonus + (totalEv > 0 ? 40 : 0) + (isSealed ? 30 : 0));
+      const dynamicCcnScore =
+        totalEv === 0 && !isSealed && rulesBonus === 0
+          ? 0
+          : Math.min(
+              100,
+              rulesBonus + (deniedEv > 0 ? 35 : 0) + (scopedBatch?.timestampSeal ? 35 : 0)
+            );
 
-    const isSealed = Boolean(scopedBatch?.batchId || scopedBatch?.merkleRoot);
-    const leafTotal = Number(scopedBatch?.leafCount ?? metricRow?.total_prompts ?? totalEv ?? 0);
-    const proofText = `${verifiedProofsCount} / ${leafTotal || totalEv}`;
+      const leafTotal = Number(scopedBatch?.leafCount ?? metricRow?.total_prompts ?? totalEv ?? 0);
+      const proofText = `${verifiedProofsCount} / ${leafTotal || totalEv}`;
 
-    map.set(resolvedCurrentTenant, {
-      ...current,
-      clientName: billingInfo?.companyName || current.clientName,
-      routeMode: billingInfo?.routeMode || metricRow?.route_mode || current.routeMode,
-      iso42001Score: dynamicIsoScore,
-      ccnStic863Score: dynamicCcnScore,
-      merkleSealed: isSealed,
-      lastBatchId: scopedBatch?.batchId || 'SIN_LOTE_SELLADO',
-      verifiedProofs: proofText,
-      evidencesCount: totalEv || leafTotal,
-      tsaStatus:
-        scopedBatch?.timestampSeal?.status ||
-        scopedBatch?.assuranceLevel ||
-        (isSealed ? 'SELLADO' : 'PENDIENTE')
-    });
+      map.set(resolvedCurrentTenant, {
+        ...current,
+        clientName: billingInfo?.companyName || current.clientName,
+        routeMode: billingInfo?.routeMode || metricRow?.route_mode || current.routeMode,
+        iso42001Score: dynamicIsoScore,
+        ccnStic863Score: dynamicCcnScore,
+        merkleSealed: isSealed,
+        lastBatchId: scopedBatch?.batchId || 'SIN_LOTE_SELLADO',
+        verifiedProofs: proofText,
+        evidencesCount: totalEv || leafTotal,
+        tsaStatus:
+          scopedBatch?.timestampSeal?.status ||
+          scopedBatch?.assuranceLevel ||
+          (isSealed ? 'SELLADO' : 'PENDIENTE')
+      });
+    }
 
     return Array.from(map.values());
   }, [
     availableTenants,
+    tenantMetrics,
     resolvedCurrentTenant,
     billingInfo,
     scopedEvidences,
     scopedBatch,
-    tenantMetrics,
     customRules,
     verifiedProofsCount
   ]);
@@ -356,12 +315,24 @@ export default function ConsultantPortfolioAndGRC({
   }, [resolvedCurrentTenant]);
 
   const activeTenant = useMemo(
-    () => tenants.find((t) => t.tenantId === resolvedCurrentTenant) || tenants[0],
+    () =>
+      tenants.find((t) => t.tenantId === resolvedCurrentTenant) ||
+      tenants[0] || {
+        tenantId: resolvedCurrentTenant || 'SIN_TENANT',
+        clientName: resolvedCurrentTenant || 'Sin tenant activo',
+        routeMode: 'CLOUD_EDGE',
+        iso42001Score: 0,
+        ccnStic863Score: 0,
+        merkleSealed: false,
+        verifiedProofs: '0 / 0',
+        lastBatchId: 'SIN_LOTE_SELLADO',
+        tsaStatus: 'PENDIENTE'
+      },
     [tenants, resolvedCurrentTenant]
   );
 
   const tenantIncidents = useMemo(() => {
-    const denyFromEvidences = scopedEvidences
+    return scopedEvidences
       .filter((ev) => ev?.decision === 'DENY' || ev?.verdict === 'RECHAZADO')
       .slice(0, 8)
       .map((ev, idx) => {
@@ -369,7 +340,7 @@ export default function ConsultantPortfolioAndGRC({
         const baseStage = pdcaOverrides[id]?.pdcaStage || 'PLAN';
         return {
           id,
-          tenantId: resolvedCurrentTenant,
+          tenantId: resolvedCurrentTenant || activeTenant.tenantId,
           controlId: ev?.cat === 'PII_DETECTED' ? 'SAARE-GRC-02' : 'SAARE-GRC-03',
           title: toSafeText(ev?.prompt, `Bloqueo L7 (${toSafeText(ev?.cat, 'DENY')})`),
           decision: 'DENY',
@@ -378,16 +349,6 @@ export default function ConsultantPortfolioAndGRC({
           updatedAt: pdcaOverrides[id]?.updatedAt || ev?.rawTimestamp || new Date().toISOString()
         };
       });
-
-    if (denyFromEvidences.length > 0) {
-      return denyFromEvidences;
-    }
-
-    return INITIAL_PDCA_INCIDENTS.filter((inc) => inc.tenantId === activeTenant.tenantId).map((inc) => ({
-      ...inc,
-      pdcaStage: pdcaOverrides[inc.id]?.pdcaStage || inc.pdcaStage,
-      updatedAt: pdcaOverrides[inc.id]?.updatedAt || inc.updatedAt
-    }));
   }, [scopedEvidences, resolvedCurrentTenant, activeTenant.tenantId, pdcaOverrides]);
 
   const filteredControls = useMemo(() => {
@@ -534,76 +495,91 @@ export default function ConsultantPortfolioAndGRC({
           />
         </div>
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
-            gap: '12px'
-          }}
-        >
-          {tenants.map((t) => {
-            const isSelected = t.tenantId === activeTenant.tenantId;
-            return (
-              <div
-                key={t.tenantId}
-                onClick={() => onSelectTenant && onSelectTenant(t.tenantId)}
-                style={{
-                  border: `1px solid ${isSelected ? '#0F766E' : UI_THEME.border}`,
-                  background: isSelected ? UI_THEME.softBg : UI_THEME.cardBg,
-                  borderRadius: '10px',
-                  padding: '14px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px'
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                  <div>
-                    <div style={{ fontWeight: '700', fontSize: '0.84rem', color: UI_THEME.textPrimary }}>
-                      {toSafeText(t.clientName)}
-                    </div>
-                    <div className="saare-mono" style={{ fontSize: '0.7rem', color: UI_THEME.textMuted, marginTop: '2px' }}>
-                      {toSafeText(t.tenantId)} · {toSafeText(t.routeMode)}
-                    </div>
-                  </div>
-                  <StatusPill
-                    text={t.merkleSealed ? `SELLADO (${t.tsaStatus})` : 'PENDIENTE SELLADO'}
-                    tone={t.merkleSealed ? 'success' : 'warning'}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', marginBottom: '4px' }}>
-                        <span style={{ color: UI_THEME.textSecondary, fontWeight: '600' }}>ISO/IEC 42001</span>
-                        <strong className="saare-mono" style={{ color: UI_THEME.textPrimary }}>
-                          {toSafeText(t.iso42001Score)}%
-                        </strong>
+        {tenants.length === 0 ? (
+          <div
+            style={{
+              padding: '14px',
+              borderRadius: '10px',
+              background: UI_THEME.softBg,
+              border: `1px solid ${UI_THEME.border}`,
+              fontSize: '0.76rem',
+              color: UI_THEME.textSecondary
+            }}
+          >
+            No hay tenants activos en la sesión actual. Selecciona o aprovisiona un tenant para ver su estado.
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+              gap: '12px'
+            }}
+          >
+            {tenants.map((t) => {
+              const isSelected = t.tenantId === activeTenant.tenantId;
+              return (
+                <div
+                  key={t.tenantId}
+                  onClick={() => onSelectTenant && onSelectTenant(t.tenantId)}
+                  style={{
+                    border: `1px solid ${isSelected ? '#0F766E' : UI_THEME.border}`,
+                    background: isSelected ? UI_THEME.softBg : UI_THEME.cardBg,
+                    borderRadius: '10px',
+                    padding: '14px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                    <div>
+                      <div style={{ fontWeight: '700', fontSize: '0.84rem', color: UI_THEME.textPrimary }}>
+                        {toSafeText(t.clientName)}
                       </div>
-                      <ProgressBar value={t.iso42001Score} color="#0F766E" />
+                      <div className="saare-mono" style={{ fontSize: '0.7rem', color: UI_THEME.textMuted, marginTop: '2px' }}>
+                        {toSafeText(t.tenantId)} · {toSafeText(t.routeMode)}
+                      </div>
                     </div>
-                    <DonutGauge percent={t.iso42001Score} color="#0F766E" />
+                    <StatusPill
+                      text={t.merkleSealed ? `SELLADO (${t.tsaStatus})` : 'PENDIENTE SELLADO'}
+                      tone={t.merkleSealed ? 'success' : 'warning'}
+                    />
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', marginBottom: '4px' }}>
-                        <span style={{ color: UI_THEME.textSecondary, fontWeight: '600' }}>CCN-STIC 863</span>
-                        <strong className="saare-mono" style={{ color: UI_THEME.textPrimary }}>
-                          {toSafeText(t.ccnStic863Score)}%
-                        </strong>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', marginBottom: '4px' }}>
+                          <span style={{ color: UI_THEME.textSecondary, fontWeight: '600' }}>ISO/IEC 42001</span>
+                          <strong className="saare-mono" style={{ color: UI_THEME.textPrimary }}>
+                            {toSafeText(t.iso42001Score)}%
+                          </strong>
+                        </div>
+                        <ProgressBar value={t.iso42001Score} color="#0F766E" />
                       </div>
-                      <ProgressBar value={t.ccnStic863Score} color="#16A34A" />
+                      <DonutGauge percent={t.iso42001Score} color="#0F766E" />
                     </div>
-                    <DonutGauge percent={t.ccnStic863Score} color="#16A34A" />
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', marginBottom: '4px' }}>
+                          <span style={{ color: UI_THEME.textSecondary, fontWeight: '600' }}>CCN-STIC 863</span>
+                          <strong className="saare-mono" style={{ color: UI_THEME.textPrimary }}>
+                            {toSafeText(t.ccnStic863Score)}%
+                          </strong>
+                        </div>
+                        <ProgressBar value={t.ccnStic863Score} color="#16A34A" />
+                      </div>
+                      <DonutGauge percent={t.ccnStic863Score} color="#16A34A" />
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* No Conformidades y Acciones Correctivas (PDCA) */}
@@ -629,55 +605,70 @@ export default function ConsultantPortfolioAndGRC({
           <StatusPill text={`${tenantIncidents.length} registro(s)`} tone="neutral" />
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {tenantIncidents.map((inc) => (
-            <div
-              key={inc.id}
-              style={{
-                border: `1px solid ${UI_THEME.border}`,
-                background: UI_THEME.softBg,
-                borderRadius: '10px',
-                padding: '12px 14px',
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px'
-              }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <StatusPill text={`${toSafeText(inc.id)} · ${toSafeText(inc.decision)}`} tone="danger" />
-                  <span className="saare-mono" style={{ fontSize: '0.72rem', fontWeight: '700', color: UI_THEME.textSecondary }}>
-                    {toSafeText(inc.controlId)}
-                  </span>
+        {tenantIncidents.length === 0 ? (
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: '10px',
+              background: UI_THEME.softBg,
+              border: `1px solid ${UI_THEME.border}`,
+              fontSize: '0.75rem',
+              color: UI_THEME.textSecondary
+            }}
+          >
+            No hay bloqueos DENY ni incidencias PDCA registradas para este tenant.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {tenantIncidents.map((inc) => (
+              <div
+                key={inc.id}
+                style={{
+                  border: `1px solid ${UI_THEME.border}`,
+                  background: UI_THEME.softBg,
+                  borderRadius: '10px',
+                  padding: '12px 14px',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px'
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <StatusPill text={`${toSafeText(inc.id)} · ${toSafeText(inc.decision)}`} tone="danger" />
+                    <span className="saare-mono" style={{ fontSize: '0.72rem', fontWeight: '700', color: UI_THEME.textSecondary }}>
+                      {toSafeText(inc.controlId)}
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: '700', fontSize: '0.82rem', color: UI_THEME.textPrimary, marginTop: '2px' }}>
+                    {toSafeText(inc.title)}
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: UI_THEME.textMuted }}>
+                    Responsable: {toSafeText(inc.owner)}
+                  </div>
                 </div>
-                <div style={{ fontWeight: '700', fontSize: '0.82rem', color: UI_THEME.textPrimary, marginTop: '2px' }}>
-                  {toSafeText(inc.title)}
-                </div>
-                <div style={{ fontSize: '0.72rem', color: UI_THEME.textMuted }}>
-                  Responsable: {toSafeText(inc.owner)}
-                </div>
-              </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <StatusPill
-                  text={toSafeText(PDCA_LABELS[inc.pdcaStage], inc.pdcaStage)}
-                  tone={pdcaToneMap[inc.pdcaStage] || 'neutral'}
-                />
-                {inc.pdcaStage !== 'ACT' && (
-                  <button
-                    type="button"
-                    onClick={() => advancePdcaStage(inc.id, inc.pdcaStage)}
-                    style={primaryBtnStyle}
-                  >
-                    Avanzar PDCA
-                  </button>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <StatusPill
+                    text={toSafeText(PDCA_LABELS[inc.pdcaStage], inc.pdcaStage)}
+                    tone={pdcaToneMap[inc.pdcaStage] || 'neutral'}
+                  />
+                  {inc.pdcaStage !== 'ACT' && (
+                    <button
+                      type="button"
+                      onClick={() => advancePdcaStage(inc.id, inc.pdcaStage)}
+                      style={primaryBtnStyle}
+                    >
+                      Avanzar PDCA
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Matriz Normativa GRC y Justificación de Subvenciones */}
