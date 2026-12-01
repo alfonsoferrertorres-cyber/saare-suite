@@ -2,12 +2,13 @@ Windows Registry Editor Version 5.00
 
 ; ================================================================
 ; S.A.A.R.E. Enterprise GPO Policy - Despliegue Agnóstico Capa 7 (Zero-Touch)
-; Tenant: ${cleanTenant}
-; TrustAnchor: ${SAARE_CONFIG?.TRUST_ANCHOR}
+; Spec: SAARE v8 (SGP 1.0)
+; Tenant: ORGANISMO_DEMO_01
+; TrustAnchor: https://vault.saare.es
 ; ================================================================
 
-[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\SAARE\\L7]
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\SAARE\L7]
 "EnableExAnteEnforcement"=dword:00000001
-"TenantId"="${cleanTenant}"
-"TrustAnchor"="${SAARE_CONFIG?.TRUST_ANCHOR}"
-"ProxyGateway"="${getApiEndpoint('/v1/chat/completions')}"
+"TenantId"="ORGANISMO_DEMO_01"
+"TrustAnchor"="https://vault.saare.es"
+"ProxyGateway"="https://api.saare.es/v1/chat/completions"

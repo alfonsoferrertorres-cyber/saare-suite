@@ -7,16 +7,20 @@ Arquitectura multitenant parametrizable por entorno y cabecera/payload.
 ================================================================================
 """
 
+import argparse
+import hashlib
+import json
 import os
 import sys
-import json
 import time
-import hashlib
-import argparse
 import urllib.request
-from pathlib import Path
-from typing import Any, List, Optional
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+CURRENT_DIR = Path(__file__).resolve().parent
+if str(CURRENT_DIR) not in sys.path:
+    sys.path.insert(0, str(CURRENT_DIR))
 
 from core_ms3v import MotorSeguridadCriptografica
 from semantic_detox import SemanticDetoxEngine
@@ -61,7 +65,7 @@ def cargar_reglas_formato_entorno() -> Optional[List[Any]]:
 cargar_entorno_local()
 
 CONTROL_PLANE_URL = os.getenv("SAARE_CONTROL_PLANE_URL", "https://api.saare.es/api/v1/ingest-trace")
-TENANT_ID = os.getenv("SAARE_TENANT_ID", "DEMO_ENTERPRISE")
+TENANT_ID = os.getenv("SAARE_TENANT_ID", "DEFAULT_TENANT")
 LICENSE_KEY = os.getenv("SAARE_LICENSE_KEY", "")
 STRICT_MODE = os.getenv("SAARE_STRICT_DETOX", "false").lower() == "true"
 ENV_FORMAT_RULES = cargar_reglas_formato_entorno()
@@ -74,9 +78,9 @@ ALLOWED_ORIGINS = {
 }
 
 core_crypto = MotorSeguridadCriptografica(
-    id_patente=os.getenv("SAARE_PATENT_ID", "SAARE-PATENT-REF"),
-    id_custodia=os.getenv("SAARE_CUSTODY_ID", "SAARE-CUSTODY-REF"),
-    autor=os.getenv("SAARE_AUTHOR", "S.A.A.R.E. System"),
+    id_patente=os.getenv("SAARE_PATENT_ID", "MS3V-RECON-VALID-2026-ALF-0521"),
+    id_custodia=os.getenv("SAARE_CUSTODY_ID", "SEC-EMP-MONOPOLIO-2026-X9"),
+    autor=os.getenv("SAARE_AUTHOR", "Gabinete Técnico Comercial MS3V"),
 )
 detox_engine = SemanticDetoxEngine(
     strict_block_on_threat=STRICT_MODE,
@@ -91,6 +95,7 @@ def calcular_hash_ram(contenido: str) -> str:
 
 def sincronizar_traza_d1(
     evidence_hash: str,
+    decision: str,
     verdict: str,
     status: str,
     scenario: str,
@@ -103,6 +108,7 @@ def sincronizar_traza_d1(
         {
             "tenant_id": target_tenant,
             "evidence_hash": evidence_hash,
+            "decision": decision,
             "verdict": verdict,
             "scenario_id": scenario or "SEMANTIC_DETOX_L7",
             "detox_status": status,
@@ -114,6 +120,7 @@ def sincronizar_traza_d1(
     headers = {
         "Content-Type": "application/json",
         "X-SAARE-Agent-Version": "1.0.0-native",
+        "X-SAARE-Tenant": target_tenant,
         "X-Tenant-Id": target_tenant,
     }
     if LICENSE_KEY:
@@ -145,7 +152,7 @@ def inspeccionar_flujo(
     tenant_override: str = "",
     format_rules: Optional[List[Any]] = None,
     attachment_text: str = "",
-) -> dict:
+) -> Dict[str, Any]:
     """Pipeline completo: Desintoxicación -> Hashing SHA-256 -> Registro D1."""
     active_tenant = str(tenant_override or "").strip() or TENANT_ID
 
@@ -162,14 +169,17 @@ def inspeccionar_flujo(
 
     t0 = time.perf_counter()
     detox_res = detox_engine.detoxify(combined_input, custom_format_rules=format_rules)
+    decision = detox_res.get("decision", "ALLOW")
+    verdict = detox_res.get("verdict", "PERMITIDO")
     evidence_hash = calcular_hash_ram(
-        f"{active_tenant}:{detox_res['clean_prompt']}:{detox_res['verdict']}"
+        f"{active_tenant}:{detox_res['clean_prompt']}:{decision}:{verdict}"
     )
     latency_ms = (time.perf_counter() - t0) * 1000
 
     synced = sincronizar_traza_d1(
         evidence_hash=evidence_hash,
-        verdict=detox_res["verdict"],
+        decision=decision,
+        verdict=verdict,
         status=detox_res["status"],
         scenario=scenario,
         latency_ms=latency_ms,
@@ -179,18 +189,20 @@ def inspeccionar_flujo(
     return {
         "tenant_id": active_tenant,
         "scenario": scenario,
-        "verdict": detox_res["verdict"],
+        "decision": decision,
+        "verdict": verdict,
         "detox_status": detox_res["status"],
         "threat_detected": detox_res["threat_detected"],
         "threat_count": detox_res["threat_count"],
         "injection_detected": detox_res.get("injection_detected", False),
         "format_redacted_count": detox_res.get("format_redacted_count", 0),
+        "rules_triggered": detox_res.get("rules_triggered", []),
         "attachment_inspected": bool(str(attachment_text or "").strip()),
         "evidence_hash": evidence_hash,
         "d1_vault_synced": synced,
         "latency_ms": round(latency_ms, 3),
         "system_guardrails": detox_res["system_guardrails"],
-        "clean_prompt": detox_res["clean_prompt"] if detox_res["verdict"] == "ALLOW" else None,
+        "clean_prompt": detox_res["clean_prompt"] if decision == "ALLOW" else None,
     }
 
 
@@ -206,7 +218,7 @@ class SaareSidecarHandler(BaseHTTPRequestHandler):
             "Access-Control-Allow-Headers",
             "Content-Type, Authorization, X-SAARE-Tenant, X-Tenant-Id",
         )
-        self.send_header("Access-Control-Expose-Headers", "X-SAARE-Evidence-Hash")
+        self.send_header("Access-Control-Expose-Headers", "X-SAARE-Evidence-Hash, X-SAARE-Verdict")
 
     def _send_json(self, status_code: int, data: dict, extra_headers: dict | None = None) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -264,6 +276,7 @@ class SaareSidecarHandler(BaseHTTPRequestHandler):
             scenario = str(data.get("scenario", "EU_AI_ACT_L7"))
             tenant_override = str(
                 data.get("tenant_id")
+                or data.get("tenant")
                 or self.headers.get("X-SAARE-Tenant")
                 or self.headers.get("X-Tenant-Id")
                 or ""
@@ -287,8 +300,9 @@ class SaareSidecarHandler(BaseHTTPRequestHandler):
             format_rules=format_rules,
             attachment_text=attachment_text,
         )
-        http_code = 403 if resultado.get("verdict") == "DENY" else 200
-        extra = {}
+        decision = resultado.get("decision", "ALLOW")
+        http_code = 403 if decision == "DENY" else 200
+        extra = {"X-SAARE-Verdict": decision, "X-SAARE-Tenant": resultado["tenant_id"]}
         if "evidence_hash" in resultado:
             extra["X-SAARE-Evidence-Hash"] = resultado["evidence_hash"]
 

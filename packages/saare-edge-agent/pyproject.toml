@@ -5,12 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "saare-edge-agent"
 version = "1.0.0"
-description = "Agente Perimetral L7 Stateless y Motor de Desintoxicación Semántica S.A.A.R.E."
+description = "Agente Perimetral L7 Stateless y Motor de Desintoxicación Semántica S.A.A.R.E. (SAARE v8 / SGP 1.0)"
 requires-python = ">=3.9"
 dependencies = []
 
 [project.scripts]
 saare-agent = "saare_framework:main"
+saare-tcp-gateway = "tcp_8080_unidirectional:start_unidirectional_gateway"
 
 [tool.setuptools]
 py-modules = [

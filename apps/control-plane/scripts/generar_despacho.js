@@ -1,7 +1,7 @@
-// control-plane/generar_despacho.js — Generador de Dossiers y Paquetes de Evidencias (SGP 1.0 / v8.4)
-import { computeSha256, EnterpriseKeyManager } from "./keyManager.js";
-import { dispatchWebhookEvent } from "./subsidiesWebhook.js";
-import { registerEvidenceInSafeCreative } from "./safeCreativeClient.js";
+// control-plane/scripts/generar_despacho.js — Generador de Dossiers y Paquetes de Evidencias (SGP 1.0 / v8.4)
+import { computeSha256, EnterpriseKeyManager } from "../src/services/keyManager.js";
+import { dispatchWebhookEvent } from "../src/services/subsidiesWebhook.js";
+import { registerEvidenceInSafeCreative } from "../src/services/safeCreativeClient.js";
 
 /**
  * Catálogo de plantillas de subvención y líneas de financiación admitidas
@@ -37,50 +37,72 @@ const GRANT_TEMPLATES = {
   }
 };
 
+function normalizeTraceRow(row = {}) {
+  let parsed = {};
+  try {
+    parsed = row.payload_json ? JSON.parse(row.payload_json) : {};
+  } catch {
+    parsed = {};
+  }
+  return {
+    evidence_id: row.evidence_id || parsed.evidence_id || row.trace_id || row.id,
+    trace_id: row.trace_id || parsed.trace_id || "",
+    verdictId: row.verdictId || parsed.verdictId || "",
+    decision: row.final_decision || row.decision || parsed.verdict_data?.action || "ALLOW",
+    verdict: row.verdict || parsed.verdict_data?.verdict || "PERMITIDO",
+    user: row.user_email || row.user || parsed.user || "operator_anonymous",
+    prompt: row.prompt || parsed.prompt || "",
+    timestamp: row.timestamp || row.created_at || new Date().toISOString(),
+    proofBundle: parsed.proofBundle || null
+  };
+}
+
 /**
  * Recopila y consolida las trazas de evidencias de un tenant para generar el expediente
  */
 async function collectTenantEvidenceData(tenantId, env, limit = 100) {
   let traces = [];
 
-  // 1. Lectura principal desde Cloudflare D1
   if (env && env.DB) {
     try {
       const { results } = await env.DB.prepare(`
-        SELECT * FROM runs WHERE tenant = ? ORDER BY created_at DESC LIMIT ?
+        SELECT trace_id, user_email, decision, final_decision, verdict, prompt, ms3v_hash, timestamp, created_at
+        FROM consolidated_traces
+        WHERE tenant_id = ?
+        ORDER BY rowid DESC
+        LIMIT ?
       `).bind(tenantId, limit).all();
 
       if (results && results.length > 0) {
-        traces = results.map(row => {
-          let parsed = {};
-          try { parsed = row.payload_json ? JSON.parse(row.payload_json) : {}; } catch {}
-          return {
-            evidence_id: row.evidence_id || row.id,
-            trace_id: row.trace_id,
-            verdictId: row.verdictId,
-            decision: row.decision,
-            verdict: row.verdict,
-            user: row.user,
-            prompt: row.prompt || "",
-            timestamp: row.created_at,
-            proofBundle: parsed.proofBundle || null
-          };
-        });
+        traces = results.map(normalizeTraceRow);
       }
     } catch (e) {
-      console.warn("[Generar Despacho] Fallo en lectura D1, consultando Bóveda KV:", e.message);
+      console.warn("[Generar Despacho] Fallo en lectura de consolidated_traces, probando runs:", e?.message || e);
+    }
+
+    if (traces.length === 0) {
+      try {
+        const { results } = await env.DB.prepare(`
+          SELECT * FROM runs WHERE tenant = ? ORDER BY created_at DESC LIMIT ?
+        `).bind(tenantId, limit).all();
+
+        if (results && results.length > 0) {
+          traces = results.map(normalizeTraceRow);
+        }
+      } catch (e) {
+        console.warn("[Generar Despacho] Fallo en lectura de runs, consultando Bóveda KV:", e?.message || e);
+      }
     }
   }
 
-  // 2. Fallback a Bóveda KV
   if (traces.length === 0 && env && env.SAARE_VAULT_KV) {
     try {
-      const kvData = await env.SAARE_VAULT_KV.get(`runs_${tenantId}`, 'json');
+      const kvData = await env.SAARE_VAULT_KV.get(`runs_${tenantId}`, "json");
       if (Array.isArray(kvData) && kvData.length > 0) {
         traces = kvData.slice(0, limit);
       }
     } catch (e) {
-      console.error("[Generar Despacho] Error en lectura KV:", e.message);
+      console.error("[Generar Despacho] Error en lectura KV:", e?.message || e);
     }
   }
 
@@ -89,10 +111,6 @@ async function collectTenantEvidenceData(tenantId, env, limit = 100) {
 
 /**
  * Genera un paquete formal de justificación y despacho de subvenciones
- * 
- * @param {string} tenantId - Identificador de la organización
- * @param {object} options - { grantType, complianceCode, applicantName, cif }
- * @param {object} env - Variables de entorno del Cloudflare Worker
  */
 export async function generateDossierPackage(tenantId, options = {}, env) {
   const timestamp = new Date().toISOString();
@@ -100,24 +118,18 @@ export async function generateDossierPackage(tenantId, options = {}, env) {
   const grantType = options.grantType || "KIT_DIGITAL_CYBERSECURITY";
   const template = GRANT_TEMPLATES[grantType] || GRANT_TEMPLATES.KIT_DIGITAL_CYBERSECURITY;
 
-  // 1. Recopilar evidencias asociadas
   const evidences = await collectTenantEvidenceData(tenantId, env, options.maxEvidences || 100);
 
-  // 2. Calcular raíz de Merkle y hash sintético del expediente
-  const encoder = new TextEncoder();
-  const evidenceIds = evidences.map(e => e.evidence_id || e.id).join(":");
-  const merkleRootBuf = await crypto.subtle.digest("SHA-256", encoder.encode(evidenceIds || complianceCode));
-  const merkleRoot = Array.from(new Uint8Array(merkleRootBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  const evidenceIds = evidences.map((e) => e.evidence_id || e.id).join(":");
+  const merkleRoot = await computeSha256(evidenceIds || complianceCode);
 
-  // 3. Generar Firma Criptográfica de la Memoria Técnica
   const keyManager = new EnterpriseKeyManager(env);
   const rawDataToSign = `${complianceCode}:${tenantId}:${template.code}:${merkleRoot}:${evidences.length}`;
   const ed25519Signature = await keyManager.deriveEd25519Signature(rawDataToSign);
 
-  // 4. Estructura formal del expediente legal
   const memoriaTecnica = {
     expedienteId: complianceCode,
-    tenantId: tenantId,
+    tenantId,
     solicitante: {
       razonSocial: options.applicantName || options.company || tenantId,
       cif: options.cif || "CIF_PENDING_VERIFICATION",
@@ -136,10 +148,10 @@ export async function generateDossierPackage(tenantId, options = {}, env) {
     },
     resumenAuditoria: {
       totalEvidenciasAnalizadas: evidences.length,
-      inspeccionesBloqueadas: evidences.filter(e => e.decision === 'DENY' || e.verdict === 'RECHAZADO').length,
-      inspeccionesPermitidas: evidences.filter(e => e.decision === 'ALLOW' || e.verdict === 'PERMITIDO').length,
+      inspeccionesBloqueadas: evidences.filter((e) => e.decision === "DENY" || e.verdict === "RECHAZADO").length,
+      inspeccionesPermitidas: evidences.filter((e) => e.decision === "ALLOW" || e.verdict === "PERMITIDO").length,
       cadenaDeCustodia: {
-        merkleRoot: merkleRoot,
+        merkleRoot,
         firmaDocumentalEd25519: ed25519Signature,
         trustAnchor: "SAARE-MD-IPRES-2026",
         estandarPreservacion: "ISO/IEC 27037:2012 / RFC 3161"
@@ -148,46 +160,47 @@ export async function generateDossierPackage(tenantId, options = {}, env) {
     fechaGeneracionUtc: timestamp
   };
 
-  // 5. Registro opcional de anclaje documental en Safe Creative
   let safeCreativeRegistration = null;
   if (options.registerSafeCreative !== false) {
     safeCreativeRegistration = await registerEvidenceInSafeCreative({
       id: complianceCode,
-      merkleRoot: merkleRoot,
+      merkleRoot,
       batchSize: evidences.length,
-      timestamp: timestamp
+      timestamp
     }, env);
   }
 
-  // 6. Almacenar expediente en Bóveda KV para descarga pública/auditoría
+  const downloadBase = env?.TRUST_ANCHOR
+    ? String(env.TRUST_ANCHOR).replace(/\/+$/, "")
+    : "https://api.saare.es/v7/exports";
+
   const dossierPayload = {
     complianceCode,
     tenantId,
     memoriaTecnica,
     evidencias: evidences,
     safeCreativeRegistration,
-    downloadUrl: `https://api.saare.es/v7/exports/${complianceCode}.zip`
+    downloadUrl: `${downloadBase}/${complianceCode}.zip`
   };
 
   if (env && env.SAARE_VAULT_KV) {
     try {
       await env.SAARE_VAULT_KV.put(`dossier:${complianceCode}`, JSON.stringify(dossierPayload), {
-        expirationTtl: 86400 * 180 // Guardar por 180 días
+        expirationTtl: 86400 * 180
       });
     } catch (e) {
-      console.warn("[Generar Despacho] Error guardando expediente en KV:", e.message);
+      console.warn("[Generar Despacho] Error guardando expediente en KV:", e?.message || e);
     }
   }
 
-  // 7. Notificar disponibilidad vía Webhook
   await dispatchWebhookEvent(tenantId, {
     event_type: "SUBMISSION_DOSSIER_READY",
     dossier_id: complianceCode,
     grantType: template.code,
-    merkleRoot: merkleRoot,
+    merkleRoot,
     totalEvidencias: evidences.length,
     downloadUrl: dossierPayload.downloadUrl,
-    timestamp: timestamp
+    timestamp
   }, env);
 
   return dossierPayload;
@@ -198,13 +211,13 @@ export async function generateDossierPackage(tenantId, options = {}, env) {
  */
 export async function handleExportDossierRoute(request, env, identity) {
   const corsHeaders = {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Saare-Tenant, X-Saare-Role'
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Saare-Tenant, X-Saare-Role"
   };
 
-  if (request.method === 'OPTIONS') {
+  if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
 
@@ -221,7 +234,7 @@ export async function handleExportDossierRoute(request, env, identity) {
     }, env);
 
     return new Response(JSON.stringify({
-      status: 'SUCCESS',
+      status: "SUCCESS",
       complianceCode: dossier.complianceCode,
       tenantId: dossier.tenantId,
       grantType: dossier.memoriaTecnica.lineaSubvencion.codigo,
@@ -229,12 +242,16 @@ export async function handleExportDossierRoute(request, env, identity) {
       generatedAt: dossier.memoriaTecnica.fechaGeneracionUtc,
       safeCreative: dossier.safeCreativeRegistration,
       downloadUrl: dossier.downloadUrl,
-      filesIncluded: ['Memoria_Tecnica.pdf', 'Certificado_DNSH_RAM.pdf', 'FRIA_EU_AI_Act.json', 'Paquete_Evidencias_ISO27037.json']
+      filesIncluded: [
+        "Memoria_Tecnica.pdf",
+        "Certificado_DNSH_RAM.pdf",
+        "FRIA_EU_AI_Act.json",
+        "Paquete_Evidencias_ISO27037.json"
+      ]
     }), {
       status: 200,
       headers: corsHeaders
     });
-
   } catch (err) {
     console.error("[Generar Despacho ERROR]:", err);
     return new Response(JSON.stringify({

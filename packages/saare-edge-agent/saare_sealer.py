@@ -1,12 +1,13 @@
-import os
 import hashlib
 import hmac
 import json
+import os
 import secrets
 from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 
-def compute_merkle_root_hex(log_entries):
+def compute_merkle_root_hex(log_entries: List[Any]) -> str:
     if not log_entries:
         return hashlib.sha256(b"").hexdigest()
 
@@ -27,14 +28,16 @@ def compute_merkle_root_hex(log_entries):
     return current_level[0].hex()
 
 
-def generate_saare_seal(log_entries, secret_key_hex=None, dossier_id=None, audit_order=None):
-    print("[*] Ejecutando motor criptografico nativo S.A.A.R.E. MS3V...")
-
+def _resolve_secret_bytes(secret_key_hex: Optional[str] = None) -> tuple[bytes, str, str]:
     env_secret = os.environ.get("SAARE_HMAC_SECRET_KEY", "").strip()
     if secret_key_hex:
-        secret_bytes = bytes.fromhex(secret_key_hex.strip())
+        clean_hex = secret_key_hex.strip()
+        secret_bytes = (
+            bytes.fromhex(clean_hex)
+            if len(clean_hex) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in clean_hex)
+            else clean_hex.encode("utf-8")
+        )
         key_source = "EXPLICIT_ARGUMENT"
-        key_id = hashlib.sha256(secret_bytes).hexdigest()[:16]
     elif env_secret:
         secret_bytes = (
             bytes.fromhex(env_secret)
@@ -42,12 +45,24 @@ def generate_saare_seal(log_entries, secret_key_hex=None, dossier_id=None, audit
             else env_secret.encode("utf-8")
         )
         key_source = "ENV:SAARE_HMAC_SECRET_KEY"
-        key_id = hashlib.sha256(secret_bytes).hexdigest()[:16]
     else:
         secret_bytes = secrets.token_bytes(32)
         key_source = "EPHEMERAL_RUNTIME_32B"
-        key_id = hashlib.sha256(secret_bytes).hexdigest()[:16]
 
+    key_id = hashlib.sha256(secret_bytes).hexdigest()[:16]
+    return secret_bytes, key_source, key_id
+
+
+def generate_saare_seal(
+    log_entries: List[Any],
+    secret_key_hex: Optional[str] = None,
+    dossier_id: Optional[str] = None,
+    audit_order: Optional[str] = None,
+    tenant_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    print("[*] Ejecutando motor criptografico nativo S.A.A.R.E. MS3V...")
+
+    secret_bytes, key_source, key_id = _resolve_secret_bytes(secret_key_hex)
     root_merkle = compute_merkle_root_hex(log_entries)
     signature_hex = hmac.new(
         secret_bytes,
@@ -58,16 +73,20 @@ def generate_saare_seal(log_entries, secret_key_hex=None, dossier_id=None, audit
     resolved_dossier = (
         str(dossier_id).strip()
         if dossier_id
-        else os.environ.get("SAARE_DOSSIER_ID", "SAARE-AUDIT-DOSSIER").strip()
+        else os.environ.get("SAARE_DOSSIER_ID", "MS3V-RECON-VALID-2026-ALF-0521").strip()
     )
     resolved_order = (
         str(audit_order).strip()
         if audit_order
-        else os.environ.get("SAARE_AUDIT_ORDER", "SAARE-AUDIT-ORDER").strip()
+        else os.environ.get("SAARE_AUDIT_ORDER", "SEC-EMP-MONOPOLIO-2026-X9").strip()
     )
-    tenant_context = os.environ.get("SAARE_TENANT_ID", "DEFAULT_TENANT").strip()
+    tenant_context = (
+        str(tenant_id).strip()
+        if tenant_id
+        else os.environ.get("SAARE_TENANT_ID", "DEFAULT_TENANT").strip()
+    )
 
-    seal_certificate = {
+    return {
         "tenant_id": tenant_context,
         "expediente": resolved_dossier,
         "orden_auditoria": resolved_order,
@@ -81,18 +100,19 @@ def generate_saare_seal(log_entries, secret_key_hex=None, dossier_id=None, audit
         "capa_ejecucion": "L7 (Application Layer Interception)",
         "criterio_ram": "Zero-Retention Payload en inspeccion ex-ante",
         "conformidad_normativa": [
+            "SAARE v8 (SGP 1.0)",
             "ISO/IEC 42001:2023",
             "EU AI Act Art. 12/15",
             "Arts. 281 y 326 LEC",
         ],
     }
 
-    return seal_certificate
 
-
-def verify_saare_seal(seal_certificate, secret_key_hex_or_str):
-    root_merkle = seal_certificate.get("root_merkle_bound", "")
-    expected_sig = seal_certificate.get("firma_digital_hex", "")
+def verify_saare_seal(seal_certificate: Dict[str, Any], secret_key_hex_or_str: str) -> bool:
+    if not isinstance(seal_certificate, dict):
+        return False
+    root_merkle = str(seal_certificate.get("root_merkle_bound", "") or "").strip()
+    expected_sig = str(seal_certificate.get("firma_digital_hex", "") or "").strip()
     raw = str(secret_key_hex_or_str or "").strip()
     if not root_merkle or not expected_sig or not raw:
         return False

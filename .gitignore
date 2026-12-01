@@ -12,9 +12,16 @@ __pycache__/
 # Compilaciones y artefactos generados
 dist/
 build/
+10_EVIDENCIAS/
+deploy_clientes/*.json
+deploy_clientes/*.reg
 apps/saare-console/public/deploy/*.zip
 control-plane/worker-configuration.d.ts
 apps/control-plane/worker-configuration.d.ts
+
+# Claves locales y credenciales sensibles
+*.pem
+ms3v_signing_key.json
 
 # Variables de entorno y secretos locales
 .env

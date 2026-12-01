@@ -4,9 +4,6 @@ const GF256_POLY = 0x11b;
 
 /**
  * Multiplicación en GF(2^8) con polinomio irreducible 0x11b.
- * @param {number} a
- * @param {number} b
- * @returns {number}
  */
 function gfMul(a, b) {
   let x = a & 0xff;
@@ -30,8 +27,6 @@ function gfMul(a, b) {
 
 /**
  * Inverso multiplicativo en GF(2^8) (a^254 en GF(2^8)).
- * @param {number} a
- * @returns {number}
  */
 function gfInv(a) {
   const clean = a & 0xff;
@@ -53,15 +48,18 @@ function gfInv(a) {
   return res;
 }
 
-function bytesToHex(bytes) {
+export function bytesToHex(bytes) {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new Error("Se esperaba un Uint8Array");
+  }
   return Array.from(bytes)
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
 
-function hexToBytes(hex = "") {
+export function hexToBytes(hex = "") {
   const clean = String(hex || "").trim().toLowerCase();
-  if (!/^[0-9a-f]+$/.test(clean) || clean.length % 2 !== 0) {
+  if (!clean || !/^[0-9a-f]+$/.test(clean) || clean.length % 2 !== 0) {
     throw new Error("Cadena hexadecimal inválida");
   }
   const out = new Uint8Array(clean.length / 2);
@@ -74,16 +72,6 @@ function hexToBytes(hex = "") {
 /**
  * Divide un secreto (Uint8Array o hex) en 3 fragmentos (umbral 2-de-3) en GF(2^8).
  * Los índices x usados son 1, 2 y 3 (nunca 0).
- *
- * @param {Uint8Array | string} secretInput
- * @param {Object} [meta]
- * @returns {{
- *   scheme: "SHAMIR_2_OF_3_GF256",
- *   threshold: 2,
- *   totalShares: 3,
- *   meta: Object,
- *   shares: Array<{ index: number, shareHex: string, custodianHint: string }>
- * }}
  */
 export function splitSecret2of3(secretInput, meta = {}) {
   const secretBytes =
@@ -104,51 +92,51 @@ export function splitSecret2of3(secretInput, meta = {}) {
 
   const xCoords = [1, 2, 3];
 
-  for (let i = 0; i < secretBytes.length; i++) {
-    const s = secretBytes[i] & 0xff;
-    const a1 = slopes[i] & 0xff;
+  try {
+    for (let i = 0; i < secretBytes.length; i++) {
+      const s = secretBytes[i] & 0xff;
+      const a1 = slopes[i] & 0xff;
 
-    for (let k = 0; k < 3; k++) {
-      const x = xCoords[k];
-      // f(x) = s + a1 * x en GF(2^8)
-      const val = s ^ gfMul(a1, x);
-      shareBuffers[k][i] = val;
+      for (let k = 0; k < 3; k++) {
+        const x = xCoords[k];
+        shareBuffers[k][i] = s ^ gfMul(a1, x);
+      }
+    }
+
+    const custodianHints = [
+      "SHARE_1_CONTROL_PLANE_KMS",
+      "SHARE_2_TENANT_CISO_CUSTODY",
+      "SHARE_3_RECOVERY_ESCROW_CUSTODY"
+    ];
+
+    const shares = xCoords.map((x, idx) => ({
+      index: x,
+      shareHex: bytesToHex(shareBuffers[idx]),
+      custodianHint: custodianHints[idx]
+    }));
+
+    return {
+      scheme: "SHAMIR_2_OF_3_GF256",
+      specCanonical: "SAARE v8 (SGP 1.0)",
+      threshold: 2,
+      totalShares: 3,
+      meta: {
+        tenantId: meta?.tenantId ? String(meta.tenantId).trim().toUpperCase() : null,
+        keyId: meta?.keyId ? String(meta.keyId).trim() : null,
+        createdAt: new Date().toISOString()
+      },
+      shares
+    };
+  } finally {
+    slopes.fill(0);
+    for (const buf of shareBuffers) {
+      buf.fill(0);
     }
   }
-
-  const custodianHints = [
-    "SHARE_1_CONTROL_PLANE_KMS",
-    "SHARE_2_TENANT_CISO_CUSTODY",
-    "SHARE_3_RECOVERY_ESCROW_CUSTODY"
-  ];
-
-  const shares = xCoords.map((x, idx) => ({
-    index: x,
-    shareHex: bytesToHex(shareBuffers[idx]),
-    custodianHint: custodianHints[idx]
-  }));
-
-  // Limpiar material sensible temporal en memoria
-  slopes.fill(0);
-
-  return {
-    scheme: "SHAMIR_2_OF_3_GF256",
-    threshold: 2,
-    totalShares: 3,
-    meta: {
-      tenantId: meta?.tenantId ? String(meta.tenantId).trim().toUpperCase() : null,
-      keyId: meta?.keyId ? String(meta.keyId).trim() : null,
-      createdAt: new Date().toISOString()
-    },
-    shares
-  };
 }
 
 /**
- * Reconstruye el secreto original a partir de al menos 2 fragmentos ({ index, shareHex }).
- *
- * @param {Array<{ index: number, shareHex: string }>} providedShares
- * @returns {Uint8Array}
+ * Reconstruye el secreto original a partir de al menos 2 fragmentos distintos ({ index, shareHex }).
  */
 export function reconstructSecret2of3(providedShares = []) {
   if (!Array.isArray(providedShares) || providedShares.length < 2) {
@@ -164,23 +152,29 @@ export function reconstructSecret2of3(providedShares = []) {
     return { x, bytes };
   });
 
-  const selected = parsedAll.slice(0, 2);
-
-  if (selected[0].x === selected[1].x) {
-    throw new Error("No se puede reconstruir con dos fragmentos del mismo índice");
+  const uniqueByIndex = [];
+  const seenIndices = new Set();
+  for (const share of parsedAll) {
+    if (!seenIndices.has(share.x)) {
+      seenIndices.add(share.x);
+      uniqueByIndex.push(share);
+    }
+    if (uniqueByIndex.length === 2) break;
   }
 
-  if (selected[0].bytes.length !== selected[1].bytes.length) {
+  if (uniqueByIndex.length < 2) {
+    throw new Error("Se requieren al menos 2 fragmentos con índices distintos");
+  }
+
+  const [s0, s1] = uniqueByIndex;
+
+  if (s0.bytes.length !== s1.bytes.length) {
     throw new Error("Los fragmentos tienen longitudes distintas");
   }
 
-  const len = selected[0].bytes.length;
+  const len = s0.bytes.length;
   const reconstructed = new Uint8Array(len);
 
-  // Interpolación de Lagrange en x = 0 para 2 puntos (x0, y0) y (x1, y1):
-  // L0(0) = (0 - x1) / (x0 - x1) = x1 / (x0 ^ x1)
-  // L1(0) = (0 - x0) / (x1 - x0) = x0 / (x1 ^ x0)
-  const [s0, s1] = selected;
   const denom0 = s0.x ^ s1.x;
   const denom1 = s1.x ^ s0.x;
 
@@ -188,9 +182,7 @@ export function reconstructSecret2of3(providedShares = []) {
   const lagrange1 = gfMul(s0.x, gfInv(denom1));
 
   for (let i = 0; i < len; i++) {
-    const y0 = s0.bytes[i];
-    const y1 = s1.bytes[i];
-    reconstructed[i] = gfMul(y0, lagrange0) ^ gfMul(y1, lagrange1);
+    reconstructed[i] = gfMul(s0.bytes[i], lagrange0) ^ gfMul(s1.bytes[i], lagrange1);
   }
 
   return reconstructed;
@@ -199,9 +191,6 @@ export function reconstructSecret2of3(providedShares = []) {
 /**
  * Cifra un texto/JSON en memoria con AES-256-GCM usando una clave aleatoria de 32 bytes
  * y divide esa clave en 3 fragmentos (2-de-3).
- *
- * @param {string | Object} plaintextData
- * @param {Object} [meta]
  */
 export async function encryptWith2of3Key(plaintextData, meta = {}) {
   const text =
@@ -213,47 +202,54 @@ export async function encryptWith2of3Key(plaintextData, meta = {}) {
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
 
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    rawKey,
-    { name: "AES-GCM" },
-    false,
-    ["encrypt"]
-  );
+  try {
+    const cryptoKey = await crypto.subtle.importKey(
+      "raw",
+      rawKey,
+      { name: "AES-GCM" },
+      false,
+      ["encrypt"]
+    );
 
-  const encoded = new TextEncoder().encode(text);
-  const cipherBuffer = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    cryptoKey,
-    encoded
-  );
+    const encoded = new TextEncoder().encode(text);
+    const cipherBuffer = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      cryptoKey,
+      encoded
+    );
 
-  const splitBundle = splitSecret2of3(rawKey, meta);
-  rawKey.fill(0);
+    const splitBundle = splitSecret2of3(rawKey, meta);
 
-  return {
-    algorithm: "AES-256-GCM+SHAMIR-2-OF-3",
-    ivHex: bytesToHex(iv),
-    ciphertextHex: bytesToHex(new Uint8Array(cipherBuffer)),
-    custody: splitBundle
-  };
+    return {
+      algorithm: "AES-256-GCM+SHAMIR-2-OF-3",
+      ivHex: bytesToHex(iv),
+      ciphertextHex: bytesToHex(new Uint8Array(cipherBuffer)),
+      custody: splitBundle
+    };
+  } finally {
+    rawKey.fill(0);
+    iv.fill(0);
+  }
 }
 
 /**
  * Descifra un paquete cifrado con `encryptWith2of3Key` reconstruyendo la clave
  * en RAM a partir de al menos 2 fragmentos.
- *
- * @param {{ ivHex: string, ciphertextHex: string }} encryptedPackage
- * @param {Array<{ index: number, shareHex: string }>} providedShares
- * @returns {Promise<string>}
  */
 export async function decryptWith2of3Key(encryptedPackage, providedShares = []) {
+  const iv = hexToBytes(encryptedPackage?.ivHex);
+  if (iv.length !== 12) {
+    throw new Error("El IV de AES-GCM debe tener exactamente 12 bytes");
+  }
+
+  const ciphertext = hexToBytes(encryptedPackage?.ciphertextHex);
+  if (ciphertext.length === 0) {
+    throw new Error("El texto cifrado no puede estar vacío");
+  }
+
   const rawKey = reconstructSecret2of3(providedShares);
 
   try {
-    const iv = hexToBytes(encryptedPackage?.ivHex);
-    const ciphertext = hexToBytes(encryptedPackage?.ciphertextHex);
-
     const cryptoKey = await crypto.subtle.importKey(
       "raw",
       rawKey,
@@ -275,6 +271,8 @@ export async function decryptWith2of3Key(encryptedPackage, providedShares = []) 
 }
 
 export default {
+  bytesToHex,
+  hexToBytes,
   splitSecret2of3,
   reconstructSecret2of3,
   encryptWith2of3Key,

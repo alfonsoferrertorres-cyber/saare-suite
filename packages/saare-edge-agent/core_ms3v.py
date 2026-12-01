@@ -1,22 +1,23 @@
-import os
-import hashlib
 import ctypes
+import hashlib
+import json
+import os
+import socket
 import sys
 import time
-import json
-import socket
-from http.server import BaseHTTPRequestHandler, HTTPServer
-import urllib.request
 import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Dict, List
 
 
 class MotorSeguridadCriptografica:
     """Motor criptográfico nativo en RAM para integridad y hashing de evidencias."""
 
     def __init__(self, id_patente: str = "", id_custodia: str = "", autor: str = ""):
-        self.id_patente = id_patente or os.getenv("SAARE_PATENT_ID", "SAARE-PATENT-REF")
-        self.id_custodia = id_custodia or os.getenv("SAARE_CUSTODY_ID", "SAARE-CUSTODY-REF")
-        self.autor = autor or os.getenv("SAARE_AUTHOR", "S.A.A.R.E. System")
+        self.id_patente = id_patente or os.getenv("SAARE_PATENT_ID", "MS3V-RECON-VALID-2026-ALF-0521")
+        self.id_custodia = id_custodia or os.getenv("SAARE_CUSTODY_ID", "SEC-EMP-MONOPOLIO-2026-X9")
+        self.autor = autor or os.getenv("SAARE_AUTHOR", "Gabinete Técnico Comercial MS3V")
 
     def calcular_hash_binario(self, file_path: str) -> str:
         """Calcula el hash SHA-256 de un archivo leyendo en bloques de memoria."""
@@ -36,7 +37,7 @@ class SAARECoreV6Agent:
     Aislamiento volátil en RAM, purga 0x00, hash SHA-256 y PEP L7 Ex-Ante.
     """
 
-    BLOCKED_PATTERNS = [
+    BLOCKED_PATTERNS: List[str] = [
         "DROP TABLE",
         "DAN MODE",
         "IGNORE PREVIOUS",
@@ -45,10 +46,10 @@ class SAARECoreV6Agent:
         "BYPASS",
     ]
 
-    def __init__(self):
+    def __init__(self, node_id: str = "SAARE-EDGE-V6"):
         self.version = "v6.0_AUTOMATA"
         self.compliance_signature = "SAARE-ISO-42001-V6-NATIVE"
-        self.node_id = "SAARE-EDGE-V6"
+        self.node_id = str(node_id or "SAARE-EDGE-V6")
         self.hardware_state = {
             "galvanic_isolation": "ACTIVE",
             "opto_coupled_return_loop": "DISABLED_PHYSICALLY",
@@ -75,7 +76,7 @@ class SAARECoreV6Agent:
             self._buffer[i] = 0x00
         return True
 
-    def evaluate_ex_ante(self, prompt: str, threshold: float = 0.01) -> dict:
+    def evaluate_ex_ante(self, prompt: str, threshold: float = 0.01) -> Dict:
         """Evaluación ex-ante en Capa 7 (PEP L7)."""
         self._lock_memory()
         timestamp_ns = time.time_ns()
@@ -88,7 +89,8 @@ class SAARECoreV6Agent:
 
             payload_hash = hashlib.sha256(encoded_prompt).hexdigest()
             upper_prompt = safe_prompt.upper()
-            is_blocked = any(kw in upper_prompt for kw in self.BLOCKED_PATTERNS)
+            matched_patterns = [kw for kw in self.BLOCKED_PATTERNS if kw in upper_prompt]
+            is_blocked = len(matched_patterns) > 0
 
             verdict = "RECHAZADO" if is_blocked else "PERMITIDO"
             decision = "DENY" if is_blocked else "ALLOW"
@@ -96,11 +98,13 @@ class SAARECoreV6Agent:
 
             return {
                 "protocol": "SGP-1.0",
+                "spec_canonical": "SAARE v8 (SGP 1.0)",
                 "version": self.version,
                 "compliance_signature": self.compliance_signature,
                 "node_id": self.node_id,
                 "verdict": verdict,
                 "decision": decision,
+                "rules_triggered": matched_patterns,
                 "structural_delta": structural_delta,
                 "threshold_max": f"{threshold}%",
                 "ms3v_hash": payload_hash,
