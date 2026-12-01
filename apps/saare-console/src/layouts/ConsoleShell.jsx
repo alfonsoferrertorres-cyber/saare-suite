@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useConsole } from '../context/ConsoleContext';
 import { EXECUTION_STATUS } from '../domain/contracts';
+import defaultSaareLogo from '../assets/logo-saare.jpg';
 
 const SHELL_PALETTE = {
   pageBg: '#E4E2DC',
@@ -94,7 +95,7 @@ export default function ConsoleShell({
   availableTenants = [],
   onLogout,
   headerActions = null,
-  logoSrc = '/assets/logo-saare.jpg'
+  logoSrc = defaultSaareLogo
 }) {
   const {
     tenantId,
