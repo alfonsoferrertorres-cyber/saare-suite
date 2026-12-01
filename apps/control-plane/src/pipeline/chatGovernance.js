@@ -1,5 +1,5 @@
 // control-plane/src/pipeline/chatGovernance.js
-// Pipeline de gobernanza en Capa 7 (S.A.A.R.E. / SGP 1.0 / Manual v4 AST & Detox)
+// Pipeline de gobernanza en Capa 7 multitenant para producción (S.A.A.R.E. / SGP 1.0 / CCN-STIC 863)
 
 import { resolveTenantContext, runWithTenantContext } from "@saare/tenant-context";
 import { validateExAnte } from "@saare/boundary-validator";
@@ -16,9 +16,11 @@ import { assertTenantScope, normalizeTenantCode } from "../services/tenantIsolat
 
 const MAX_PDF_BYTES = 8 * 1024 * 1024;
 const MAX_EXTRACTED_PDF_CHARS = 60000;
+const MAX_CUSTOM_RULES_PER_TENANT = 100;
 const MAHALANOBIS_K_MIN = 5;
 const MAHALANOBIS_DELTA_THRESHOLD = 0.0001;
-const GENESIS_TRACE_HASH = "GENESIS_0000000000000000000000000000000000000000000000000000000000000000";
+const GENESIS_TRACE_HASH =
+  "GENESIS_0000000000000000000000000000000000000000000000000000000000000000";
 const DNI_NIE_PATTERN = /\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi;
 const SPANISH_ID_LETTERS = "TRWAGMYFPDXBNJZSQVHLCKE";
 const ALLOWED_RULE_ACTIONS = new Set(["BLOCK", "SANITIZE", "ALLOW", "LOG"]);
@@ -34,22 +36,28 @@ const DANGEROUS_TOOL_PATTERNS = [
 export const LLM_AGNOSTIC_PROVIDERS = {
   GEMINI: {
     name: "Google Gemini",
-    defaultEndpoint: "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent"
+    defaultModel: "gemini-1.5-pro",
+    defaultEndpoint:
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent"
   },
   OPENAI: {
     name: "OpenAI GPT-4o",
+    defaultModel: "gpt-4o",
     defaultEndpoint: "https://api.openai.com/v1/chat/completions"
   },
   ANTHROPIC: {
     name: "Anthropic Claude 3.5",
+    defaultModel: "claude-3-5-sonnet-latest",
     defaultEndpoint: "https://api.anthropic.com/v1/messages"
   },
   DEEPSEEK: {
     name: "DeepSeek V3/R1",
+    defaultModel: "deepseek-chat",
     defaultEndpoint: "https://api.deepseek.com/v1/chat/completions"
   },
   LOCAL_ONPREM: {
     name: "Local Loopback / Ollama",
+    defaultModel: "llama3.1",
     defaultEndpoint: "http://127.0.0.1:11434/v1/chat/completions"
   }
 };
@@ -63,7 +71,11 @@ export function canonicalizeRfc8785(val) {
     return "[" + val.map((item) => canonicalizeRfc8785(item)).join(",") + "]";
   }
   const keys = Object.keys(val).sort();
-  return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalizeRfc8785(val[k])).join(",") + "}";
+  return (
+    "{" +
+    keys.map((k) => JSON.stringify(k) + ":" + canonicalizeRfc8785(val[k])).join(",") +
+    "}"
+  );
 }
 
 function sanitizeEmail(email) {
@@ -72,7 +84,10 @@ function sanitizeEmail(email) {
 
 function sanitizeProfileTag(rawValue, fallback = "DEFAULT_PROFILE") {
   if (!rawValue || typeof rawValue !== "string") return fallback;
-  const cleaned = rawValue.trim().replace(/[^\w.@:-]+/g, "_").slice(0, 80);
+  const cleaned = rawValue
+    .trim()
+    .replace(/[^\w.@:-]+/g, "_")
+    .slice(0, 80);
   return cleaned || fallback;
 }
 
@@ -99,7 +114,8 @@ function isSafeRegexPattern(pattern = "") {
 
 function safeRegexTest(pattern, text) {
   if (!isSafeRegexPattern(pattern) || typeof text !== "string") return false;
-  const bounded = text.length > MAX_EXTRACTED_PDF_CHARS ? text.slice(0, MAX_EXTRACTED_PDF_CHARS) : text;
+  const bounded =
+    text.length > MAX_EXTRACTED_PDF_CHARS ? text.slice(0, MAX_EXTRACTED_PDF_CHARS) : text;
   try {
     return new RegExp(pattern, "i").test(bounded);
   } catch {
@@ -203,7 +219,11 @@ export async function extractPdfTextFromArrayBuffer(arrayBuffer) {
     const arrayMatches = decodedStream.match(/\[[\s\S]*?\]\s*TJ/g) || [];
     for (const arrToken of arrayMatches) {
       const pieces = arrToken.match(/\((?:\\.|[^\\()])*\)/g) || [];
-      const joined = pieces.map((p) => decodePdfLiteralString(p.slice(1, -1))).join("").replace(/\s+/g, " ").trim();
+      const joined = pieces
+        .map((p) => decodePdfLiteralString(p.slice(1, -1)))
+        .join("")
+        .replace(/\s+/g, " ")
+        .trim();
       if (joined) textFragments.push(joined);
     }
   }
@@ -214,7 +234,13 @@ export async function extractPdfTextFromArrayBuffer(arrayBuffer) {
       .replace(/[^\x20-\x7E\xA0-\xFF\r\n]+/g, " ")
       .replace(/\s+/g, " ")
       .split(" ")
-      .filter((w) => w.length >= 2 && !/^(obj|endobj|stream|endstream|xref|trailer|startxref|FlateDecode|Filter|Length|Type|Page|Pages|Font|BaseFont|Encoding)$/i.test(w))
+      .filter(
+        (w) =>
+          w.length >= 2 &&
+          !/^(obj|endobj|stream|endstream|xref|trailer|startxref|FlateDecode|Filter|Length|Type|Page|Pages|Font|BaseFont|Encoding)$/i.test(
+            w
+          )
+      )
       .join(" ")
       .trim();
   }
@@ -262,15 +288,13 @@ export function resolveClientProfileContext(request, payloadBody = {}, identity 
   );
 
   const credentialProof = String(
-    request.headers.get("x-saare-credential-proof") ||
-      body.credentialProof ||
-      ""
-  ).trim().slice(0, 128);
+    request.headers.get("x-saare-credential-proof") || body.credentialProof || ""
+  )
+    .trim()
+    .slice(0, 128);
 
   const nodeId = sanitizeProfileTag(
-    request.headers.get("x-saare-node-id") ||
-      body.nodeId ||
-      "NODE-L7-AUTH-01",
+    request.headers.get("x-saare-node-id") || body.nodeId || "NODE-L7-AUTH-01",
     "NODE-L7-AUTH-01"
   );
 
@@ -293,8 +317,8 @@ function extractPayloadFeatureVector(text = "", rulesTriggered = [], hasMediaAtt
   const str = typeof text === "string" ? text : String(text ?? "");
   const len = str.length;
   const nonAsciiCount = (str.match(/[^\x00-\x7F]/g) || []).length;
-  const upperRatio = len > 0 ? ((str.match(/[A-ZÁÉÍÓÚÜÑ]/g) || []).length / len) : 0;
-  const symbolRatio = len > 0 ? ((str.match(/[^a-zA-Z0-9\s]/g) || []).length / len) : 0;
+  const upperRatio = len > 0 ? (str.match(/[A-ZÁÉÍÓÚÜÑ]/g) || []).length / len : 0;
+  const symbolRatio = len > 0 ? (str.match(/[^a-zA-Z0-9\s]/g) || []).length / len : 0;
   const quasiIdCount =
     (str.match(/\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi) || []).length +
     (str.match(/\b[A-Z]{2}\d{2}[\s-]?(?:\d{4}[\s-]?){4}\d{2,4}\b/gi) || []).length +
@@ -327,7 +351,8 @@ export function evaluateMahalanobisL7(rawPrompt = "", rulesTriggered = [], hasMe
   const estimatedKAnonymity = Math.max(1, Math.round(10 / (1 + quasiIdDensity)));
   const kAnonymitySatisfied = quasiIdDensity === 0 ? true : estimatedKAnonymity >= MAHALANOBIS_K_MIN;
   const divergenceDelta = Number((distance * 0.00005).toFixed(6));
-  const triggerGateFired = divergenceDelta > MAHALANOBIS_DELTA_THRESHOLD || (!kAnonymitySatisfied && quasiIdDensity > 0);
+  const triggerGateFired =
+    divergenceDelta > MAHALANOBIS_DELTA_THRESHOLD || (!kAnonymitySatisfied && quasiIdDensity > 0);
 
   return {
     metric: "MAHALANOBIS_D_X_MU",
@@ -371,7 +396,11 @@ export function sanitizePiiAndCustomRules(inputText = "", customRules = [], rule
     extraRules.push("DLP_EMAIL");
   }
 
-  for (const r of Array.isArray(customRules) ? customRules : []) {
+  const boundedRules = Array.isArray(customRules)
+    ? customRules.slice(0, MAX_CUSTOM_RULES_PER_TENANT)
+    : [];
+
+  for (const r of boundedRules) {
     try {
       if (!r?.pattern || !isSafeRegexPattern(r.pattern)) continue;
       const actionUpper = normalizeRuleAction(r.action) || "BLOCK";
@@ -380,7 +409,11 @@ export function sanitizePiiAndCustomRules(inputText = "", customRules = [], rule
       if (rx.test(out)) {
         rx.lastIndex = 0;
         out = out.replace(rx, `[SANITIZADO:${String(r.name || r.id || "RULE").slice(0, 24)}]`);
-        extraRules.push(`CUSTOM_${String(r.name || r.id || "RULE").toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`);
+        extraRules.push(
+          `CUSTOM_${String(r.name || r.id || "RULE")
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, "_")}`
+        );
       }
     } catch (err) {
       console.error("[sanitizePiiAndCustomRules] Error aplicando regla:", err?.message || err);
@@ -391,8 +424,10 @@ export function sanitizePiiAndCustomRules(inputText = "", customRules = [], rule
 }
 
 function inspectSyntacticToolCalls(rawPrompt = "", payloadBody = {}) {
-  const serializedTools = Array.isArray(payloadBody?.tools) ? JSON.stringify(payloadBody.tools) : "";
-  const candidateText = `${rawPrompt}\n${serializedTools}`;
+  const serializedTools = Array.isArray(payloadBody?.tools)
+    ? JSON.stringify(payloadBody.tools).slice(0, MAX_EXTRACTED_PDF_CHARS)
+    : "";
+  const candidateText = `${String(rawPrompt || "").slice(0, MAX_EXTRACTED_PDF_CHARS)}\n${serializedTools}`;
   const violations = [];
 
   for (const pattern of DANGEROUS_TOOL_PATTERNS) {
@@ -405,6 +440,38 @@ function inspectSyntacticToolCalls(rawPrompt = "", payloadBody = {}) {
     astInjectionDetected: violations.length > 0,
     violations
   };
+}
+
+function deriveRiskTaxonomyTags({
+  isBlocked,
+  rulesTriggered = [],
+  astInjectionDetected = false,
+  pdfUnreadableOrScanned = false,
+  targetProvider = "GEMINI"
+}) {
+  const tags = new Set();
+  if (
+    rulesTriggered.some((r) =>
+      ["DLP_ES_DNI_NIE", "DLP_IBAN", "DLP_EMAIL"].includes(r) || r.startsWith("CUSTOM_")
+    ) ||
+    pdfUnreadableOrScanned
+  ) {
+    tags.add("R01_DIVULGACION_DATOS");
+  }
+  if (rulesTriggered.includes("BOUNDARY_EX_ANTE_REJECTED")) {
+    tags.add("R02_ACCESO_CONTROL_EX_ANTE");
+  }
+  if (astInjectionDetected || rulesTriggered.includes("AST_TOOL_CALL_INJECTION")) {
+    tags.add("R04_MANIPULACION_CONTEXTO_INYECCION");
+    tags.add("R05_USO_INDEBIDO_HERRAMIENTAS");
+  }
+  if (targetProvider && targetProvider !== "LOCAL_ONPREM") {
+    tags.add("R08_CADENA_SUMINISTRO_TERCEROS");
+  }
+  if (isBlocked) {
+    tags.add("R07_SUPERVISION_TRAZABILIDAD");
+  }
+  return [...tags];
 }
 
 function evaluateSgp1SevenDimensions({
@@ -438,8 +505,18 @@ function evaluateSgp1SevenDimensions({
         passed: true
       },
       DIM_02_ACCION: { status: "INSPECTED_L7", verb: method, passed: true },
-      DIM_03_CONTEXTO: { status: "VALID_SESSION_WINDOW", source_ip: clientIp || "edge-anycast", node_id: profileContext?.nodeId || "NODE-L7-AUTH-01", passed: true },
-      DIM_04_RECURSO: { status: "ISOLATED_TENANT_PERIMETER", tenant, resource: endpointPath, passed: true },
+      DIM_03_CONTEXTO: {
+        status: "VALID_SESSION_WINDOW",
+        source_ip: clientIp || "edge-anycast",
+        node_id: profileContext?.nodeId || "NODE-L7-AUTH-01",
+        passed: true
+      },
+      DIM_04_RECURSO: {
+        status: "ISOLATED_TENANT_PERIMETER",
+        tenant,
+        resource: endpointPath,
+        passed: true
+      },
       DIM_05_DATOS: {
         status: rulesTriggered.length > 0 ? "SANITIZED_K_ANONYMITY" : "CLEAN_ZERO_PII",
         rules_triggered: rulesTriggered,
@@ -449,13 +526,30 @@ function evaluateSgp1SevenDimensions({
         local_loopback_bind: true,
         passed: mahalanobis ? mahalanobis.kAnonymitySatisfied : true
       },
-      DIM_06_RIESGO: { status: isBlocked ? "CRITICAL_RISK_BLOCKED" : "LOW_DETERMINISTIC_RISK", risk_score: isBlocked ? 1.0 : (rulesTriggered.length > 0 ? 0.35 : 0.02), hitl_required: false, passed: !isBlocked },
-      DIM_07_POLITICA: { status: isBlocked ? "POLICY_VIOLATION_DENY" : "POLICY_COMPLIANT_ALLOW", scenario: activeScenarioId, passed: !isBlocked }
+      DIM_06_RIESGO: {
+        status: isBlocked ? "CRITICAL_RISK_BLOCKED" : "LOW_DETERMINISTIC_RISK",
+        risk_score: isBlocked ? 1.0 : rulesTriggered.length > 0 ? 0.35 : 0.02,
+        hitl_required: Boolean(isBlocked),
+        passed: !isBlocked
+      },
+      DIM_07_POLITICA: {
+        status: isBlocked ? "POLICY_VIOLATION_DENY" : "POLICY_COMPLIANT_ALLOW",
+        scenario: activeScenarioId,
+        passed: !isBlocked
+      }
     }
   };
 }
 
-function buildSgp1ProofContract({ nodeId, verdict, structuralDelta, ms3vHash, proofBundle, env, canonicalJcsHash }) {
+function buildSgp1ProofContract({
+  nodeId,
+  verdict,
+  structuralDelta,
+  ms3vHash,
+  proofBundle,
+  env,
+  canonicalJcsHash
+}) {
   const hasRealTsa = Boolean(env?.EIDAS_TSA_URL);
   return {
     protocol: "SGP-1.0",
@@ -467,9 +561,12 @@ function buildSgp1ProofContract({ nodeId, verdict, structuralDelta, ms3vHash, pr
     canonicalization_rfc8785: "JCS",
     canonical_jcs_sha256: canonicalJcsHash || null,
     proof_chain: {
-      ed25519_sig: proofBundle?.proofBundle?.ed25519Signature || `ed25519:sig:${ms3vHash || "resilient"}`,
+      ed25519_sig:
+        proofBundle?.proofBundle?.ed25519Signature || `ed25519:sig:${ms3vHash || "resilient"}`,
       eidas_tsa_rfc3161: {
-        serial: hasRealTsa ? `EIDAS-TSA-${(ms3vHash || "SAFE").slice(0, 8).toUpperCase()}` : `LOCAL-SEAL-${(ms3vHash || "SAFE").slice(0, 8).toUpperCase()}`,
+        serial: hasRealTsa
+          ? `EIDAS-TSA-${(ms3vHash || "SAFE").slice(0, 8).toUpperCase()}`
+          : `LOCAL-SEAL-${(ms3vHash || "SAFE").slice(0, 8).toUpperCase()}`,
         gen_time_utc: new Date().toISOString(),
         standard: "RFC 3161 / eIDAS / Arts. 281 y 326 LEC",
         assurance_level: hasRealTsa ? "CONFIGURED_TSA_PENDING_VERIFY" : "LOCAL_INTEGRITY",
@@ -498,7 +595,7 @@ function buildUnifiedBlockResponse({
   const referenceHash = traceIntegrityHash || canonicalJcsSha256;
   const blockReason = isAstInjection
     ? "AGENTIC_AST_INJECTION_DETECTED"
-    : (rulesTriggered?.[0] || "L7_POLICY_VIOLATION");
+    : rulesTriggered?.[0] || "L7_POLICY_VIOLATION";
 
   return jsonResponse(
     {
@@ -536,6 +633,8 @@ function buildUnifiedBlockResponse({
 async function invokeAgnosticLlmProvider(providerKey, sanitizedPrompt, modelName, env) {
   const provider = LLM_AGNOSTIC_PROVIDERS[providerKey] || LLM_AGNOSTIC_PROVIDERS.GEMINI;
   const authorName = env?.AUTHOR_NAME || "Gabinete Técnico Comercial MS3V";
+  const resolvedModel = modelName || provider.defaultModel;
+
   try {
     if (providerKey === "OPENAI" && env?.OPENAI_API_KEY) {
       const controller = new AbortController();
@@ -543,8 +642,14 @@ async function invokeAgnosticLlmProvider(providerKey, sanitizedPrompt, modelName
       try {
         const resp = await fetch(provider.defaultEndpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.OPENAI_API_KEY}` },
-          body: canonicalizeRfc8785({ model: modelName || "gpt-4o", messages: [{ role: "user", content: sanitizedPrompt }] }),
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${env.OPENAI_API_KEY}`
+          },
+          body: canonicalizeRfc8785({
+            model: resolvedModel,
+            messages: [{ role: "user", content: sanitizedPrompt }]
+          }),
           signal: controller.signal
         });
         if (resp.ok) {
@@ -558,36 +663,62 @@ async function invokeAgnosticLlmProvider(providerKey, sanitizedPrompt, modelName
   } catch (err) {
     console.error("[invokeAgnosticLlmProvider] Error invocando proveedor:", err?.message || err);
   }
-  return `[S.A.A.R.E. SGP-1.0 NATIVE GOVERNANCE NODE / MS3V BLOCK LOGIC] Inferencia ejecutada bajo política ex-ante sobre ${provider.name}. Evidencia sellada (${authorName}).`;
+
+  return `[S.A.A.R.E. SGP-1.0 NATIVE GOVERNANCE NODE / MS3V BLOCK LOGIC] Inferencia ejecutada bajo política ex-ante sobre ${provider.name} (${resolvedModel}). Evidencia sellada (${authorName}).`;
 }
 
 async function persistWorkspaceLedgerRecord({
   db,
   tenantId,
   traceId,
+  actorId,
   workerName,
   eventType,
   verdict,
   payload,
-  previousHash
+  initialPreviousHash,
+  getLatestTenantTraceHash,
+  maxRetries = 4
 }) {
   if (!db) return null;
-  try {
-    const record = buildAuditRecord({
-      tenantId,
-      traceId,
-      eventType,
-      verdict,
-      payload,
-      previousHash
-    });
-    const repo = createTenantRepository(db, tenantId);
-    await repo.appendAuditEntry(record, { workerName: workerName || "saare-control-plane" });
-    return record;
-  } catch (err) {
-    console.error("[persistWorkspaceLedgerRecord] Error persistiendo en @saare/database:", err?.message || err);
-    return null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const latestHash =
+        attempt === 0 && initialPreviousHash
+          ? initialPreviousHash
+          : typeof getLatestTenantTraceHash === "function"
+            ? await getLatestTenantTraceHash(db, tenantId)
+            : initialPreviousHash || GENESIS_TRACE_HASH;
+
+      const record = await buildAuditRecord({
+        tenantId,
+        traceId,
+        actorId,
+        eventType,
+        verdict,
+        payload,
+        previousHash: latestHash
+      });
+
+      const repo = createTenantRepository(db, tenantId);
+      await repo.appendAuditEntry(record, { workerName: workerName || "saare-control-plane" });
+      return record;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isConflict =
+        msg.includes("UNIQUE") || msg.includes("constraint") || msg.includes("chain");
+      if (!isConflict || attempt === maxRetries) {
+        console.error(
+          "[persistWorkspaceLedgerRecord] Error persistiendo en @saare/database:",
+          msg
+        );
+        return null;
+      }
+    }
   }
+
+  return null;
 }
 
 export async function runChatGovernancePipeline({
@@ -633,16 +764,29 @@ export async function runChatGovernancePipeline({
 
   if (reqContentType.includes("multipart/form-data")) {
     const formData = await request.formData();
-    const file = formData.get("file") || formData.get("image") || formData.get("attachment") || formData.get("photo");
-    const textPrompt = formData.get("prompt") || formData.get("message") || formData.get("text") || "";
+    const file =
+      formData.get("file") ||
+      formData.get("image") ||
+      formData.get("attachment") ||
+      formData.get("photo");
+    const textPrompt =
+      formData.get("prompt") || formData.get("message") || formData.get("text") || "";
+
+    const rawProvider = String(formData.get("provider") || "GEMINI").toUpperCase();
+    const providerConfig = LLM_AGNOSTIC_PROVIDERS[rawProvider] || LLM_AGNOSTIC_PROVIDERS.GEMINI;
 
     if (file) {
       hasMediaAttachment = true;
-      const fileName = typeof file === "object" && file.name ? file.name : "binary_media_upload";
+      const fileName =
+        typeof file === "object" && file.name ? file.name : "binary_media_upload";
       const fileSize = typeof file === "object" && file.size ? file.size : 0;
       let fileContentForInspection = "";
 
-      if (typeof file === "object" && isPdfFile(file) && typeof file.arrayBuffer === "function") {
+      if (
+        typeof file === "object" &&
+        isPdfFile(file) &&
+        typeof file.arrayBuffer === "function"
+      ) {
         const pdfExtraction = await extractPdfTextFromArrayBuffer(await file.arrayBuffer());
         if (pdfExtraction.extracted && pdfExtraction.text) {
           fileContentForInspection = `[PDF_TEXT_EXTRACTED file=${fileName}]: ${pdfExtraction.text}`;
@@ -650,7 +794,11 @@ export async function runChatGovernancePipeline({
           pdfUnreadableOrScanned = true;
           fileContentForInspection = `[PDF_UNREADABLE_OR_SCANNED file=${fileName}, size=${fileSize}bytes, reason=${pdfExtraction.reason}]`;
         }
-      } else if (typeof file === "object" && typeof file.text === "function" && fileSize <= MAX_EXTRACTED_PDF_CHARS) {
+      } else if (
+        typeof file === "object" &&
+        typeof file.text === "function" &&
+        fileSize <= MAX_EXTRACTED_PDF_CHARS
+      ) {
         fileContentForInspection = (await file.text()).slice(0, MAX_EXTRACTED_PDF_CHARS);
       }
 
@@ -661,8 +809,8 @@ export async function runChatGovernancePipeline({
 
     payloadBody = {
       prompt: rawPrompt,
-      provider: formData.get("provider") || "GEMINI",
-      model: formData.get("model") || "gpt-4o",
+      provider: rawProvider,
+      model: formData.get("model") || providerConfig.defaultModel,
       userAction: formData.get("userAction") || "DEFAULT_POLICY",
       commandCode: formData.get("commandCode") || undefined,
       dossierRef: formData.get("dossierRef") || undefined,
@@ -674,14 +822,20 @@ export async function runChatGovernancePipeline({
     payloadBody = await request.json().catch(() => ({}));
     rawPrompt = payloadBody.prompt || "";
 
-    const attachedText = String(payloadBody.attachment_content || payloadBody.extractedPdfText || "").trim();
-    const attachedName = String(payloadBody.attachment_name || payloadBody.fileName || "").trim();
+    const attachedText = String(
+      payloadBody.attachment_content || payloadBody.extractedPdfText || ""
+    ).trim();
+    const attachedName = String(
+      payloadBody.attachment_name || payloadBody.fileName || ""
+    ).trim();
     if (attachedText) {
       hasMediaAttachment = true;
       if (/PDF_SIN_TEXTO_SELECCIONABLE|PDF_UNREADABLE_OR_SCANNED/i.test(attachedText)) {
         pdfUnreadableOrScanned = true;
       }
-      rawPrompt = `${rawPrompt ? `${rawPrompt}\n` : ""}[ADJUNTO${attachedName ? `:${attachedName}` : ""}] ${attachedText}`.trim();
+      rawPrompt = `${rawPrompt ? `${rawPrompt}\n` : ""}[ADJUNTO${
+        attachedName ? `:${attachedName}` : ""
+      }] ${attachedText}`.trim();
     }
 
     if (!rawPrompt && Array.isArray(payloadBody.messages)) {
@@ -692,7 +846,8 @@ export async function runChatGovernancePipeline({
             const parts = msg.content.map((p) => {
               if (p.type === "text") return p.text;
               hasMediaAttachment = true;
-              if (typeof p.text === "string" && p.text) return `[MULTIMODAL_ATTACHMENT_TEXT] ${p.text}`;
+              if (typeof p.text === "string" && p.text)
+                return `[MULTIMODAL_ATTACHMENT_TEXT] ${p.text}`;
               if (String(p.file_name || p.mime_type || "").toLowerCase().includes("pdf")) {
                 pdfUnreadableOrScanned = true;
                 return "[PDF_ATTACHMENT_WITHOUT_EXTRACTED_TEXT]";
@@ -720,7 +875,13 @@ export async function runChatGovernancePipeline({
 
   if (!scope.ok) {
     if (scope.code === "TENANT_CONFLICT") {
-      return tenantConflictResponse(corsHeaders, scope.headerTenant, scope.bodyTenant, null, scope.conflictReason);
+      return tenantConflictResponse(
+        corsHeaders,
+        scope.headerTenant,
+        scope.bodyTenant,
+        null,
+        scope.conflictReason
+      );
     }
     return tenantRequiredResponse(corsHeaders);
   }
@@ -742,16 +903,30 @@ export async function runChatGovernancePipeline({
   });
 
   return runWithTenantContext(tenantExecutionCtx, async () => {
-    const quotaCheck = await checkTenantQuotaAndStatus(env?.DB, tenant, tenantPlan, isMasterSession);
+    const quotaCheck = await checkTenantQuotaAndStatus(
+      env?.DB,
+      tenant,
+      tenantPlan,
+      isMasterSession
+    );
     if (!quotaCheck.allowed) {
-      return jsonResponse({
-        error: quotaCheck.reason,
-        message: quotaCheck.reason === "MONTHLY_QUOTA_EXCEEDED"
-          ? "Cuota mensual de veredictos agotada para este tenant."
-          : "La suscripción del tenant no está activa.",
-        tenant,
-        usage: { used: quotaCheck.used, quota: quotaCheck.quota, status: quotaCheck.status }
-      }, 402, corsHeaders);
+      return jsonResponse(
+        {
+          error: quotaCheck.reason,
+          message:
+            quotaCheck.reason === "MONTHLY_QUOTA_EXCEEDED"
+              ? "Cuota mensual de veredictos agotada para este tenant."
+              : "La suscripción del tenant no está activa.",
+          tenant,
+          usage: {
+            used: quotaCheck.used,
+            quota: quotaCheck.quota,
+            status: quotaCheck.status
+          }
+        },
+        402,
+        corsHeaders
+      );
     }
 
     const effectiveEnv = payloadBody.dossierRef
@@ -761,43 +936,71 @@ export async function runChatGovernancePipeline({
     const [rulesEnabled, protocolCommandsMap, prevHash, customRulesRows] = await Promise.all([
       getTenantRulesEnabled(env, tenant),
       getTenantProtocolCommands(env, tenant),
-      getLatestTenantTraceHash ? getLatestTenantTraceHash(env?.DB, tenant) : Promise.resolve(GENESIS_TRACE_HASH),
+      typeof getLatestTenantTraceHash === "function"
+        ? getLatestTenantTraceHash(env?.DB, tenant)
+        : Promise.resolve(GENESIS_TRACE_HASH),
       env?.DB
-        ? env.DB.prepare(
-            "SELECT id, name, pattern, action, priority, enabled FROM custom_rules WHERE tenant_id = ? AND COALESCE(enabled, 1) = 1 ORDER BY COALESCE(priority, 100) ASC, name ASC"
-          ).bind(tenant).all().then((r) => r?.results || []).catch(() => [])
+        ? env.DB
+            .prepare(
+              "SELECT id, name, pattern, action, priority, enabled FROM custom_rules WHERE tenant_id = ? AND COALESCE(enabled, 1) = 1 ORDER BY COALESCE(priority, 100) ASC, name ASC LIMIT ?"
+            )
+            .bind(tenant, MAX_CUSTOM_RULES_PER_TENANT)
+            .all()
+            .then((r) => r?.results || [])
+            .catch(() => [])
         : Promise.resolve([])
     ]);
 
-    const semanticCmd = parseSemanticCommand ? parseSemanticCommand(rawPrompt, effectiveEnv, payloadBody.commandCode) : null;
-    const commandCodeToCheck = semanticCmd?.code || (payloadBody.commandCode ? String(payloadBody.commandCode).trim().toUpperCase() : "");
+    const semanticCmd =
+      typeof parseSemanticCommand === "function"
+        ? parseSemanticCommand(rawPrompt, effectiveEnv, payloadBody.commandCode)
+        : null;
+    const commandCodeToCheck =
+      semanticCmd?.code ||
+      (payloadBody.commandCode ? String(payloadBody.commandCode).trim().toUpperCase() : "");
 
-    if (commandCodeToCheck && !isMasterSession && !isProtocolCommandEnabled(protocolCommandsMap, commandCodeToCheck)) {
-      return jsonResponse({
-        error: "PROTOCOL_COMMAND_DISABLED",
-        message: `El comando de protocolo [${commandCodeToCheck}] está desactivado para el tenant [${tenant}].`,
-        commandCode: commandCodeToCheck,
-        tenant,
-        decision: "DENY",
-        verdict: "RECHAZADO"
-      }, 403, corsHeaders, { "X-SAARE-Verdict": "DENY", "X-SAARE-Tenant": tenant });
+    if (
+      commandCodeToCheck &&
+      !isMasterSession &&
+      typeof isProtocolCommandEnabled === "function" &&
+      !isProtocolCommandEnabled(protocolCommandsMap, commandCodeToCheck)
+    ) {
+      return jsonResponse(
+        {
+          error: "PROTOCOL_COMMAND_DISABLED",
+          message: `El comando de protocolo [${commandCodeToCheck}] está desactivado para el tenant [${tenant}].`,
+          commandCode: commandCodeToCheck,
+          tenant,
+          decision: "DENY",
+          verdict: "RECHAZADO"
+        },
+        403,
+        corsHeaders,
+        { "X-SAARE-Verdict": "DENY", "X-SAARE-Tenant": tenant }
+      );
     }
 
-    const ms3vVerdict = await engineBlockLogic(rawPrompt, approvedCommands, effectiveEnv).catch(() => ({
-      HASH: "",
-      TS: `${Date.now()}000000`,
-      EXECUTE: "EXEC_RESILIENT_OK",
-      STATUS: "ALLOW"
-    }));
+    const ms3vVerdict = await engineBlockLogic(rawPrompt, approvedCommands, effectiveEnv).catch(
+      () => ({
+        HASH: "",
+        TS: `${Date.now()}000000`,
+        EXECUTE: "EXEC_RESILIENT_OK",
+        STATUS: "ALLOW"
+      })
+    );
 
     if (ms3vVerdict.STATUS === "ABORT_SEQUENCE") {
-      return jsonResponse({
-        error: "MS3V_BLOCK_LOGIC_SECURITY_ABORT",
-        message: "Acceso bloqueado por el disyuntor lógico de la arquitectura MS3V.",
-        ms3vStatus: "ABORT_SEQUENCE",
-        tenant,
-        profile_context: profileContext
-      }, 400, corsHeaders);
+      return jsonResponse(
+        {
+          error: "MS3V_BLOCK_LOGIC_SECURITY_ABORT",
+          message: "Acceso bloqueado por el disyuntor lógico de la arquitectura MS3V.",
+          ms3vStatus: "ABORT_SEQUENCE",
+          tenant,
+          profile_context: profileContext
+        },
+        400,
+        corsHeaders
+      );
     }
 
     const boundaryCheck = validateExAnte({
@@ -807,70 +1010,112 @@ export async function runChatGovernancePipeline({
     });
 
     const tenantCustomRules = rulesEnabled
-      ? customRulesRows.filter((r) => isSafeRegexPattern(r?.pattern) && Boolean(normalizeRuleAction(r?.action)))
+      ? customRulesRows.filter(
+          (r) => isSafeRegexPattern(r?.pattern) && Boolean(normalizeRuleAction(r?.action))
+        )
       : [];
 
-    const detoxResult = rulesEnabled && semanticDetox
-      ? semanticDetox.detoxify(rawPrompt, tenantCustomRules, { wrapUntrusted: true })
-      : {
-          status: rulesEnabled ? "DETOX_UNAVAILABLE" : "BYPASSED_RULES_DISABLED",
-          sanitizedText: rawPrompt,
-          cleanPrompt: rawPrompt,
-          rulesTriggered: [],
-          findings: [],
-          jailbreakDetected: false,
-          highRiskDetected: false,
-          piiDetected: false
-        };
+    const detoxResult =
+      rulesEnabled && semanticDetox
+        ? semanticDetox.detoxify(rawPrompt, tenantCustomRules, { wrapUntrusted: true })
+        : {
+            status: rulesEnabled ? "DETOX_UNAVAILABLE" : "BYPASSED_RULES_DISABLED",
+            sanitizedText: rawPrompt,
+            cleanPrompt: rawPrompt,
+            rulesTriggered: [],
+            findings: [],
+            jailbreakDetected: false,
+            highRiskDetected: false,
+            piiDetected: false
+          };
 
-    const piiPass = sanitizePiiAndCustomRules(detoxResult.sanitizedText || rawPrompt, tenantCustomRules, rulesEnabled);
+    const piiPass = sanitizePiiAndCustomRules(
+      detoxResult.sanitizedText || rawPrompt,
+      tenantCustomRules,
+      rulesEnabled
+    );
     const sanitizedText = piiPass.sanitizedText;
-    const rulesTriggered = [...new Set([
-      ...(detoxResult.rulesTriggered || []),
-      ...piiPass.extraRules,
-      ...(boundaryCheck?.verdict === "RECHAZADO" ? ["BOUNDARY_EX_ANTE_REJECTED"] : [])
-    ])];
+    const rulesTriggered = [
+      ...new Set([
+        ...(detoxResult.rulesTriggered || []),
+        ...piiPass.extraRules,
+        ...(boundaryCheck?.verdict === "RECHAZADO" ? ["BOUNDARY_EX_ANTE_REJECTED"] : [])
+      ])
+    ];
 
-    const astCheck = rulesEnabled ? inspectSyntacticToolCalls(rawPrompt, payloadBody) : { astInjectionDetected: false, violations: [] };
+    const astCheck = rulesEnabled
+      ? inspectSyntacticToolCalls(rawPrompt, payloadBody)
+      : { astInjectionDetected: false, violations: [] };
     if (astCheck.astInjectionDetected && !rulesTriggered.includes("AST_TOOL_CALL_INJECTION")) {
       rulesTriggered.push("AST_TOOL_CALL_INJECTION");
     }
 
     const mahalanobis = evaluateMahalanobisL7(rawPrompt, rulesTriggered, hasMediaAttachment);
-    const hasSpanishId = rulesEnabled && (hasSpanishIdCandidate(rawPrompt) || hasVerifiedSpanishId(rawPrompt));
+    const hasSpanishId =
+      rulesEnabled && (hasSpanishIdCandidate(rawPrompt) || hasVerifiedSpanishId(rawPrompt));
 
-    const customHardBlockHit = rulesEnabled && tenantCustomRules.some((r) => {
-      if (!r?.pattern || !safeRegexTest(r.pattern, rawPrompt)) return false;
-      const actionUpper = normalizeRuleAction(r.action) || "BLOCK";
-      if (actionUpper === "ALLOW" || actionUpper === "LOG") return false;
-      const meta = `${r.name || ""} ${r.id || ""} ${actionUpper}`.toUpperCase();
-      const isPii = meta.includes("DNI") || meta.includes("NIE") || meta.includes("IBAN") || meta.includes("EMAIL") || meta.includes("RGPD") || meta.includes("DLP");
-      return !isPii && (actionUpper === "BLOCK" || meta.includes("INJECTION") || meta.includes("JAILBREAK"));
-    });
+    const customHardBlockHit =
+      rulesEnabled &&
+      tenantCustomRules.some((r) => {
+        if (!r?.pattern || !safeRegexTest(r.pattern, rawPrompt)) return false;
+        const actionUpper = normalizeRuleAction(r.action) || "BLOCK";
+        if (actionUpper === "ALLOW" || actionUpper === "LOG") return false;
+        const meta = `${r.name || ""} ${r.id || ""} ${actionUpper}`.toUpperCase();
+        const isPii =
+          meta.includes("DNI") ||
+          meta.includes("NIE") ||
+          meta.includes("IBAN") ||
+          meta.includes("EMAIL") ||
+          meta.includes("RGPD") ||
+          meta.includes("DLP");
+        return (
+          !isPii &&
+          (actionUpper === "BLOCK" || meta.includes("INJECTION") || meta.includes("JAILBREAK"))
+        );
+      });
 
-    const strictHighRisk = !semanticCmd && rulesEnabled && (
-      Boolean(detoxResult.jailbreakDetected) ||
-      Boolean(detoxResult.highRiskDetected) ||
-      Boolean(pdfUnreadableOrScanned) ||
-      Boolean(astCheck.astInjectionDetected) ||
-      customHardBlockHit
-    );
+    const strictHighRisk =
+      !semanticCmd &&
+      rulesEnabled &&
+      (Boolean(detoxResult.jailbreakDetected) ||
+        Boolean(detoxResult.highRiskDetected) ||
+        Boolean(pdfUnreadableOrScanned) ||
+        Boolean(astCheck.astInjectionDetected) ||
+        customHardBlockHit);
 
-    const standardPiiRisk = !semanticCmd && rulesEnabled && !strictHighRisk && (
-      Boolean(detoxResult.piiDetected) ||
-      hasSpanishId ||
-      piiPass.extraRules.length > 0
-    );
+    const standardPiiRisk =
+      !semanticCmd &&
+      rulesEnabled &&
+      !strictHighRisk &&
+      (Boolean(detoxResult.piiDetected) || hasSpanishId || piiPass.extraRules.length > 0);
 
     const userChoice = payloadBody.userAction || "DEFAULT_POLICY";
     const isBlocked = strictHighRisk || (standardPiiRisk && userChoice !== "SANITIZE_AND_SEND");
-    const finalDecision = semanticCmd ? semanticCmd.decision : (isBlocked ? "DENY" : "ALLOW");
-    const finalVerdict = semanticCmd ? semanticCmd.verdict : (isBlocked ? "RECHAZADO" : (rulesTriggered.length > 0 ? "SANCP_SANITIZED" : "PERMITIDO"));
+    const finalDecision = semanticCmd ? semanticCmd.decision : isBlocked ? "DENY" : "ALLOW";
+    const finalVerdict = semanticCmd
+      ? semanticCmd.verdict
+      : isBlocked
+        ? "RECHAZADO"
+        : rulesTriggered.length > 0
+          ? "SANCP_SANITIZED"
+          : "PERMITIDO";
 
-    const targetProvider = (payloadBody.provider || request.headers.get("x-saare-provider") || "GEMINI").toUpperCase();
+    const targetProvider = String(
+      payloadBody.provider || request.headers.get("x-saare-provider") || "GEMINI"
+    ).toUpperCase();
     const providerMeta = LLM_AGNOSTIC_PROVIDERS[targetProvider] || LLM_AGNOSTIC_PROVIDERS.GEMINI;
+    const resolvedModel = payloadBody.model || providerMeta.defaultModel;
     const user = profileContext.resolvedSubject;
-    const activeScenarioId = payloadBody.scenarioId || semanticCmd?.scenarioId || "cumplimiento_corporativo_integral";
+    const activeScenarioId =
+      payloadBody.scenarioId || semanticCmd?.scenarioId || "cumplimiento_corporativo_integral";
+
+    const riskTaxonomyTags = deriveRiskTaxonomyTags({
+      isBlocked,
+      rulesTriggered,
+      astInjectionDetected: astCheck.astInjectionDetected,
+      pdfUnreadableOrScanned,
+      targetProvider
+    });
 
     const sgp7Dims = evaluateSgp1SevenDimensions({
       isAuthenticated: Boolean(kvLicenseTenant || isAuthenticated),
@@ -886,31 +1131,55 @@ export async function runChatGovernancePipeline({
       mahalanobis
     });
 
-    const complianceAssessment = ComplianceEngine.mapExecutionToCompliance(activeScenarioId, finalDecision, rulesTriggered.join(", "));
-    const promptForLlm = (!isBlocked && userChoice === "SANITIZE_AND_SEND") ? sanitizedText : detoxResult.cleanPrompt;
+    const complianceAssessment = ComplianceEngine.mapExecutionToCompliance(
+      activeScenarioId,
+      finalDecision,
+      rulesTriggered.join(", ")
+    );
+    const promptForLlm =
+      !isBlocked && userChoice === "SANITIZE_AND_SEND" ? sanitizedText : detoxResult.cleanPrompt;
 
     let llmOutputContent;
     let orchestrationResult = null;
 
     if (isBlocked) {
-      llmOutputContent = "[BLOQUEO EX-ANTE L7 / AST SHIELD] Petición interceptada y neutralizada en RAM antes de invocar al proveedor LLM.";
+      llmOutputContent =
+        "[BLOQUEO EX-ANTE L7 / AST SHIELD] Petición interceptada y neutralizada antes de invocar al proveedor LLM.";
     } else {
       orchestrationResult = await orchestrateModelTurn({
         sanitizedInput: boundaryCheck?.sanitizedPayload?.prompt || promptForLlm,
         previousHash: prevHash,
-        modelRunner: async () => invokeAgnosticLlmProvider(targetProvider, promptForLlm, payloadBody.model, effectiveEnv)
+        modelRunner: async () =>
+          invokeAgnosticLlmProvider(targetProvider, promptForLlm, resolvedModel, effectiveEnv)
       }).catch(() => null);
 
-      const candidateOutput = orchestrationResult?.output ?? await invokeAgnosticLlmProvider(targetProvider, promptForLlm, payloadBody.model, effectiveEnv);
-      llmOutputContent = sanitizePiiAndCustomRules(candidateOutput, tenantCustomRules, rulesEnabled).sanitizedText;
+      const candidateOutput =
+        orchestrationResult?.output ??
+        (await invokeAgnosticLlmProvider(targetProvider, promptForLlm, resolvedModel, effectiveEnv));
+      llmOutputContent = sanitizePiiAndCustomRules(
+        candidateOutput,
+        tenantCustomRules,
+        rulesEnabled
+      ).sanitizedText;
     }
 
     const canonicalJcsSha256 = await computeSha256(
-      canonicalizeRfc8785(typeof payloadBody === "object" && payloadBody !== null ? { ...payloadBody, prompt: rawPrompt } : { prompt: rawPrompt })
+      canonicalizeRfc8785(
+        typeof payloadBody === "object" && payloadBody !== null
+          ? { ...payloadBody, prompt: rawPrompt }
+          : { prompt: rawPrompt }
+      )
     );
-    const runId = await generateDeterministicEvidenceId(user, rawPrompt, payloadBody.evidence_id, tenant);
+    const runId = await generateDeterministicEvidenceId(
+      user,
+      rawPrompt,
+      payloadBody.evidence_id,
+      tenant
+    );
     const rawPromptHash = await computeSha256(rawPrompt);
-    const verdictId = payloadBody.verdictId || `VRD-${new Date().getUTCFullYear()}-${runId.replace("EV-L7-", "")}`;
+    const verdictId =
+      payloadBody.verdictId ||
+      `VRD-${new Date().getUTCFullYear()}-${runId.replace("EV-L7-", "")}`;
     const traceId = requestTraceId;
     const eventTimestamp = new Date().toISOString();
     const latencyMs = parseFloat((performance.now() - startTime).toFixed(2));
@@ -931,63 +1200,70 @@ export async function runChatGovernancePipeline({
 
     const vaultEngine = new EvidenceVaultEngine(effectiveEnv);
     const [, proofBundle, workspaceLedgerRecord] = await Promise.all([
-      vaultEngine.recordNodeEvidence({
-        trace_id: traceId,
-        evidence_id: runId,
-        verdictId,
-        tenant_id: tenant,
-        user,
-        prompt: rawPrompt,
-        sanitized_payload: sanitizedText,
-        responseOutput: llmOutputContent,
-        latency: latencyMs,
-        evaluator_chain: {
-          final_evaluator: `MS3V_BLOCK_LOGIC_PEP_L7 + AST_SHIELD [${providerMeta.name}]`,
-          profile_context: profileContext,
-          sgp1_dimensions: sgp7Dims,
-          mahalanobis_evaluation: mahalanobis,
-          canonical_jcs_sha256: canonicalJcsSha256,
-          prev_hash: prevHash,
-          trace_integrity_hash: traceIntegrityHash
-        },
-        verdict_data: {
+      vaultEngine
+        .recordNodeEvidence({
+          trace_id: traceId,
+          evidence_id: runId,
+          verdictId,
+          tenant_id: tenant,
+          user,
+          prompt: rawPrompt,
+          sanitized_payload: sanitizedText,
+          responseOutput: llmOutputContent,
+          latency: latencyMs,
+          evaluator_chain: {
+            final_evaluator: `MS3V_BLOCK_LOGIC_PEP_L7 + AST_SHIELD [${providerMeta.name}]`,
+            profile_context: profileContext,
+            sgp1_dimensions: sgp7Dims,
+            mahalanobis_evaluation: mahalanobis,
+            risk_taxonomy_tags: riskTaxonomyTags,
+            canonical_jcs_sha256: canonicalJcsSha256,
+            prev_hash: prevHash,
+            trace_integrity_hash: traceIntegrityHash
+          },
+          verdict_data: {
+            verdict: finalVerdict,
+            action: finalDecision,
+            rules: rulesTriggered,
+            ms3vHash: traceIntegrityHash,
+            ms3vTimestampNs: ms3vVerdict.TS,
+            executedCommand: ms3vVerdict.EXECUTE
+          },
+          compliance: complianceAssessment,
+          payload_hash: rawPromptHash
+        })
+        .catch((e) => console.error("[runChatGovernancePipeline] recordNodeEvidence:", e?.message || e)),
+      generateProofBundle(
+        {
+          id: runId,
+          evidence_id: runId,
+          trace_id: traceId,
+          verdictId,
+          decision: finalDecision,
           verdict: finalVerdict,
-          action: finalDecision,
-          rules: rulesTriggered,
-          ms3vHash: traceIntegrityHash,
-          ms3vTimestampNs: ms3vVerdict.TS,
-          executedCommand: ms3vVerdict.EXECUTE
+          user,
+          tenant,
+          profile_context: profileContext,
+          prompt: rawPrompt,
+          timestamp: eventTimestamp,
+          ms3vAudit: {
+            hash: traceIntegrityHash,
+            prevHash,
+            canonicalJcsSha256,
+            mahalanobisDistance: mahalanobis.distance,
+            timestampNs: ms3vVerdict.TS,
+            executedCommand: ms3vVerdict.EXECUTE
+          },
+          complianceImpact: complianceAssessment.compliance_impact,
+          doubleChainOfCustody: { doubleChainOfCustody: true }
         },
-        compliance: complianceAssessment,
-        payload_hash: rawPromptHash
-      }).catch((e) => console.error("[runChatGovernancePipeline] recordNodeEvidence:", e?.message || e)),
-      generateProofBundle({
-        id: runId,
-        evidence_id: runId,
-        trace_id: traceId,
-        verdictId,
-        decision: finalDecision,
-        verdict: finalVerdict,
-        user,
-        tenant,
-        profile_context: profileContext,
-        prompt: rawPrompt,
-        timestamp: eventTimestamp,
-        ms3vAudit: {
-          hash: traceIntegrityHash,
-          prevHash,
-          canonicalJcsSha256,
-          mahalanobisDistance: mahalanobis.distance,
-          timestampNs: ms3vVerdict.TS,
-          executedCommand: ms3vVerdict.EXECUTE
-        },
-        complianceImpact: complianceAssessment.compliance_impact,
-        doubleChainOfCustody: { doubleChainOfCustody: true }
-      }, effectiveEnv).catch(() => null),
+        effectiveEnv
+      ).catch(() => null),
       persistWorkspaceLedgerRecord({
         db: env?.DB,
         tenantId: tenant,
         traceId,
+        actorId: profileContext.profileEmail,
         workerName: env?.WORKER_NAME || "saare-control-plane",
         eventType: isBlocked ? "L7_PIPELINE_BLOCKED" : "L7_PIPELINE_EVALUATED",
         verdict: isBlocked ? "RECHAZADO" : "VALIDADO",
@@ -996,9 +1272,11 @@ export async function runChatGovernancePipeline({
           decision: finalDecision,
           verdict: finalVerdict,
           rulesTriggered,
+          riskTaxonomyTags,
           traceIntegrityHash
         },
-        previousHash: prevHash
+        initialPreviousHash: prevHash,
+        getLatestTenantTraceHash
       })
     ]);
 
@@ -1037,36 +1315,49 @@ export async function runChatGovernancePipeline({
       });
     }
 
-    return jsonResponse({
-      success: true,
-      tenant,
-      profile_context: profileContext,
-      evidence_id: runId,
-      trace_id: traceId,
-      canonical_jcs_sha256: canonicalJcsSha256,
-      mahalanobis,
-      chainHash: traceIntegrityHash,
-      prevHash,
-      decision: finalDecision,
-      verdict: finalVerdict,
-      sanitizedPrompt: sanitizedText,
-      sanitizedOutput: llmOutputContent,
-      sgp1: sgp7Dims,
-      proof_block: sgp1ProofContract,
-      compliance: complianceAssessment,
-      orchestration: orchestrationResult ? { verdict: orchestrationResult.verdict, hash: orchestrationResult.entryHash } : null,
-      ledger_record: workspaceLedgerRecord ? { entryHash: workspaceLedgerRecord.entryHash, eventType: workspaceLedgerRecord.eventType } : null,
-      inference: {
-        provider: targetProvider,
-        model: payloadBody.model || "gpt-4o",
-        responseContent: llmOutputContent
+    return jsonResponse(
+      {
+        success: true,
+        tenant,
+        profile_context: profileContext,
+        evidence_id: runId,
+        trace_id: traceId,
+        canonical_jcs_sha256: canonicalJcsSha256,
+        mahalanobis,
+        risk_taxonomy_tags: riskTaxonomyTags,
+        chainHash: traceIntegrityHash,
+        prevHash,
+        decision: finalDecision,
+        verdict: finalVerdict,
+        sanitizedPrompt: sanitizedText,
+        sanitizedOutput: llmOutputContent,
+        sgp1: sgp7Dims,
+        proof_block: sgp1ProofContract,
+        compliance: complianceAssessment,
+        orchestration: orchestrationResult
+          ? { verdict: orchestrationResult.verdict, hash: orchestrationResult.entryHash }
+          : null,
+        ledger_record: workspaceLedgerRecord
+          ? {
+              entryHash: workspaceLedgerRecord.entryHash,
+              eventType: workspaceLedgerRecord.eventType
+            }
+          : null,
+        inference: {
+          provider: targetProvider,
+          model: resolvedModel,
+          responseContent: llmOutputContent
+        },
+        proofBundle
       },
-      proofBundle
-    }, 200, corsHeaders, {
-      "X-SAARE-Verdict": finalDecision,
-      "X-SAARE-Tenant": tenant,
-      "X-SAARE-Latency-Ms": latencyMs.toString(),
-      "X-SAARE-MS3V-Hash": traceIntegrityHash
-    });
+      200,
+      corsHeaders,
+      {
+        "X-SAARE-Verdict": finalDecision,
+        "X-SAARE-Tenant": tenant,
+        "X-SAARE-Latency-Ms": latencyMs.toString(),
+        "X-SAARE-MS3V-Hash": traceIntegrityHash
+      }
+    );
   });
 }
