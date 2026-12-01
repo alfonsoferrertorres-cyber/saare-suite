@@ -1,0 +1,15 @@
+{
+  "name": "@saare/database",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./schema.sql": "./schema.sql"
+  },
+  "dependencies": {
+    "@saare/audit-ledger": "workspace:*",
+    "@saare/tenant-context": "workspace:*"
+  }
+}

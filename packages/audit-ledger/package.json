@@ -1,0 +1,13 @@
+{
+  "name": "@saare/audit-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "dependencies": {
+    "@saare/tenant-context": "workspace:*"
+  }
+}

@@ -270,7 +270,42 @@ importers:
         specifier: ^4.168.0
         version: 4.168.0(@cloudflare/workers-types@5.20261123.1)(@types/node@18.19.130)
 
+  packages/ai-orchestrator:
+    dependencies:
+      '@saare/audit-ledger':
+        specifier: workspace:*
+        version: link:../audit-ledger
+      '@saare/boundary-validator':
+        specifier: workspace:*
+        version: link:../boundary-validator
+      '@saare/tenant-context':
+        specifier: workspace:*
+        version: link:../tenant-context
+
+  packages/audit-ledger:
+    dependencies:
+      '@saare/tenant-context':
+        specifier: workspace:*
+        version: link:../tenant-context
+
+  packages/boundary-validator:
+    dependencies:
+      '@saare/tenant-context':
+        specifier: workspace:*
+        version: link:../tenant-context
+
+  packages/database:
+    dependencies:
+      '@saare/audit-ledger':
+        specifier: workspace:*
+        version: link:../audit-ledger
+      '@saare/tenant-context':
+        specifier: workspace:*
+        version: link:../tenant-context
+
   packages/entitlements: {}
+
+  packages/tenant-context: {}
 
 packages:
 

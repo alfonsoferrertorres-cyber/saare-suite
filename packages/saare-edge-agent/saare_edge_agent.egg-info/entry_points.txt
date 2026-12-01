@@ -1,3 +1,0 @@
-[console_scripts]
-saare-agent = saare_framework:main
-saare-tcp-gateway = tcp_8080_unidirectional:start_unidirectional_gateway

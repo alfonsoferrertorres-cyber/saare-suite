@@ -1,23 +1,8 @@
 packages:
-  - 'apps/*'
-  - 'packages/*'
-  - 'services/*'
-  - 'control-plane'
-  - 'saare-console'
-  - 'saare-suite'
-  - 'controls'
-
-# Permisos de ejecución de scripts de construcción para dependencias nativas
+  - "apps/*"
+  - "packages/*"
 allowBuilds:
   core-js: true
   esbuild: true
   sharp: true
   workerd: true
-
-# Exclusiones de la política de antigüedad de liberaciones
-minimumReleaseAgeExclude:
-  - 'lucide-react@1.56.0'
-  - miniflare@5.20261023.3-beta
-  - wrangler@4.156.0
-  - '@cloudflare/workers-types@5.20261031.1'
-  - '@types/node@26.6.11'
