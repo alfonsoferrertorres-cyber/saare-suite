@@ -18,21 +18,21 @@ import SoaIso42001CompilerButton from './components/SoaIso42001CompilerButton';
 import { SAARE_CONFIG } from './config/saareState';
 import apiService from './services/apiService';
 
-// Estilo minimalista corporativo gris suave articulado en torno a CR-4043-1
-const CR_PALETTE = {
-  cr4043: '#B5B7B9',
-  cr4043Soft: '#4A5258',
-  cr4001: '#F6F6F5',
-  cr4012: '#E4E2DC',
-  cr4206Slate: '#4A5258',
-  cr4206Charcoal: '#1A1D20',
-  surfaceDark: '#E4E2DC',
-  surfaceCard: '#F6F6F5',
-  surfaceInput: '#FFFFFF',
-  borderNeutral: '#B5B7B9',
-  borderSubtle: '#C8CCD1',
-  textPrimary: '#1A1D20',
-  textSecondary: '#4A5258'
+const UI_THEME = {
+  cardBg: '#FFFFFF',
+  softBg: '#F8FAFC',
+  mutedBg: '#E2E8F0',
+  border: '#E2E8F0',
+  borderStrong: '#CBD5E1',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#64748B',
+  primaryBtnBg: '#334155',
+  primaryBtnText: '#FFFFFF',
+  secondaryBtnBg: '#FFFFFF',
+  secondaryBtnText: '#1E293B',
+  teal: '#0F766E',
+  tealBg: '#CCFBF1'
 };
 
 const SAARE_PROTOCOL_COMMANDS = [
@@ -425,14 +425,7 @@ function SaareConsoleInner() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    showAuthModal,
-    showOfficialReportModal,
-    showSeatsModal,
-    showExportModal,
-    showFriaModal,
-    pendingDangerCommand
-  ]);
+  }, [    showAuthModal,    showOfficialReportModal,    showSeatsModal,    showExportModal,    showFriaModal,    pendingDangerCommand  ]);
 
   useEffect(() => {
     if (isExplicitlyLoggedOut()) return;
@@ -983,10 +976,7 @@ function SaareConsoleInner() {
         });
         triggerGovernance(`Bóveda D1 [${targetTenant}] sincronizada (${mapped.length} registros).`);
 
-        await Promise.all([
-          fetchTenantMetrics(targetTenant, activeTok, role),
-          fetchBillingUsage(targetTenant, activeTok)
-        ]);
+        await Promise.all([          fetchTenantMetrics(targetTenant, activeTok, role),          fetchBillingUsage(targetTenant, activeTok)        ]);
       } catch {
         setEvidences([]);
         setSelectedEvidenceDetail(null);
@@ -995,17 +985,7 @@ function SaareConsoleInner() {
         setIsFetchingVault(false);
       }
     },
-    [
-      tenantId,
-      userEmail,
-      authToken,
-      role,
-      mapEvidences,
-      fetchTenantMetrics,
-      fetchBillingUsage,
-      triggerGovernance,
-      isExplicitlyLoggedOut
-    ]
+    [      tenantId,      userEmail,      authToken,      role,      mapEvidences,      fetchTenantMetrics,      fetchBillingUsage,      triggerGovernance,      isExplicitlyLoggedOut    ]
   );
 
   const handleSealForensicBatch = useCallback(async () => {
@@ -1139,24 +1119,24 @@ function SaareConsoleInner() {
   <meta charset="utf-8" />
   <title>Certificado de Anclaje y Soberanía D1 - ${tenantId}</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; color: #1A1D20; background: #F6F6F5; margin: 36px; line-height: 1.45; }
-    .header { border-bottom: 2px solid #4A5258; padding-bottom: 14px; margin-bottom: 20px; }
-    h1 { font-size: 20px; margin: 0 0 6px 0; color: #1A1D20; }
-    .sub { font-size: 12px; color: #4A5258; }
-    h2 { font-size: 13px; text-transform: uppercase; color: #1A1D20; border-bottom: 1px solid #B5B7B9; padding-bottom: 4px; margin-top: 22px; }
+    body { font-family: system-ui, -apple-system, sans-serif; color: #0F172A; background: #F8FAFC; margin: 36px; line-height: 1.45; }
+    .header { border-bottom: 2px solid #0F766E; padding-bottom: 14px; margin-bottom: 20px; }
+    h1 { font-size: 20px; margin: 0 0 6px 0; color: #0F172A; }
+    .sub { font-size: 12px; color: #475569; }
+    h2 { font-size: 13px; text-transform: uppercase; color: #0F172A; border-bottom: 1px solid #CBD5E1; padding-bottom: 4px; margin-top: 22px; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; background: #FFFFFF; }
-    th, td { border: 1px solid #B5B7B9; padding: 8px; text-align: left; }
-    th { background: #E4E2DC; color: #1A1D20; }
+    th, td { border: 1px solid #E2E8F0; padding: 8px; text-align: left; }
+    th { background: #F1F5F9; color: #0F172A; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
-    .box { background: #FFFFFF; border: 1px solid #B5B7B9; padding: 12px; border-radius: 6px; font-size: 12px; }
-    .footer { margin-top: 28px; font-size: 11px; color: #4A5258; border-top: 1px solid #B5B7B9; padding-top: 10px; }
+    .box { background: #FFFFFF; border: 1px solid #E2E8F0; padding: 12px; border-radius: 8px; font-size: 12px; }
+    .footer { margin-top: 28px; font-size: 11px; color: #64748B; border-top: 1px solid #E2E8F0; padding-top: 10px; }
     @media print { body { margin: 18px; background: #FFFFFF; } }
   </style>
 </head>
 <body>
   <div class="header">
     <h1>CERTIFICADO DE ANCLAJE TÉCNICO Y SOBERANÍA D1 (SGP 1.0)</h1>
-    <div class="sub">Emitido por S.A.A.R.E. Control Plane · Perfil CR-4043-1 · Fecha UTC: <strong>${issuedAt}</strong></div>
+    <div class="sub">Emitido por S.A.A.R.E. Control Plane · Fecha UTC: <strong>${issuedAt}</strong></div>
   </div>
 
   <div class="box">
@@ -1314,18 +1294,7 @@ function SaareConsoleInner() {
     loggedOutRef.current = true;
     writeStorageItem(LOGGED_OUT_FLAG_KEY, '1');
 
-    [
-      'saare_token',
-      'saare_auth_token',
-      'saare_api_key',
-      'saare_plan_id',
-      'saare_tenant_domain',
-      'saare_tenant',
-      'saare_user_email',
-      'saare_user_role',
-      'saare_session',
-      'saare_consent_accepted'
-    ].forEach((k) => {
+    [      'saare_token',      'saare_auth_token',      'saare_api_key',      'saare_plan_id',      'saare_tenant_domain',      'saare_tenant',      'saare_user_email',      'saare_user_role',      'saare_session',      'saare_consent_accepted'    ].forEach((k) => {
       writeStorageItem(k, '');
     });
 
@@ -1588,10 +1557,7 @@ function SaareConsoleInner() {
     const trustAnchor = SAARE_CONFIG?.TRUST_ANCHOR || '';
     const extensionId = String(SAARE_CONFIG?.EXTENSION_ID || '').trim();
 
-    const lines = [
-      'Windows Registry Editor Version 5.00',
-      '',
-      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
+    const lines = [      'Windows Registry Editor Version 5.00',      '',      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
       `"TenantId"="${tenantId}"`,
       '"LicenseKey"=""',
       `"ProxyGateway"="${gateway}"`,
@@ -1610,16 +1576,7 @@ function SaareConsoleInner() {
 
   const handleDownloadK8sManifest = () => {
     const yamlContent =
-      [
-        'apiVersion: v1',
-        'kind: ConfigMap',
-        'metadata:',
-        '  name: saare-ip-manifest',
-        '  namespace: saare-system',
-        'data:',
-        `  TENANT_ID: "${tenantId}"`,
-        `  GATEWAY_URL: "${getApiEndpoint('/v1/chat/completions')}"`
-      ].join('\n') + '\n';
+      [        'apiVersion: v1',        'kind: ConfigMap',        'metadata:',        '  name: saare-ip-manifest',        '  namespace: saare-system',        'data:',        `  TENANT_ID: "${tenantId}"`,        `  GATEWAY_URL: "${getApiEndpoint('/v1/chat/completions')}"`      ].join('\n') + '\n';
 
     triggerBlobDownload(
       yamlContent,
@@ -1678,16 +1635,7 @@ function SaareConsoleInner() {
       'application/json;charset=utf-8'
     );
     triggerGovernance(`Dossier ISO 42001 / RGPD descargado para [${tenantId || 'cliente'}].`);
-  }, [
-    evidences,
-    tenantId,
-    billingInfo,
-    forensicBatch,
-    tenantRulesEnabled,
-    customRules,
-    protocolCommandsEnabled,
-    triggerGovernance
-  ]);
+  }, [    evidences,    tenantId,    billingInfo,    forensicBatch,    tenantRulesEnabled,    customRules,    protocolCommandsEnabled,    triggerGovernance  ]);
 
   const handleExportTracesJson = useCallback(() => {
     const payload = {
@@ -1846,14 +1794,7 @@ function SaareConsoleInner() {
           break;
       }
     },
-    [
-      exportFormat,
-      handleDownloadIso42001Dossier,
-      handleDownloadIso27037Manifest,
-      handleExportTracesJson,
-      handleExportTenantSovereigntyCertificate,
-      handleExportLecActa
-    ]
+    [      exportFormat,      handleDownloadIso42001Dossier,      handleDownloadIso27037Manifest,      handleExportTracesJson,      handleExportTenantSovereigntyCertificate,      handleExportLecActa    ]
   );
 
   const runProtocolCommandNow = useCallback(
@@ -1920,16 +1861,7 @@ function SaareConsoleInner() {
         setRunningProtocolCode('');
       }
     },
-    [
-      dossierRef,
-      tenantId,
-      authToken,
-      userEmail,
-      role,
-      handleUnauthorizedSession,
-      triggerGovernance,
-      fetchTelemetryDirectFromVault
-    ]
+    [      dossierRef,      tenantId,      authToken,      userEmail,      role,      handleUnauthorizedSession,      triggerGovernance,      fetchTelemetryDirectFromVault    ]
   );
 
   const handleExecuteProtocolCommand = useCallback(
@@ -2025,25 +1957,25 @@ function SaareConsoleInner() {
         >
           <span
             style={{
-              fontSize: '10px',
-              fontWeight: '800',
-              color: CR_PALETTE.textSecondary,
+              fontSize: '0.68rem',
+              fontWeight: '700',
+              color: UI_THEME.textMuted,
               textTransform: 'uppercase',
-              letterSpacing: '0.06em'
+              letterSpacing: '0.05em'
             }}
           >
-            Ficha técnica de evidencia · CR-4043-1
+            Ficha técnica de evidencia
           </span>
-          <span style={{ fontSize: '0.66rem', color: CR_PALETTE.textSecondary }}>
+          <span className="saare-mono" style={{ fontSize: '0.68rem', color: UI_THEME.textSecondary }}>
             {tenantId || 'TENANT'}
           </span>
         </div>
 
         <div
           style={{
-            background: CR_PALETTE.surfaceCard,
-            border: `1px solid ${CR_PALETTE.borderNeutral}`,
-            borderRadius: '6px',
+            background: UI_THEME.softBg,
+            border: `1px solid ${UI_THEME.border}`,
+            borderRadius: '10px',
             padding: '10px 12px',
             display: 'flex',
             flexDirection: 'column',
@@ -2051,46 +1983,46 @@ function SaareConsoleInner() {
           }}
         >
           <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>ID:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textPrimary, fontWeight: '700' }}>
+            <strong style={{ color: UI_THEME.textSecondary }}>ID:</strong>{' '}
+            <span className="saare-mono" style={{ color: UI_THEME.textPrimary, fontWeight: '700' }}>
               {activeInspectedTrace.evidenceId || activeInspectedTrace.id}
             </span>
           </div>
           <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Tenant:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textPrimary }}>
+            <strong style={{ color: UI_THEME.textSecondary }}>Tenant:</strong>{' '}
+            <span className="saare-mono" style={{ color: UI_THEME.textPrimary }}>
               {activeInspectedTrace.tenant || tenantId || '—'}
             </span>
           </div>
           <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Veredicto:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textPrimary }}>
+            <strong style={{ color: UI_THEME.textSecondary }}>Veredicto:</strong>{' '}
+            <span className="saare-mono" style={{ color: UI_THEME.textPrimary }}>
               {activeInspectedTrace.verdict || activeInspectedTrace.decision}
             </span>
           </div>
           <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Flujo / Ciclo:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textSecondary, fontSize: '0.67rem' }}>
+            <strong style={{ color: UI_THEME.textSecondary }}>Flujo / Ciclo:</strong>{' '}
+            <span className="saare-mono" style={{ color: UI_THEME.textMuted, fontSize: '0.67rem' }}>
               {activeInspectedTrace.lifecycle || 'INBOUND_RAM -> POLICY_CHECK -> D1_CHAINED'}
             </span>
           </div>
           <div>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Prompt:</strong>{' '}
-            <span style={{ color: CR_PALETTE.textSecondary }}>
+            <strong style={{ color: UI_THEME.textSecondary }}>Prompt:</strong>{' '}
+            <span style={{ color: UI_THEME.textSecondary }}>
               {activeInspectedTrace.prompt || '(Sin instrucción)'}
             </span>
           </div>
           {activeInspectedTrace.responseOutput && (
             <div>
-              <strong style={{ color: CR_PALETTE.textSecondary }}>Salida:</strong>{' '}
-              <span style={{ color: CR_PALETTE.textSecondary }}>
+              <strong style={{ color: UI_THEME.textSecondary }}>Salida:</strong>{' '}
+              <span style={{ color: UI_THEME.textSecondary }}>
                 {activeInspectedTrace.responseOutput}
               </span>
             </div>
           )}
           <div style={{ wordBreak: 'break-all' }}>
-            <strong style={{ color: CR_PALETTE.textSecondary }}>Hash:</strong>{' '}
-            <span className="saare-mono" style={{ color: CR_PALETTE.textSecondary, fontSize: '0.67rem' }}>
+            <strong style={{ color: UI_THEME.textSecondary }}>Hash:</strong>{' '}
+            <span className="saare-mono" style={{ color: UI_THEME.textMuted, fontSize: '0.67rem' }}>
               {activeInspectedTrace.hash || activeInspectedTrace.merkleRoot || '—'}
             </span>
           </div>
@@ -2102,13 +2034,13 @@ function SaareConsoleInner() {
             value={exportFormat}
             onChange={(e) => setExportFormat(e.target.value)}
             style={{
-              padding: '6px 8px',
-              borderRadius: '6px',
-              border: `1px solid ${CR_PALETTE.borderNeutral}`,
-              background: CR_PALETTE.surfaceInput,
-              color: CR_PALETTE.textPrimary,
-              fontSize: '0.7rem',
-              fontWeight: '700'
+              padding: '7px 10px',
+              borderRadius: '8px',
+              border: `1px solid ${UI_THEME.borderStrong}`,
+              background: UI_THEME.cardBg,
+              color: UI_THEME.textPrimary,
+              fontSize: '0.72rem',
+              fontWeight: '600'
             }}
           >
             <option value="ACTA_LEC">Acta LEC / ISO 27037 (.json)</option>
@@ -2125,12 +2057,12 @@ function SaareConsoleInner() {
               style={{
                 flex: 1,
                 padding: '7px 10px',
-                borderRadius: '6px',
-                border: `1px solid ${CR_PALETTE.cr4206Slate}`,
-                background: CR_PALETTE.cr4206Slate,
-                color: CR_PALETTE.cr4001,
-                fontSize: '0.7rem',
-                fontWeight: '800',
+                borderRadius: '8px',
+                border: `1px solid ${UI_THEME.primaryBtnBg}`,
+                background: UI_THEME.primaryBtnBg,
+                color: UI_THEME.primaryBtnText,
+                fontSize: '0.71rem',
+                fontWeight: '600',
                 cursor: 'pointer'
               }}
             >
@@ -2141,12 +2073,12 @@ function SaareConsoleInner() {
               onClick={() => handleOpenPdfReport(activeInspectedTrace.raw || activeInspectedTrace)}
               style={{
                 padding: '7px 10px',
-                borderRadius: '6px',
-                border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                background: CR_PALETTE.surfaceDark,
-                color: CR_PALETTE.textPrimary,
-                fontSize: '0.7rem',
-                fontWeight: '700',
+                borderRadius: '8px',
+                border: `1px solid ${UI_THEME.borderStrong}`,
+                background: UI_THEME.secondaryBtnBg,
+                color: UI_THEME.secondaryBtnText,
+                fontSize: '0.71rem',
+                fontWeight: '600',
                 cursor: 'pointer'
               }}
             >
@@ -2181,13 +2113,13 @@ function SaareConsoleInner() {
                 navigateTo(routes.OVERVIEW);
               }}
               style={{
-                padding: '6px 12px',
-                borderRadius: '6px',
-                border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                background: CR_PALETTE.surfaceCard,
-                color: CR_PALETTE.textPrimary,
+                padding: '7px 13px',
+                borderRadius: '8px',
+                border: `1px solid ${UI_THEME.borderStrong}`,
+                background: UI_THEME.secondaryBtnBg,
+                color: UI_THEME.secondaryBtnText,
                 fontSize: '0.74rem',
-                fontWeight: '700',
+                fontWeight: '600',
                 cursor: 'pointer'
               }}
             >
@@ -2197,13 +2129,13 @@ function SaareConsoleInner() {
               type="button"
               onClick={() => setSecondaryMode('SUBSIDIES')}
               style={{
-                padding: '6px 12px',
-                borderRadius: '6px',
-                border: `1px solid ${CR_PALETTE.cr4206Slate}`,
-                background: CR_PALETTE.cr4206Slate,
-                color: CR_PALETTE.cr4001,
+                padding: '7px 13px',
+                borderRadius: '8px',
+                border: `1px solid ${UI_THEME.primaryBtnBg}`,
+                background: UI_THEME.primaryBtnBg,
+                color: UI_THEME.primaryBtnText,
                 fontSize: '0.74rem',
-                fontWeight: '800',
+                fontWeight: '600',
                 cursor: 'pointer'
               }}
             >
@@ -2368,15 +2300,15 @@ function SaareConsoleInner() {
             position: 'fixed',
             bottom: '20px',
             right: '20px',
-            background: CR_PALETTE.cr4206Slate,
-            color: CR_PALETTE.cr4001,
-            border: `1px solid ${CR_PALETTE.cr4206Charcoal}`,
-            padding: '12px 20px',
-            borderRadius: '8px',
+            background: UI_THEME.primaryBtnBg,
+            color: UI_THEME.primaryBtnText,
+            border: `1px solid ${UI_THEME.borderStrong}`,
+            padding: '11px 16px',
+            borderRadius: '10px',
             zIndex: 10000,
-            fontWeight: '800',
-            fontSize: '0.82rem',
-            boxShadow: '0 8px 20px rgba(26, 29, 32, 0.16)'
+            fontWeight: '600',
+            fontSize: '0.78rem',
+            boxShadow: '0 8px 20px rgba(15, 23, 42, 0.14)'
           }}
         >
           {governanceStatus}
@@ -2393,10 +2325,10 @@ function SaareConsoleInner() {
             style={{
               marginBottom: '16px',
               padding: '14px 18px',
-              background: CR_PALETTE.surfaceCard,
-              border: `1px solid ${CR_PALETTE.borderNeutral}`,
-              borderLeft: `4px solid ${CR_PALETTE.cr4206Slate}`,
-              borderRadius: '10px',
+              background: UI_THEME.cardBg,
+              border: `1px solid ${UI_THEME.border}`,
+              borderRadius: '12px',
+              boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
@@ -2404,11 +2336,27 @@ function SaareConsoleInner() {
               gap: '12px'
             }}
           >
-            <div>
-              <div style={{ fontWeight: '800', color: CR_PALETTE.textPrimary, fontSize: '0.88rem' }}>
-                Entorno multitenant pendiente de sesión — CR-4043-1
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: '700', color: UI_THEME.textPrimary, fontSize: '0.88rem' }}>
+                  Entorno multitenant pendiente de sesión
+                </span>
+                <span
+                  className="saare-mono"
+                  style={{
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    fontSize: '0.68rem',
+                    fontWeight: '700',
+                    background: UI_THEME.tealBg,
+                    color: UI_THEME.teal,
+                    border: '1px solid #99F6E4'
+                  }}
+                >
+                  SIN SESIÓN
+                </span>
               </div>
-              <div style={{ color: CR_PALETTE.textSecondary, fontSize: '0.76rem', marginTop: '3px' }}>
+              <div style={{ color: UI_THEME.textSecondary, fontSize: '0.76rem' }}>
                 Carga tu Token Bearer / API Key e identificador de Tenant para operar sobre la bóveda D1 aislada.
               </div>
             </div>
@@ -2421,16 +2369,16 @@ function SaareConsoleInner() {
               }}
               style={{
                 padding: '8px 14px',
-                background: CR_PALETTE.cr4206Slate,
-                color: CR_PALETTE.cr4001,
-                border: `1px solid ${CR_PALETTE.cr4206Charcoal}`,
-                borderRadius: '6px',
-                fontWeight: '800',
+                background: UI_THEME.primaryBtnBg,
+                color: UI_THEME.primaryBtnText,
+                border: `1px solid ${UI_THEME.primaryBtnBg}`,
+                borderRadius: '8px',
+                fontWeight: '600',
                 fontSize: '0.75rem',
                 cursor: 'pointer'
               }}
             >
-              CARGAR TOKEN
+              Cargar token
             </button>
           </div>
         )}
@@ -2445,7 +2393,7 @@ function SaareConsoleInner() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(26, 29, 32, 0.45)',
+            background: 'rgba(15, 23, 42, 0.4)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -2455,8 +2403,8 @@ function SaareConsoleInner() {
         >
           <div
             style={{
-              background: CR_PALETTE.surfaceCard,
-              border: `1px solid ${CR_PALETTE.borderNeutral}`,
+              background: UI_THEME.cardBg,
+              border: `1px solid ${UI_THEME.border}`,
               borderRadius: '12px',
               maxWidth: '440px',
               width: '100%',
@@ -2464,13 +2412,13 @@ function SaareConsoleInner() {
               display: 'flex',
               flexDirection: 'column',
               gap: '12px',
-              boxShadow: '0 14px 30px rgba(26, 29, 32, 0.18)'
+              boxShadow: '0 16px 32px rgba(15, 23, 42, 0.16)'
             }}
           >
-            <strong style={{ color: CR_PALETTE.textPrimary, fontSize: '0.95rem' }}>
+            <strong style={{ color: UI_THEME.textPrimary, fontSize: '0.95rem' }}>
               Confirmar ejecución de {pendingDangerCommand.code}
             </strong>
-            <p style={{ margin: 0, color: CR_PALETTE.textSecondary, fontSize: '0.78rem', lineHeight: 1.45 }}>
+            <p style={{ margin: 0, color: UI_THEME.textSecondary, fontSize: '0.78rem', lineHeight: 1.45 }}>
               Vas a ejecutar <strong>{pendingDangerCommand.label}</strong> sobre el tenant{' '}
               <strong className="saare-mono">{tenantId || 'SIN_TENANT'}</strong>. Esta acción quedará
               registrada en la actividad de sesión.
@@ -2481,12 +2429,12 @@ function SaareConsoleInner() {
                 onClick={() => setPendingDangerCommand(null)}
                 style={{
                   padding: '8px 14px',
-                  borderRadius: '6px',
-                  border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                  background: CR_PALETTE.surfaceDark,
-                  color: CR_PALETTE.textPrimary,
+                  borderRadius: '8px',
+                  border: `1px solid ${UI_THEME.borderStrong}`,
+                  background: UI_THEME.secondaryBtnBg,
+                  color: UI_THEME.secondaryBtnText,
                   fontSize: '0.75rem',
-                  fontWeight: '700',
+                  fontWeight: '600',
                   cursor: 'pointer'
                 }}
               >
@@ -2501,12 +2449,12 @@ function SaareConsoleInner() {
                 }}
                 style={{
                   padding: '8px 14px',
-                  borderRadius: '6px',
-                  border: `1px solid ${CR_PALETTE.cr4206Charcoal}`,
-                  background: CR_PALETTE.cr4206Slate,
-                  color: CR_PALETTE.cr4001,
+                  borderRadius: '8px',
+                  border: `1px solid ${UI_THEME.primaryBtnBg}`,
+                  background: UI_THEME.primaryBtnBg,
+                  color: UI_THEME.primaryBtnText,
                   fontSize: '0.75rem',
-                  fontWeight: '800',
+                  fontWeight: '600',
                   cursor: 'pointer'
                 }}
               >
@@ -2522,7 +2470,7 @@ function SaareConsoleInner() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(26, 29, 32, 0.45)',
+            background: 'rgba(15, 23, 42, 0.4)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -2532,13 +2480,13 @@ function SaareConsoleInner() {
         >
           <div
             style={{
-              background: CR_PALETTE.surfaceCard,
-              border: `1px solid ${CR_PALETTE.borderNeutral}`,
+              background: UI_THEME.cardBg,
+              border: `1px solid ${UI_THEME.border}`,
               borderRadius: '12px',
               maxWidth: '460px',
               width: '100%',
-              padding: '24px',
-              boxShadow: '0 16px 34px rgba(26, 29, 32, 0.2)'
+              padding: '22px',
+              boxShadow: '0 16px 32px rgba(15, 23, 42, 0.16)'
             }}
           >
             <div
@@ -2546,10 +2494,10 @@ function SaareConsoleInner() {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                marginBottom: '16px'
+                marginBottom: '14px'
               }}
             >
-              <h3 style={{ margin: 0, color: CR_PALETTE.textPrimary, fontSize: '1.05rem', fontWeight: '900' }}>
+              <h3 style={{ margin: 0, color: UI_THEME.textPrimary, fontSize: '1rem', fontWeight: '700' }}>
                 Acceso y Carga de Token — S.A.A.R.E.
               </h3>
               <button
@@ -2558,8 +2506,8 @@ function SaareConsoleInner() {
                 style={{
                   background: 'transparent',
                   border: 'none',
-                  color: CR_PALETTE.textSecondary,
-                  fontSize: '1.2rem',
+                  color: UI_THEME.textMuted,
+                  fontSize: '1.15rem',
                   cursor: 'pointer'
                 }}
               >
@@ -2567,7 +2515,17 @@ function SaareConsoleInner() {
               </button>
             </div>
 
-            <div style={{ display: 'flex', gap: '6px', marginBottom: '16px' }}>
+            <div
+              style={{
+                display: 'flex',
+                gap: '6px',
+                marginBottom: '16px',
+                padding: '4px',
+                background: UI_THEME.softBg,
+                border: `1px solid ${UI_THEME.border}`,
+                borderRadius: '10px'
+              }}
+            >
               <button
                 type="button"
                 onClick={() => {
@@ -2576,12 +2534,12 @@ function SaareConsoleInner() {
                 }}
                 style={{
                   flex: 1,
-                  padding: '8px',
-                  borderRadius: '6px',
-                  border: `1px solid ${authTab === 'TOKEN' ? CR_PALETTE.cr4206Charcoal : CR_PALETTE.borderNeutral}`,
-                  background: authTab === 'TOKEN' ? CR_PALETTE.cr4206Slate : CR_PALETTE.surfaceDark,
-                  color: authTab === 'TOKEN' ? CR_PALETTE.cr4001 : CR_PALETTE.textSecondary,
-                  fontWeight: '800',
+                  padding: '7px',
+                  borderRadius: '7px',
+                  border: 'none',
+                  background: authTab === 'TOKEN' ? UI_THEME.primaryBtnBg : 'transparent',
+                  color: authTab === 'TOKEN' ? UI_THEME.primaryBtnText : UI_THEME.textSecondary,
+                  fontWeight: '600',
                   fontSize: '0.72rem',
                   cursor: 'pointer'
                 }}
@@ -2596,12 +2554,12 @@ function SaareConsoleInner() {
                 }}
                 style={{
                   flex: 1,
-                  padding: '8px',
-                  borderRadius: '6px',
-                  border: `1px solid ${authTab === 'LOGIN' ? CR_PALETTE.cr4206Charcoal : CR_PALETTE.borderNeutral}`,
-                  background: authTab === 'LOGIN' ? CR_PALETTE.cr4206Slate : CR_PALETTE.surfaceDark,
-                  color: authTab === 'LOGIN' ? CR_PALETTE.cr4001 : CR_PALETTE.textSecondary,
-                  fontWeight: '800',
+                  padding: '7px',
+                  borderRadius: '7px',
+                  border: 'none',
+                  background: authTab === 'LOGIN' ? UI_THEME.primaryBtnBg : 'transparent',
+                  color: authTab === 'LOGIN' ? UI_THEME.primaryBtnText : UI_THEME.textSecondary,
+                  fontWeight: '600',
                   fontSize: '0.72rem',
                   cursor: 'pointer'
                 }}
@@ -2616,12 +2574,12 @@ function SaareConsoleInner() {
                 }}
                 style={{
                   flex: 1,
-                  padding: '8px',
-                  borderRadius: '6px',
-                  border: `1px solid ${authTab === 'SANDBOX' ? CR_PALETTE.cr4206Charcoal : CR_PALETTE.borderNeutral}`,
-                  background: authTab === 'SANDBOX' ? CR_PALETTE.cr4206Slate : CR_PALETTE.surfaceDark,
-                  color: authTab === 'SANDBOX' ? CR_PALETTE.cr4001 : CR_PALETTE.textSecondary,
-                  fontWeight: '800',
+                  padding: '7px',
+                  borderRadius: '7px',
+                  border: 'none',
+                  background: authTab === 'SANDBOX' ? UI_THEME.primaryBtnBg : 'transparent',
+                  color: authTab === 'SANDBOX' ? UI_THEME.primaryBtnText : UI_THEME.textSecondary,
+                  fontWeight: '600',
                   fontSize: '0.72rem',
                   cursor: 'pointer'
                 }}
@@ -2643,11 +2601,11 @@ function SaareConsoleInner() {
                     value={authForm.token}
                     onChange={(e) => setAuthForm({ ...authForm, token: e.target.value })}
                     style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px',
+                      padding: '10px 12px',
+                      background: UI_THEME.softBg,
+                      border: `1px solid ${UI_THEME.borderStrong}`,
+                      color: UI_THEME.textPrimary,
+                      borderRadius: '8px',
                       fontFamily: 'monospace',
                       fontSize: '0.78rem',
                       resize: 'vertical'
@@ -2660,11 +2618,11 @@ function SaareConsoleInner() {
                     value={authForm.tenantId}
                     onChange={(e) => setAuthForm({ ...authForm, tenantId: e.target.value })}
                     style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px',
+                      padding: '9px 12px',
+                      background: UI_THEME.softBg,
+                      border: `1px solid ${UI_THEME.borderStrong}`,
+                      color: UI_THEME.textPrimary,
+                      borderRadius: '8px',
                       fontSize: '0.8rem'
                     }}
                   />
@@ -2674,11 +2632,11 @@ function SaareConsoleInner() {
                     value={authForm.email}
                     onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
                     style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px',
+                      padding: '9px 12px',
+                      background: UI_THEME.softBg,
+                      border: `1px solid ${UI_THEME.borderStrong}`,
+                      color: UI_THEME.textPrimary,
+                      borderRadius: '8px',
                       fontSize: '0.8rem'
                     }}
                   />
@@ -2694,11 +2652,12 @@ function SaareConsoleInner() {
                     value={authForm.companyName}
                     onChange={(e) => setAuthForm({ ...authForm, companyName: e.target.value })}
                     style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px'
+                      padding: '9px 12px',
+                      background: UI_THEME.softBg,
+                      border: `1px solid ${UI_THEME.borderStrong}`,
+                      color: UI_THEME.textPrimary,
+                      borderRadius: '8px',
+                      fontSize: '0.8rem'
                     }}
                   />
                   <input
@@ -2707,11 +2666,12 @@ function SaareConsoleInner() {
                     value={authForm.name}
                     onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
                     style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px'
+                      padding: '9px 12px',
+                      background: UI_THEME.softBg,
+                      border: `1px solid ${UI_THEME.borderStrong}`,
+                      color: UI_THEME.textPrimary,
+                      borderRadius: '8px',
+                      fontSize: '0.8rem'
                     }}
                   />
                 </>
@@ -2726,11 +2686,12 @@ function SaareConsoleInner() {
                     value={authForm.email}
                     onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
                     style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px'
+                      padding: '9px 12px',
+                      background: UI_THEME.softBg,
+                      border: `1px solid ${UI_THEME.borderStrong}`,
+                      color: UI_THEME.textPrimary,
+                      borderRadius: '8px',
+                      fontSize: '0.8rem'
                     }}
                   />
                   <input
@@ -2741,11 +2702,12 @@ function SaareConsoleInner() {
                     value={authForm.password}
                     onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
                     style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px'
+                      padding: '9px 12px',
+                      background: UI_THEME.softBg,
+                      border: `1px solid ${UI_THEME.borderStrong}`,
+                      color: UI_THEME.textPrimary,
+                      borderRadius: '8px',
+                      fontSize: '0.8rem'
                     }}
                   />
                   <input
@@ -2754,11 +2716,11 @@ function SaareConsoleInner() {
                     value={authForm.tenantId}
                     onChange={(e) => setAuthForm({ ...authForm, tenantId: e.target.value })}
                     style={{
-                      padding: '10px',
-                      background: CR_PALETTE.surfaceInput,
-                      border: `1px solid ${CR_PALETTE.borderNeutral}`,
-                      color: CR_PALETTE.textPrimary,
-                      borderRadius: '6px',
+                      padding: '9px 12px',
+                      background: UI_THEME.softBg,
+                      border: `1px solid ${UI_THEME.borderStrong}`,
+                      color: UI_THEME.textPrimary,
+                      borderRadius: '8px',
                       fontSize: '0.8rem'
                     }}
                   />
@@ -2768,12 +2730,13 @@ function SaareConsoleInner() {
               {authError && (
                 <div
                   style={{
-                    padding: '8px 12px',
-                    background: CR_PALETTE.surfaceDark,
-                    border: `1px solid ${CR_PALETTE.cr4206Slate}`,
-                    borderRadius: '6px',
-                    color: CR_PALETTE.textPrimary,
-                    fontSize: '0.78rem'
+                    padding: '9px 12px',
+                    background: '#FEF2F2',
+                    border: '1px solid #FECACA',
+                    borderRadius: '8px',
+                    color: '#B91C1C',
+                    fontSize: '0.76rem',
+                    fontWeight: '600'
                   }}
                 >
                   {authError}
@@ -2784,22 +2747,23 @@ function SaareConsoleInner() {
                 type="submit"
                 disabled={authSubmitting}
                 style={{
-                  padding: '11px',
-                  background: CR_PALETTE.cr4206Slate,
-                  color: CR_PALETTE.cr4001,
-                  border: `1px solid ${CR_PALETTE.cr4206Charcoal}`,
-                  borderRadius: '6px',
-                  fontWeight: '900',
+                  padding: '10px',
+                  background: UI_THEME.primaryBtnBg,
+                  color: UI_THEME.primaryBtnText,
+                  border: `1px solid ${UI_THEME.primaryBtnBg}`,
+                  borderRadius: '8px',
+                  fontWeight: '600',
+                  fontSize: '0.8rem',
                   cursor: 'pointer'
                 }}
               >
                 {authSubmitting
                   ? 'Procesando...'
                   : authTab === 'TOKEN'
-                    ? 'GUARDAR Y APLICAR TOKEN'
+                    ? 'Guardar y aplicar token'
                     : authTab === 'SANDBOX'
-                      ? 'CREAR ENTORNO SANDBOX'
-                      : 'ENTRAR A LA CONSOLA'}
+                      ? 'Crear entorno sandbox'
+                      : 'Entrar a la consola'}
               </button>
             </form>
           </div>

@@ -4,26 +4,29 @@ import { useConsole } from '../../context/ConsoleContext';
 import { apiService, sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS, EXECUTION_STATUS } from '../../domain/contracts';
 
-const OVERVIEW_PALETTE = {
-  cardBg: '#F6F6F5',
-  insetBg: '#FFFFFF',
-  mutedBg: '#E4E2DC',
-  primaryBtnBg: '#4A5258',
-  primaryBtnText: '#F6F6F5',
+const UI_THEME = {
+  cardBg: '#FFFFFF',
+  softBg: '#F8FAFC',
+  mutedBarBg: '#E2E8F0',
+  border: '#E2E8F0',
+  borderStrong: '#CBD5E1',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#64748B',
+  primaryBtnBg: '#334155',
+  primaryBtnText: '#FFFFFF',
   secondaryBtnBg: '#FFFFFF',
-  secondaryBtnText: '#1A1D20',
-  textPrimary: '#1A1D20',
-  textSecondary: '#4A5258',
-  textMuted: '#5C646B',
-  border: '#B5B7B9',
-  charcoal: '#1A1D20',
-  slate: '#4A5258',
-  allowBg: '#DCE3DF',
-  allowText: '#1F3A2D',
-  allowBorder: '#7C9487',
-  denyBg: '#E7D8D6',
-  denyText: '#5C231E',
-  denyBorder: '#B88984'
+  secondaryBtnText: '#1E293B',
+  teal: '#0F766E',
+  tealBg: '#CCFBF1',
+  green: '#15803D',
+  greenBg: '#DCFCE7',
+  blue: '#1D4ED8',
+  blueBg: '#DBEAFE',
+  amber: '#B45309',
+  amberBg: '#FEF3C7',
+  red: '#B91C1C',
+  redBg: '#FEE2E2'
 };
 
 function computeTraceCounts(list = []) {
@@ -39,6 +42,63 @@ function computeTraceCounts(list = []) {
   ).length;
 
   return { total, allowed, denied, pendingConsolidation };
+}
+
+function StatusPill({ text, tone = 'neutral' }) {
+  const paletteMap = {
+    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' },
+    teal: { bg: UI_THEME.tealBg, color: UI_THEME.teal, border: '#99F6E4' },
+    blue: { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' },
+    warning: { bg: UI_THEME.amberBg, color: UI_THEME.amber, border: '#FCD34D' },
+    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' },
+    neutral: { bg: '#F1F5F9', color: '#334155', border: '#CBD5E1' }
+  };
+  const colors = paletteMap[tone] || paletteMap.neutral;
+
+  return (
+    <span
+      className="saare-mono"
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '3px 10px',
+        borderRadius: '999px',
+        fontSize: '0.68rem',
+        fontWeight: '700',
+        background: colors.bg,
+        color: colors.color,
+        border: `1px solid ${colors.border}`,
+        whiteSpace: 'nowrap'
+      }}
+    >
+      {text}
+    </span>
+  );
+}
+
+function ProgressBar({ value = 0, color = '#0F766E' }) {
+  const safeValue = Math.max(0, Math.min(100, Number(value) || 0));
+  return (
+    <div
+      style={{
+        width: '100%',
+        height: '8px',
+        borderRadius: '999px',
+        background: UI_THEME.mutedBarBg,
+        overflow: 'hidden'
+      }}
+    >
+      <div
+        style={{
+          width: `${safeValue}%`,
+          height: '100%',
+          borderRadius: '999px',
+          background: color,
+          transition: 'width 0.25s ease'
+        }}
+      />
+    </div>
+  );
 }
 
 export default function OverviewView({
@@ -190,105 +250,95 @@ export default function OverviewView({
         ? 'FAILED'
         : 'NOT_RUN';
 
-  const blockRate =
-    kpis.totalInterceptions > 0
-      ? ((kpis.deniedActions / kpis.totalInterceptions) * 100).toFixed(1)
-      : '0.0';
+  const blockRateNum =
+    kpis.totalInterceptions > 0 ? (kpis.deniedActions / kpis.totalInterceptions) * 100 : 0;
+  const blockRate = blockRateNum.toFixed(1);
+  const allowedPercent =
+    kpis.totalInterceptions > 0 ? Math.round((kpis.allowedActions / kpis.totalInterceptions) * 100) : 0;
 
   const showInitialPlaceholder = loadingKpis && !hasLoadedOnce;
 
   const cardStyle = {
-    background: OVERVIEW_PALETTE.cardBg,
-    border: `1px solid ${OVERVIEW_PALETTE.border}`,
-    borderRadius: '10px',
-    padding: '14px 16px',
+    background: UI_THEME.cardBg,
+    border: `1px solid ${UI_THEME.border}`,
+    borderRadius: '12px',
+    padding: '16px 18px',
+    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
     display: 'flex',
     flexDirection: 'column',
-    gap: '6px',
+    gap: '8px',
     minWidth: 0
   };
 
   const labelStyle = {
-    fontSize: '10px',
-    fontWeight: '800',
-    color: OVERVIEW_PALETTE.textMuted,
+    fontSize: '0.68rem',
+    fontWeight: '700',
+    color: UI_THEME.textMuted,
     textTransform: 'uppercase',
-    letterSpacing: '0.06em'
+    letterSpacing: '0.05em'
   };
 
-  const secondaryBtnStyle = {
-    padding: '8px 12px',
-    borderRadius: '6px',
-    background: OVERVIEW_PALETTE.secondaryBtnBg,
-    color: OVERVIEW_PALETTE.secondaryBtnText,
-    border: `1px solid ${OVERVIEW_PALETTE.border}`,
-    fontSize: '0.74rem',
-    fontWeight: '700',
-    cursor: 'pointer',
+  const primaryBtnStyle = (disabled = false) => ({
+    padding: '8px 14px',
+    borderRadius: '8px',
+    background: disabled ? UI_THEME.mutedBarBg : UI_THEME.primaryBtnBg,
+    color: disabled ? UI_THEME.textMuted : UI_THEME.primaryBtnText,
+    border: `1px solid ${disabled ? UI_THEME.border : UI_THEME.primaryBtnBg}`,
+    fontSize: '0.75rem',
+    fontWeight: '600',
+    cursor: disabled ? 'not-allowed' : 'pointer',
     whiteSpace: 'nowrap'
-  };
+  });
+
+  const secondaryBtnStyle = (disabled = false) => ({
+    padding: '8px 13px',
+    borderRadius: '8px',
+    background: UI_THEME.secondaryBtnBg,
+    color: disabled ? UI_THEME.textMuted : UI_THEME.secondaryBtnText,
+    border: `1px solid ${UI_THEME.borderStrong}`,
+    fontSize: '0.75rem',
+    fontWeight: '600',
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    whiteSpace: 'nowrap'
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
       <section
         style={{
-          background: OVERVIEW_PALETTE.cardBg,
-          border: `1px solid ${OVERVIEW_PALETTE.border}`,
-          borderRadius: '10px',
-          padding: '16px',
-          display: 'flex',
+          ...cardStyle,
+          flexDirection: 'row',
           justifyContent: 'space-between',
           alignItems: 'center',
           gap: '12px',
           flexWrap: 'wrap'
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span style={labelStyle}>Estado operativo y PEP</span>
-            <span
-              style={{
-                fontSize: '0.7rem',
-                fontWeight: '800',
-                padding: '2px 8px',
-                borderRadius: '999px',
-                whiteSpace: 'nowrap',
-                background: isRuntimeOk ? OVERVIEW_PALETTE.allowBg : OVERVIEW_PALETTE.denyBg,
-                color: isRuntimeOk ? OVERVIEW_PALETTE.allowText : OVERVIEW_PALETTE.denyText,
-                border: `1px solid ${
-                  isRuntimeOk ? OVERVIEW_PALETTE.allowBorder : OVERVIEW_PALETTE.denyBorder
-                }`
-              }}
-            >
-              {nodeStatus?.status || 'NO_DISPONIBLE'}
-            </span>
-            <span
-              style={{
-                fontSize: '0.68rem',
-                fontWeight: '800',
-                padding: '2px 8px',
-                borderRadius: '999px',
-                background: OVERVIEW_PALETTE.mutedBg,
-                color: OVERVIEW_PALETTE.textPrimary,
-                border: `1px solid ${OVERVIEW_PALETTE.border}`
-              }}
-            >
-              PEP: {nodeStatus?.mode || 'FAIL-CLOSED'}
-            </span>
+            <span style={labelStyle}>Estado Operativo y PEP</span>
+            <StatusPill
+              text={nodeStatus?.status || 'NO_DISPONIBLE'}
+              tone={isRuntimeOk ? 'success' : 'danger'}
+            />
+            <StatusPill
+              text={`PEP: ${nodeStatus?.mode || 'FAIL-CLOSED'}`}
+              tone="blue"
+            />
           </div>
 
           <div
             style={{
               fontSize: '0.8rem',
-              color: OVERVIEW_PALETTE.textSecondary,
+              color: UI_THEME.textSecondary,
               wordBreak: 'break-word'
             }}
           >
             Tenant:{' '}
-            <strong style={{ color: OVERVIEW_PALETTE.textPrimary }}>
+            <strong style={{ color: UI_THEME.textPrimary }}>
               {cleanTenant || 'Sin tenant vinculado'}
             </strong>{' '}
-            · Ruta: <strong style={{ color: OVERVIEW_PALETTE.textPrimary }}>{routeMode}</strong>
+            · Ruta: <strong style={{ color: UI_THEME.textPrimary }}>{routeMode}</strong>
             {billingInfo?.planId ? ` · Plan: ${billingInfo.planId}` : ''}
           </div>
         </div>
@@ -298,19 +348,7 @@ export default function OverviewView({
             type="button"
             disabled={!canEvaluateL7}
             onClick={() => navigateTo(routes.RUNTIME)}
-            style={{
-              padding: '8px 14px',
-              borderRadius: '6px',
-              background: canEvaluateL7 ? OVERVIEW_PALETTE.primaryBtnBg : OVERVIEW_PALETTE.mutedBg,
-              color: canEvaluateL7 ? OVERVIEW_PALETTE.primaryBtnText : OVERVIEW_PALETTE.textMuted,
-              border: `1px solid ${
-                canEvaluateL7 ? OVERVIEW_PALETTE.charcoal : OVERVIEW_PALETTE.border
-              }`,
-              fontSize: '0.75rem',
-              fontWeight: '800',
-              cursor: canEvaluateL7 ? 'pointer' : 'not-allowed',
-              whiteSpace: 'nowrap'
-            }}
+            style={primaryBtnStyle(!canEvaluateL7)}
           >
             Evaluar consulta L7
           </button>
@@ -319,17 +357,7 @@ export default function OverviewView({
             type="button"
             disabled={!canVerifyEvidence}
             onClick={() => navigateTo(routes.EVIDENCE)}
-            style={{
-              padding: '8px 14px',
-              borderRadius: '6px',
-              background: OVERVIEW_PALETTE.secondaryBtnBg,
-              color: canVerifyEvidence ? OVERVIEW_PALETTE.textPrimary : OVERVIEW_PALETTE.textMuted,
-              border: `1px solid ${OVERVIEW_PALETTE.border}`,
-              fontSize: '0.75rem',
-              fontWeight: '800',
-              cursor: canVerifyEvidence ? 'pointer' : 'not-allowed',
-              whiteSpace: 'nowrap'
-            }}
+            style={secondaryBtnStyle(!canVerifyEvidence)}
           >
             Verificar evidencias
           </button>
@@ -338,17 +366,7 @@ export default function OverviewView({
             <button
               type="button"
               onClick={() => onOpenAuthModal('TOKEN')}
-              style={{
-                padding: '8px 12px',
-                borderRadius: '6px',
-                background: OVERVIEW_PALETTE.mutedBg,
-                color: OVERVIEW_PALETTE.textPrimary,
-                border: `1px solid ${OVERVIEW_PALETTE.charcoal}`,
-                fontSize: '0.75rem',
-                fontWeight: '800',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap'
-              }}
+              style={secondaryBtnStyle(false)}
             >
               Cargar token
             </button>
@@ -359,8 +377,7 @@ export default function OverviewView({
             disabled={loadingNode || loadingKpis}
             onClick={handleRefreshAll}
             style={{
-              ...secondaryBtnStyle,
-              color: OVERVIEW_PALETTE.textSecondary,
+              ...secondaryBtnStyle(loadingNode || loadingKpis),
               cursor: loadingNode || loadingKpis ? 'wait' : 'pointer'
             }}
           >
@@ -373,64 +390,97 @@ export default function OverviewView({
         aria-label="Indicadores operativos"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
           gap: '12px'
         }}
       >
         <div style={cardStyle}>
-          <span style={labelStyle}>Inspecciones L7</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Inspecciones L7</span>
+            <StatusPill text={`${allowedPercent}% PERMITIDAS`} tone="teal" />
+          </div>
           <strong
             className="saare-mono"
-            style={{ fontSize: '1.15rem', color: OVERVIEW_PALETTE.textPrimary }}
+            style={{ fontSize: '1.3rem', color: UI_THEME.textPrimary, fontVariantNumeric: 'tabular-nums' }}
           >
             {showInitialPlaceholder ? '—' : kpis.totalInterceptions}
           </strong>
-          <span style={{ fontSize: '0.72rem', color: OVERVIEW_PALETTE.textSecondary }}>
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             Permitidas: {kpis.allowedActions} · Denegadas: {kpis.deniedActions} ({blockRate}%)
           </span>
+          <ProgressBar value={allowedPercent} color="#0F766E" />
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Runtime</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Runtime</span>
+            <StatusPill
+              text={isRuntimeOk ? 'EN LÍNEA' : 'REVISAR'}
+              tone={isRuntimeOk ? 'success' : 'danger'}
+            />
+          </div>
           <strong
             className="saare-mono"
             style={{
-              fontSize: '1.15rem',
-              color: isRuntimeOk ? OVERVIEW_PALETTE.allowText : OVERVIEW_PALETTE.denyText
+              fontSize: '1.05rem',
+              color: isRuntimeOk ? UI_THEME.green : UI_THEME.red
             }}
           >
             {nodeStatus?.status || 'NO_DISPONIBLE'}
           </strong>
-          <span style={{ fontSize: '0.72rem', color: OVERVIEW_PALETTE.textSecondary }}>
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             Nodo: {nodeStatus?.nodeId || '—'}
           </span>
+          <ProgressBar value={isRuntimeOk ? 100 : 20} color={isRuntimeOk ? '#16A34A' : '#DC2626'} />
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Evidencias pendientes</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Evidencias pendientes</span>
+            <StatusPill
+              text={kpis.pendingConsolidation === 0 ? 'AL DÍA' : 'PENDIENTES'}
+              tone={kpis.pendingConsolidation === 0 ? 'success' : 'warning'}
+            />
+          </div>
           <strong
             className="saare-mono"
-            style={{ fontSize: '1.15rem', color: OVERVIEW_PALETTE.textPrimary }}
+            style={{ fontSize: '1.3rem', color: UI_THEME.textPrimary, fontVariantNumeric: 'tabular-nums' }}
           >
             {showInitialPlaceholder ? '—' : kpis.pendingConsolidation}
           </strong>
-          <span style={{ fontSize: '0.72rem', color: OVERVIEW_PALETTE.textSecondary }}>
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             Por consolidar en lote
           </span>
+          <ProgressBar
+            value={kpis.pendingConsolidation === 0 ? 100 : 45}
+            color={kpis.pendingConsolidation === 0 ? '#16A34A' : '#2563EB'}
+          />
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Última verificación</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Última verificación</span>
+            <StatusPill
+              text={verificationLabel}
+              tone={
+                verificationStatus === EXECUTION_STATUS.VERIFIED
+                  ? 'success'
+                  : verificationStatus === EXECUTION_STATUS.FAILED
+                    ? 'danger'
+                    : 'neutral'
+              }
+            />
+          </div>
           <strong
             className="saare-mono"
             style={{
-              fontSize: '1.15rem',
+              fontSize: '1.05rem',
               color:
                 verificationStatus === EXECUTION_STATUS.VERIFIED
-                  ? OVERVIEW_PALETTE.allowText
+                  ? UI_THEME.green
                   : verificationStatus === EXECUTION_STATUS.FAILED
-                    ? OVERVIEW_PALETTE.denyText
-                    : OVERVIEW_PALETTE.textSecondary
+                    ? UI_THEME.red
+                    : UI_THEME.textSecondary
             }}
           >
             {verificationLabel}
@@ -438,7 +488,7 @@ export default function OverviewView({
           <span
             style={{
               fontSize: '0.72rem',
-              color: OVERVIEW_PALETTE.textSecondary,
+              color: UI_THEME.textSecondary,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap'
@@ -448,6 +498,16 @@ export default function OverviewView({
               ? `Digest: ${lastVerification.payloadDigest || '—'}`
               : lastVerification?.error || 'Sin resultado confirmado'}
           </span>
+          <ProgressBar
+            value={
+              verificationStatus === EXECUTION_STATUS.VERIFIED
+                ? 100
+                : verificationStatus === EXECUTION_STATUS.FAILED
+                  ? 30
+                  : 15
+            }
+            color="#2563EB"
+          />
         </div>
       </section>
 
@@ -461,17 +521,19 @@ export default function OverviewView({
             marginBottom: '4px'
           }}
         >
-          <span style={labelStyle}>Actividad reciente</span>
+          <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
+            Actividad Reciente / Registro Histórico
+          </h3>
           <span
             className="saare-mono"
-            style={{ fontSize: '0.72rem', color: OVERVIEW_PALETTE.textMuted }}
+            style={{ fontSize: '0.72rem', color: UI_THEME.textMuted }}
           >
             {activityLog.length} evento(s) en sesión
           </span>
         </div>
 
         {activityLog.length === 0 ? (
-          <div style={{ fontSize: '0.78rem', color: OVERVIEW_PALETTE.textSecondary }}>
+          <div style={{ fontSize: '0.78rem', color: UI_THEME.textSecondary }}>
             No hay operaciones registradas en la sesión actual.
           </div>
         ) : (
@@ -487,40 +549,31 @@ export default function OverviewView({
                     alignItems: 'center',
                     gap: '10px',
                     flexWrap: 'wrap',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    background: OVERVIEW_PALETTE.insetBg,
-                    border: `1px solid ${OVERVIEW_PALETTE.border}`,
-                    borderLeft: `3px solid ${
-                      failed ? OVERVIEW_PALETTE.denyBorder : OVERVIEW_PALETTE.slate
-                    }`,
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    background: UI_THEME.softBg,
+                    border: `1px solid ${UI_THEME.border}`,
                     fontSize: '0.75rem'
                   }}
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
                     <span
                       style={{
-                        color: OVERVIEW_PALETTE.textPrimary,
+                        color: UI_THEME.textPrimary,
                         fontWeight: '600',
                         wordBreak: 'break-word'
                       }}
                     >
                       {ev.summary}
                     </span>
-                    <span style={{ fontSize: '0.68rem', color: OVERVIEW_PALETTE.textMuted }}>
+                    <span style={{ fontSize: '0.68rem', color: UI_THEME.textMuted }}>
                       {ev.module} · {ev.action} · {ev.timestamp}
                     </span>
                   </div>
-                  <span
-                    className="saare-mono"
-                    style={{
-                      color: failed ? OVERVIEW_PALETTE.denyText : OVERVIEW_PALETTE.textSecondary,
-                      whiteSpace: 'nowrap',
-                      fontSize: '0.72rem'
-                    }}
-                  >
-                    [{ev.status}]{ev.traceId ? ` · trace: ${ev.traceId}` : ''}
-                  </span>
+                  <StatusPill
+                    text={`${ev.status}${ev.traceId ? ` · ${ev.traceId}` : ''}`}
+                    tone={failed ? 'danger' : 'success'}
+                  />
                 </div>
               );
             })}
@@ -540,16 +593,16 @@ export default function OverviewView({
             alignItems: 'center',
             flexWrap: 'wrap',
             gap: '10px',
-            padding: '12px 16px'
+            padding: '14px 18px'
           }}
         >
-          <span style={{ fontSize: '0.74rem', color: OVERVIEW_PALETTE.textSecondary }}>
+          <span style={{ fontSize: '0.76rem', color: UI_THEME.textSecondary }}>
             Informes ejecutivos y gestión de suscripción
           </span>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {typeof onOpenExecutiveView === 'function' && (
-              <button type="button" onClick={onOpenExecutiveView} style={secondaryBtnStyle}>
+              <button type="button" onClick={onOpenExecutiveView} style={secondaryBtnStyle(false)}>
                 Vista ejecutiva
               </button>
             )}
@@ -559,13 +612,7 @@ export default function OverviewView({
                 type="button"
                 disabled={isBillingLoading}
                 onClick={() => onStartStripeUpgrade('PROFESSIONAL_649')}
-                style={{
-                  ...secondaryBtnStyle,
-                  background: OVERVIEW_PALETTE.mutedBg,
-                  borderColor: OVERVIEW_PALETTE.slate,
-                  color: OVERVIEW_PALETTE.textPrimary,
-                  cursor: isBillingLoading ? 'wait' : 'pointer'
-                }}
+                style={primaryBtnStyle(isBillingLoading)}
               >
                 {isBillingLoading ? 'Facturación...' : 'Mejorar plan'}
               </button>
@@ -576,10 +623,7 @@ export default function OverviewView({
                 type="button"
                 disabled={isBillingLoading}
                 onClick={onOpenStripePortal}
-                style={{
-                  ...secondaryBtnStyle,
-                  cursor: isBillingLoading ? 'wait' : 'pointer'
-                }}
+                style={secondaryBtnStyle(isBillingLoading)}
               >
                 Portal facturación
               </button>

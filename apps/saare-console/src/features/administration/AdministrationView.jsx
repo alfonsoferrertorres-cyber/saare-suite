@@ -4,19 +4,29 @@ import { useConsole } from '../../context/ConsoleContext';
 import { apiService, saareFetch, sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS, EXECUTION_STATUS } from '../../domain/contracts';
 
-const ADMIN_PALETTE = {
-  cardBg: '#F6F6F5',
-  insetBg: '#FFFFFF',
-  mutedBg: '#E4E2DC',
-  primaryBtnBg: '#4A5258',
-  primaryBtnText: '#F6F6F5',
+const UI_THEME = {
+  cardBg: '#FFFFFF',
+  softBg: '#F8FAFC',
+  mutedBarBg: '#E2E8F0',
+  border: '#E2E8F0',
+  borderStrong: '#CBD5E1',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#64748B',
+  primaryBtnBg: '#334155',
+  primaryBtnText: '#FFFFFF',
   secondaryBtnBg: '#FFFFFF',
-  secondaryBtnText: '#1A1D20',
-  textPrimary: '#1A1D20',
-  textSecondary: '#4A5258',
-  textMuted: '#5C646B',
-  border: '#B5B7B9',
-  charcoal: '#1A1D20'
+  secondaryBtnText: '#1E293B',
+  teal: '#0F766E',
+  tealBg: '#CCFBF1',
+  green: '#15803D',
+  greenBg: '#DCFCE7',
+  blue: '#1D4ED8',
+  blueBg: '#DBEAFE',
+  amber: '#B45309',
+  amberBg: '#FEF3C7',
+  red: '#B91C1C',
+  redBg: '#FEE2E2'
 };
 
 function maskCredentialRef(rawRef = '') {
@@ -24,6 +34,38 @@ function maskCredentialRef(rawRef = '') {
   if (!clean) return 'No disponible';
   if (clean.length <= 8) return `${clean.slice(0, 2)}***`;
   return `${clean.slice(0, 6)}...${clean.slice(-4)}`;
+}
+
+function StatusPill({ text, tone = 'neutral' }) {
+  const paletteMap = {
+    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' },
+    teal: { bg: UI_THEME.tealBg, color: UI_THEME.teal, border: '#99F6E4' },
+    blue: { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' },
+    warning: { bg: UI_THEME.amberBg, color: UI_THEME.amber, border: '#FCD34D' },
+    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' },
+    neutral: { bg: '#F1F5F9', color: '#334155', border: '#CBD5E1' }
+  };
+  const colors = paletteMap[tone] || paletteMap.neutral;
+
+  return (
+    <span
+      className="saare-mono"
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '3px 9px',
+        borderRadius: '999px',
+        fontSize: '0.68rem',
+        fontWeight: '700',
+        background: colors.bg,
+        color: colors.color,
+        border: `1px solid ${colors.border}`,
+        whiteSpace: 'nowrap'
+      }}
+    >
+      {text}
+    </span>
+  );
 }
 
 export default function AdministrationView({
@@ -635,24 +677,21 @@ export default function AdministrationView({
 
   const bannerColor =
     statusTone === 'error'
-      ? '#6B211B'
+      ? UI_THEME.red
       : statusTone === 'success'
-        ? '#1B4332'
-        : ADMIN_PALETTE.textPrimary;
+        ? UI_THEME.green
+        : UI_THEME.blue;
   const bannerBg =
-    statusTone === 'error' ? '#F3E4E2' : statusTone === 'success' ? '#E3ECE7' : ADMIN_PALETTE.cardBg;
+    statusTone === 'error' ? UI_THEME.redBg : statusTone === 'success' ? UI_THEME.greenBg : UI_THEME.blueBg;
   const bannerBorder =
-    statusTone === 'error'
-      ? '#B87A74'
-      : statusTone === 'success'
-        ? '#749C88'
-        : ADMIN_PALETTE.textSecondary;
+    statusTone === 'error' ? '#FCA5A5' : statusTone === 'success' ? '#86EFAC' : '#93C5FD';
 
   const cardStyle = {
-    background: ADMIN_PALETTE.cardBg,
-    border: `1px solid ${ADMIN_PALETTE.border}`,
-    borderRadius: '10px',
-    padding: '14px 16px',
+    background: UI_THEME.cardBg,
+    border: `1px solid ${UI_THEME.border}`,
+    borderRadius: '12px',
+    padding: '16px 18px',
+    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
     display: 'flex',
     flexDirection: 'column',
     gap: '10px',
@@ -660,41 +699,41 @@ export default function AdministrationView({
   };
 
   const labelStyle = {
-    fontSize: '10px',
-    fontWeight: '800',
-    color: ADMIN_PALETTE.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: '0.06em'
-  };
-
-  const secondaryBtnStyle = {
-    padding: '7px 12px',
-    borderRadius: '6px',
-    background: ADMIN_PALETTE.secondaryBtnBg,
-    color: ADMIN_PALETTE.secondaryBtnText,
-    border: `1px solid ${ADMIN_PALETTE.border}`,
-    fontSize: '0.73rem',
+    fontSize: '0.68rem',
     fontWeight: '700',
-    cursor: 'pointer'
+    color: UI_THEME.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: '0.05em'
   };
 
-  const primaryBtnStyle = {
+  const primaryBtnStyle = (disabled = false) => ({
     padding: '7px 14px',
-    borderRadius: '6px',
-    background: ADMIN_PALETTE.primaryBtnBg,
-    color: ADMIN_PALETTE.primaryBtnText,
-    border: `1px solid ${ADMIN_PALETTE.charcoal}`,
+    borderRadius: '8px',
+    background: disabled ? UI_THEME.mutedBarBg : UI_THEME.primaryBtnBg,
+    color: disabled ? UI_THEME.textMuted : UI_THEME.primaryBtnText,
+    border: `1px solid ${disabled ? UI_THEME.border : UI_THEME.primaryBtnBg}`,
     fontSize: '0.73rem',
-    fontWeight: '800',
-    cursor: 'pointer'
-  };
+    fontWeight: '600',
+    cursor: disabled ? 'not-allowed' : 'pointer'
+  });
+
+  const secondaryBtnStyle = (disabled = false) => ({
+    padding: '7px 12px',
+    borderRadius: '8px',
+    background: UI_THEME.secondaryBtnBg,
+    color: disabled ? UI_THEME.textMuted : UI_THEME.secondaryBtnText,
+    border: `1px solid ${UI_THEME.borderStrong}`,
+    fontSize: '0.73rem',
+    fontWeight: '600',
+    cursor: disabled ? 'not-allowed' : 'pointer'
+  });
 
   const inputStyle = {
-    padding: '7px 10px',
-    borderRadius: '6px',
-    background: ADMIN_PALETTE.insetBg,
-    color: ADMIN_PALETTE.textPrimary,
-    border: `1px solid ${ADMIN_PALETTE.border}`,
+    padding: '7px 12px',
+    borderRadius: '8px',
+    background: UI_THEME.softBg,
+    color: UI_THEME.textPrimary,
+    border: `1px solid ${UI_THEME.borderStrong}`,
     fontSize: '0.76rem'
   };
 
@@ -704,47 +743,59 @@ export default function AdministrationView({
         aria-label="Contexto de sesión y tenant"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
           gap: '12px'
         }}
       >
         <div style={cardStyle}>
-          <span style={labelStyle}>Tenant activo</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Tenant activo</span>
+            <StatusPill text={activeTenant ? 'AISLADO' : 'VACÍO'} tone={activeTenant ? 'teal' : 'neutral'} />
+          </div>
           <strong
             className="saare-mono"
-            style={{ fontSize: '1rem', color: ADMIN_PALETTE.textPrimary, wordBreak: 'break-all' }}
+            style={{ fontSize: '1.05rem', color: UI_THEME.textPrimary, wordBreak: 'break-all' }}
           >
             {tenantLabel}
           </strong>
-          <span style={{ fontSize: '0.72rem', color: ADMIN_PALETTE.textSecondary }}>
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             {activeTenant ? 'Contexto aislado por tenant' : 'Sin tenant seleccionado'}
           </span>
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Usuario y rol</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Usuario y rol</span>
+            <StatusPill text={role} tone="blue" />
+          </div>
           <strong
-            style={{ fontSize: '0.95rem', color: ADMIN_PALETTE.textPrimary, wordBreak: 'break-word' }}
+            style={{ fontSize: '0.95rem', color: UI_THEME.textPrimary, wordBreak: 'break-word' }}
           >
             {userEmail || 'Sesión local'}
           </strong>
           <span
             className="saare-mono"
-            style={{ fontSize: '0.72rem', color: ADMIN_PALETTE.textSecondary }}
+            style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}
           >
-            Rol: {role}
+            Rol activo: {role}
           </span>
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Credencial de sesión</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Credencial de sesión</span>
+            <StatusPill
+              text={effectiveTokenPresent ? 'PRESENTE' : 'AUSENTE'}
+              tone={effectiveTokenPresent ? 'success' : 'warning'}
+            />
+          </div>
           <strong
             className="saare-mono"
-            style={{ fontSize: '1rem', color: ADMIN_PALETTE.textPrimary }}
+            style={{ fontSize: '1.05rem', color: UI_THEME.textPrimary }}
           >
-            {effectiveTokenPresent ? 'PRESENTE' : 'AUSENTE'}
+            {effectiveTokenPresent ? 'TOKEN ACTIVO' : 'SIN TOKEN'}
           </strong>
-          <span style={{ fontSize: '0.72rem', color: ADMIN_PALETTE.textSecondary }}>
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             {billingInfo?.planId ? `Plan: ${billingInfo.planId}` : 'Autenticación por token/sesión'}
           </span>
         </div>
@@ -755,12 +806,12 @@ export default function AdministrationView({
           role="status"
           style={{
             padding: '10px 14px',
-            borderRadius: '8px',
+            borderRadius: '10px',
             background: bannerBg,
             border: `1px solid ${bannerBorder}`,
             color: bannerColor,
             fontSize: '0.76rem',
-            fontWeight: '700'
+            fontWeight: '600'
           }}
         >
           {statusMessage}
@@ -770,7 +821,7 @@ export default function AdministrationView({
       {licenseSummary && (
         <section
           aria-label="Resumen de verificación de credencial"
-          style={{ ...cardStyle, background: ADMIN_PALETTE.insetBg }}
+          style={{ ...cardStyle, background: UI_THEME.softBg }}
         >
           <span style={labelStyle}>Resultado de verificación de licencia / credencial</span>
           <div
@@ -782,19 +833,19 @@ export default function AdministrationView({
             }}
           >
             <div>
-              <span style={{ color: ADMIN_PALETTE.textMuted }}>Tenant:</span>{' '}
+              <span style={{ color: UI_THEME.textMuted }}>Tenant:</span>{' '}
               <strong className="saare-mono">{licenseSummary.tenant}</strong>
             </div>
             <div>
-              <span style={{ color: ADMIN_PALETTE.textMuted }}>Rol:</span>{' '}
+              <span style={{ color: UI_THEME.textMuted }}>Rol:</span>{' '}
               <strong className="saare-mono">{licenseSummary.role}</strong>
             </div>
             <div>
-              <span style={{ color: ADMIN_PALETTE.textMuted }}>Plan:</span>{' '}
+              <span style={{ color: UI_THEME.textMuted }}>Plan:</span>{' '}
               <strong className="saare-mono">{licenseSummary.plan}</strong>
             </div>
             <div>
-              <span style={{ color: ADMIN_PALETTE.textMuted }}>Referencia clave:</span>{' '}
+              <span style={{ color: UI_THEME.textMuted }}>Referencia clave:</span>{' '}
               <strong className="saare-mono">{licenseSummary.keyRef}</strong>
             </div>
           </div>
@@ -802,7 +853,9 @@ export default function AdministrationView({
       )}
 
       <section style={cardStyle} aria-label="Cambio de contexto de tenant">
-        <span style={labelStyle}>Contexto de tenant</span>
+        <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
+          Contexto de Tenant
+        </h3>
         <form
           onSubmit={handleApplyTenantContext}
           style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}
@@ -818,16 +871,7 @@ export default function AdministrationView({
           <button
             type="submit"
             disabled={!can(CONSOLE_ACTIONS.MANAGE_TENANTS)}
-            style={{
-              ...primaryBtnStyle,
-              background: can(CONSOLE_ACTIONS.MANAGE_TENANTS)
-                ? ADMIN_PALETTE.primaryBtnBg
-                : ADMIN_PALETTE.mutedBg,
-              color: can(CONSOLE_ACTIONS.MANAGE_TENANTS)
-                ? ADMIN_PALETTE.primaryBtnText
-                : ADMIN_PALETTE.textMuted,
-              cursor: can(CONSOLE_ACTIONS.MANAGE_TENANTS) ? 'pointer' : 'not-allowed'
-            }}
+            style={primaryBtnStyle(!can(CONSOLE_ACTIONS.MANAGE_TENANTS))}
           >
             Aplicar tenant
           </button>
@@ -844,14 +888,16 @@ export default function AdministrationView({
             flexWrap: 'wrap'
           }}
         >
-          <span style={labelStyle}>Credenciales, sesión y despliegue</span>
-          <span style={{ fontSize: '0.7rem', color: ADMIN_PALETTE.textMuted }}>
+          <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
+            Credenciales, Sesión y Despliegue
+          </h3>
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textMuted }}>
             El acceso y las operaciones dependen del rol activo ({role})
           </span>
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button type="button" onClick={handleOpenTokenManager} style={primaryBtnStyle}>
+          <button type="button" onClick={handleOpenTokenManager} style={primaryBtnStyle(false)}>
             {effectiveTokenPresent ? 'Gestionar token / sesión' : 'Cargar token / iniciar sesión'}
           </button>
 
@@ -860,7 +906,7 @@ export default function AdministrationView({
               type="button"
               onClick={handleClearTokenOnly}
               disabled={tokenBusy}
-              style={secondaryBtnStyle}
+              style={secondaryBtnStyle(tokenBusy)}
             >
               Limpiar token
             </button>
@@ -871,10 +917,7 @@ export default function AdministrationView({
             disabled={licenseBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)}
             onClick={handleVerifyCredential}
             style={{
-              ...secondaryBtnStyle,
-              color: can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)
-                ? ADMIN_PALETTE.textPrimary
-                : ADMIN_PALETTE.textMuted,
+              ...secondaryBtnStyle(licenseBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)),
               cursor: licenseBusy
                 ? 'wait'
                 : can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)
@@ -890,10 +933,7 @@ export default function AdministrationView({
             disabled={tokenBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)}
             onClick={handleGenerateAuditToken}
             style={{
-              ...secondaryBtnStyle,
-              color: can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)
-                ? ADMIN_PALETTE.textPrimary
-                : ADMIN_PALETTE.textMuted,
+              ...secondaryBtnStyle(tokenBusy || !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)),
               cursor: tokenBusy
                 ? 'wait'
                 : can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)
@@ -908,15 +948,7 @@ export default function AdministrationView({
             type="button"
             disabled={!can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS)}
             onClick={handleDownloadSidecar}
-            style={{
-              ...secondaryBtnStyle,
-              color: can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS)
-                ? ADMIN_PALETTE.textPrimary
-                : ADMIN_PALETTE.textMuted,
-              cursor: can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS)
-                ? 'pointer'
-                : 'not-allowed'
-            }}
+            style={secondaryBtnStyle(!can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS))}
           >
             Descargar Sidecar L7
           </button>
@@ -930,12 +962,11 @@ export default function AdministrationView({
             }
             onClick={handleDownloadManifest}
             style={{
-              ...secondaryBtnStyle,
-              color:
-                can(CONSOLE_ACTIONS.EXPORT_CUSTODY) ||
-                can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS)
-                  ? ADMIN_PALETTE.textPrimary
-                  : ADMIN_PALETTE.textMuted,
+              ...secondaryBtnStyle(
+                manifestBusy ||
+                  (!can(CONSOLE_ACTIONS.EXPORT_CUSTODY) &&
+                    !can(CONSOLE_ACTIONS.DOWNLOAD_DEPLOYMENT_ASSETS))
+              ),
               cursor: manifestBusy ? 'wait' : 'pointer'
             }}
           >
@@ -943,49 +974,49 @@ export default function AdministrationView({
           </button>
 
           {typeof onOpenSeatsModal === 'function' && (
-            <button type="button" onClick={onOpenSeatsModal} style={secondaryBtnStyle}>
+            <button type="button" onClick={onOpenSeatsModal} style={secondaryBtnStyle(false)}>
               Gestionar plazas
             </button>
           )}
 
           {typeof onDownloadL7Extension === 'function' && (
-            <button type="button" onClick={onDownloadL7Extension} style={secondaryBtnStyle}>
+            <button type="button" onClick={onDownloadL7Extension} style={secondaryBtnStyle(false)}>
               Extensión L7
             </button>
           )}
 
           {typeof onDownloadGpoReg === 'function' && (
-            <button type="button" onClick={onDownloadGpoReg} style={secondaryBtnStyle}>
+            <button type="button" onClick={onDownloadGpoReg} style={secondaryBtnStyle(false)}>
               Política GPO (.reg)
             </button>
           )}
 
           {typeof onDownloadK8sManifest === 'function' && (
-            <button type="button" onClick={onDownloadK8sManifest} style={secondaryBtnStyle}>
+            <button type="button" onClick={onDownloadK8sManifest} style={secondaryBtnStyle(false)}>
               Manifiesto K8s
             </button>
           )}
 
           {typeof onDownloadIso42001Dossier === 'function' && (
-            <button type="button" onClick={onDownloadIso42001Dossier} style={secondaryBtnStyle}>
+            <button type="button" onClick={onDownloadIso42001Dossier} style={secondaryBtnStyle(false)}>
               Dossier ISO 42001
             </button>
           )}
 
           {typeof onExportSovereigntyCert === 'function' && (
-            <button type="button" onClick={onExportSovereigntyCert} style={secondaryBtnStyle}>
+            <button type="button" onClick={onExportSovereigntyCert} style={secondaryBtnStyle(false)}>
               Certificado soberanía
             </button>
           )}
 
           {typeof onExportTracesJson === 'function' && (
-            <button type="button" onClick={onExportTracesJson} style={secondaryBtnStyle}>
+            <button type="button" onClick={onExportTracesJson} style={secondaryBtnStyle(false)}>
               Exportar trazas
             </button>
           )}
 
           {effectiveTokenPresent && (
-            <button type="button" onClick={handleCloseSession} style={secondaryBtnStyle}>
+            <button type="button" onClick={handleCloseSession} style={secondaryBtnStyle(false)}>
               Cerrar sesión
             </button>
           )}
@@ -996,9 +1027,9 @@ export default function AdministrationView({
             style={{
               marginTop: '8px',
               padding: '14px',
-              borderRadius: '8px',
-              background: ADMIN_PALETTE.insetBg,
-              border: `1px solid ${ADMIN_PALETTE.border}`,
+              borderRadius: '10px',
+              background: UI_THEME.softBg,
+              border: `1px solid ${UI_THEME.border}`,
               display: 'flex',
               flexDirection: 'column',
               gap: '12px'
@@ -1008,21 +1039,21 @@ export default function AdministrationView({
               <button
                 type="button"
                 onClick={() => setTokenMode('MANUAL')}
-                style={tokenMode === 'MANUAL' ? primaryBtnStyle : secondaryBtnStyle}
+                style={tokenMode === 'MANUAL' ? primaryBtnStyle(false) : secondaryBtnStyle(false)}
               >
                 Pegar token
               </button>
               <button
                 type="button"
                 onClick={() => setTokenMode('LOGIN')}
-                style={tokenMode === 'LOGIN' ? primaryBtnStyle : secondaryBtnStyle}
+                style={tokenMode === 'LOGIN' ? primaryBtnStyle(false) : secondaryBtnStyle(false)}
               >
                 Iniciar sesión
               </button>
               <button
                 type="button"
                 onClick={() => setTokenMode('ISSUE')}
-                style={tokenMode === 'ISSUE' ? primaryBtnStyle : secondaryBtnStyle}
+                style={tokenMode === 'ISSUE' ? primaryBtnStyle(false) : secondaryBtnStyle(false)}
               >
                 Emitir API token
               </button>
@@ -1031,7 +1062,7 @@ export default function AdministrationView({
                   type="button"
                   onClick={handleRotateActiveToken}
                   disabled={tokenBusy}
-                  style={secondaryBtnStyle}
+                  style={secondaryBtnStyle(tokenBusy)}
                 >
                   Rotar token activo
                 </button>
@@ -1051,7 +1082,7 @@ export default function AdministrationView({
                   aria-label="Token de acceso"
                   style={{ ...inputStyle, flex: '1 1 260px' }}
                 />
-                <button type="submit" disabled={tokenBusy} style={primaryBtnStyle}>
+                <button type="submit" disabled={tokenBusy} style={primaryBtnStyle(tokenBusy)}>
                   {tokenBusy ? 'Aplicando...' : 'Aplicar token'}
                 </button>
               </form>
@@ -1078,7 +1109,7 @@ export default function AdministrationView({
                   aria-label="Contraseña"
                   style={{ ...inputStyle, flex: '1 1 180px' }}
                 />
-                <button type="submit" disabled={tokenBusy} style={primaryBtnStyle}>
+                <button type="submit" disabled={tokenBusy} style={primaryBtnStyle(tokenBusy)}>
                   {tokenBusy ? 'Autenticando...' : 'Entrar'}
                 </button>
               </form>
@@ -1106,7 +1137,7 @@ export default function AdministrationView({
                   aria-label="Días de validez"
                   style={{ ...inputStyle, width: '90px' }}
                 />
-                <button type="submit" disabled={tokenBusy} style={primaryBtnStyle}>
+                <button type="submit" disabled={tokenBusy} style={primaryBtnStyle(tokenBusy)}>
                   {tokenBusy ? 'Emitiendo...' : 'Emitir token'}
                 </button>
               </form>
@@ -1115,17 +1146,18 @@ export default function AdministrationView({
             {issuedTokenOnce && (
               <div
                 style={{
-                  padding: '10px',
-                  borderRadius: '6px',
-                  background: ADMIN_PALETTE.mutedBg,
-                  border: `1px solid ${ADMIN_PALETTE.border}`,
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  background: UI_THEME.amberBg,
+                  border: '1px solid #FCD34D',
+                  color: UI_THEME.amber,
                   fontSize: '0.73rem'
                 }}
               >
                 <strong>Token emitido (cópialo ahora, solo se muestra una vez):</strong>
                 <div
                   className="saare-mono"
-                  style={{ marginTop: '4px', wordBreak: 'break-all', userSelect: 'all' }}
+                  style={{ marginTop: '4px', wordBreak: 'break-all', userSelect: 'all', color: UI_THEME.textPrimary }}
                 >
                   {issuedTokenOnce}
                 </div>
@@ -1145,10 +1177,10 @@ export default function AdministrationView({
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         gap: '8px',
-                        padding: '6px 10px',
-                        borderRadius: '6px',
-                        background: ADMIN_PALETTE.cardBg,
-                        border: `1px solid ${ADMIN_PALETTE.border}`,
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        background: UI_THEME.cardBg,
+                        border: `1px solid ${UI_THEME.border}`,
                         fontSize: '0.72rem'
                       }}
                     >
@@ -1160,7 +1192,7 @@ export default function AdministrationView({
                           type="button"
                           onClick={() => handleRevokeListedToken(tkId)}
                           disabled={tokenBusy}
-                          style={secondaryBtnStyle}
+                          style={secondaryBtnStyle(tokenBusy)}
                         >
                           Revocar
                         </button>

@@ -8,26 +8,30 @@ import {
   EXECUTION_STATUS
 } from '../../domain/contracts';
 
-const GOV_PALETTE = {
-  cardBg: '#F6F6F5',
-  insetBg: '#FFFFFF',
-  mutedBg: '#E4E2DC',
-  primaryBtnBg: '#4A5258',
-  primaryBtnText: '#F6F6F5',
+const UI_THEME = {
+  pageBg: '#F3F4F6',
+  cardBg: '#FFFFFF',
+  softBg: '#F8FAFC',
+  mutedBarBg: '#E5E7EB',
+  border: '#E2E8F0',
+  borderStrong: '#CBD5E1',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#64748B',
+  primaryBtnBg: '#334155',
+  primaryBtnText: '#FFFFFF',
   secondaryBtnBg: '#FFFFFF',
-  secondaryBtnText: '#1A1D20',
-  textPrimary: '#1A1D20',
-  textSecondary: '#4A5258',
-  textMuted: '#5C646B',
-  border: '#B5B7B9',
-  charcoal: '#1A1D20',
-  slate: '#4A5258',
-  allowBg: '#E3ECE7',
-  allowText: '#1B4332',
-  allowBorder: '#749C88',
-  denyBg: '#F3E4E2',
-  denyText: '#6B211B',
-  denyBorder: '#B87A74'
+  secondaryBtnText: '#1E293B',
+  teal: '#0F766E',
+  tealBg: '#CCFBF1',
+  green: '#15803D',
+  greenBg: '#DCFCE7',
+  blue: '#1D4ED8',
+  blueBg: '#DBEAFE',
+  amber: '#B45309',
+  amberBg: '#FEF3C7',
+  red: '#B91C1C',
+  redBg: '#FEE2E2'
 };
 
 const LEGAL_RESPONSIBILITY_CHAIN = [
@@ -43,7 +47,15 @@ const LEGAL_PRECEDENTS_REFERENCE = [
   'MOFFATT_V_AIR_CANADA_2024'
 ];
 
-const DEFAULT_HITL_CHECKLIST = {
+const DEFAULT_HITL_CHECKLIST = [
+  { key: 'officialSourceVerified', label: 'Fuente oficial verificada', barColor: '#0F766E' },
+  { key: 'citationLiteralTextVerified', label: 'Cita y texto literal comprobados', barColor: '#2563EB' },
+  { key: 'jurisdictionValidityDateChecked', label: 'Jurisdicción y vigencia verificadas', barColor: '#16A34A' },
+  { key: 'confidentialDataProtected', label: 'Datos confidenciales protegidos', barColor: '#0284C7' },
+  { key: 'humanFinalSignOff', label: 'Firma / validación humana final', barColor: '#334155' }
+];
+
+const INITIAL_HITL_STATE = {
   officialSourceVerified: false,
   citationLiteralTextVerified: false,
   jurisdictionValidityDateChecked: false,
@@ -56,6 +68,8 @@ const CCN_STIC_863_BLOCKS = [
     id: 'CCN-1',
     title: '1. Filtrado y guardrails en tiempo de ejecución',
     codes: 'op.exp.2 · mp.s.2',
+    progress: 92,
+    color: '#0F766E',
     saareCoverage: 'PEP / interceptación ex-ante, políticas DLP y Fail-Closed en runtime',
     consultorTask: 'Revisar reglas de entrada/salida, PII y contención de acciones/agentes'
   },
@@ -63,6 +77,8 @@ const CCN_STIC_863_BLOCKS = [
     id: 'CCN-2',
     title: '2. Acceso, identidad y segregación',
     codes: 'op.acc.1–4 · op.ext.4',
+    progress: 88,
+    color: '#2563EB',
     saareCoverage: 'Aislamiento por tenant_id, roles/sesiones y control de conectores',
     consultorTask: 'Validar permisos en RAG/repositorios, segregación de funciones y flujos externos'
   },
@@ -70,6 +86,8 @@ const CCN_STIC_863_BLOCKS = [
     id: 'CCN-3',
     title: '3. Registro, trazabilidad, vigilancia y HITL/HOTL',
     codes: 'op.exp.8 · op.mon.1/3 · P1–P2',
+    progress: 85,
+    color: '#16A34A',
     saareCoverage: 'Trazas en bóveda D1, lotes Merkle, sellado RFC 3161 y actividad de sesión',
     consultorTask: 'Verificar cadena de custodia, alertas/anomalías y aprobaciones/controles humanos'
   },
@@ -77,6 +95,8 @@ const CCN_STIC_863_BLOCKS = [
     id: 'CCN-4',
     title: '4. Inventario, ciclo de vida, calidad/sesgos y continuidad',
     codes: 'op.exp.1/3/5/7 · mp.sw.1 · mp.info.6',
+    progress: 80,
+    color: '#0284C7',
     saareCoverage: 'Versionado/reglas por tenant, trazas de evaluación y respaldo/recuperación',
     consultorTask: 'Mantener catálogo de activos/modelos, pruebas adversarias/sesgos y planes de respaldo'
   },
@@ -84,6 +104,8 @@ const CCN_STIC_863_BLOCKS = [
     id: 'CCN-5',
     title: '5. Gobernanza, cumplimiento y alfabetización',
     codes: 'org.1–4 · mp.per.3–4 · mp.info.1',
+    progress: 86,
+    color: '#0F766E',
     saareCoverage: 'Asistente FRIA (Art. 27), SoA ISO/IEC 42001, matriz GRC y certificados',
     consultorTask: 'Documentar clasificación RIA, riesgos R01–R08, EIPD/Art. 27 y formación por rol'
   }
@@ -170,6 +192,63 @@ function unwrapResponseOrThrow(res, label) {
   return data;
 }
 
+function StatusPill({ text, tone = 'neutral' }) {
+  const paletteMap = {
+    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' },
+    teal: { bg: UI_THEME.tealBg, color: UI_THEME.teal, border: '#99F6E4' },
+    blue: { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' },
+    warning: { bg: UI_THEME.amberBg, color: UI_THEME.amber, border: '#FCD34D' },
+    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' },
+    neutral: { bg: '#F1F5F9', color: '#334155', border: '#CBD5E1' }
+  };
+  const colors = paletteMap[tone] || paletteMap.neutral;
+
+  return (
+    <span
+      className="saare-mono"
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '3px 10px',
+        borderRadius: '999px',
+        fontSize: '0.68rem',
+        fontWeight: '700',
+        background: colors.bg,
+        color: colors.color,
+        border: `1px solid ${colors.border}`,
+        whiteSpace: 'nowrap'
+      }}
+    >
+      {text}
+    </span>
+  );
+}
+
+function ProgressBar({ value = 0, color = '#0F766E' }) {
+  const safeValue = Math.max(0, Math.min(100, Number(value) || 0));
+  return (
+    <div
+      style={{
+        width: '100%',
+        height: '8px',
+        borderRadius: '999px',
+        background: UI_THEME.mutedBarBg,
+        overflow: 'hidden'
+      }}
+    >
+      <div
+        style={{
+          width: `${safeValue}%`,
+          height: '100%',
+          borderRadius: '999px',
+          background: color,
+          transition: 'width 0.25s ease'
+        }}
+      />
+    </div>
+  );
+}
+
 export default function GovernanceView({
   customRules = [],
   tenantRulesEnabled = true,
@@ -199,12 +278,12 @@ export default function GovernanceView({
   const fileTenantSlug = cleanTenant || 'CONTEXTO';
   const canManageRules = can(CONSOLE_ACTIONS.TOGGLE_TENANT_RULES);
 
-  const [hitlChecklist, setHitlChecklist] = useState(DEFAULT_HITL_CHECKLIST);
+  const [hitlChecklist, setHitlChecklist] = useState(INITIAL_HITL_STATE);
   const [hitlReviewer, setHitlReviewer] = useState(userEmail || '');
   const [hitlStatus, setHitlStatus] = useState('PENDING_HUMAN_VERIFICATION');
 
   useEffect(() => {
-    setHitlChecklist(DEFAULT_HITL_CHECKLIST);
+    setHitlChecklist(INITIAL_HITL_STATE);
     setHitlStatus('PENDING_HUMAN_VERIFICATION');
     setLastArtifact(null);
   }, [cleanTenant]);
@@ -218,9 +297,15 @@ export default function GovernanceView({
   const activeRuleForm = externalRuleForm || localRuleForm;
   const updateRuleForm = externalSetRuleForm || setLocalRuleForm;
 
-  const allChecksVerified = useMemo(() => {
-    return Object.values(hitlChecklist).every(Boolean);
+  const completedChecksCount = useMemo(() => {
+    return Object.values(hitlChecklist).filter(Boolean).length;
   }, [hitlChecklist]);
+
+  const hitlCompletionPercent = useMemo(() => {
+    return Math.round((completedChecksCount / DEFAULT_HITL_CHECKLIST.length) * 100);
+  }, [completedChecksCount]);
+
+  const allChecksVerified = completedChecksCount === DEFAULT_HITL_CHECKLIST.length;
 
   const legalGovernanceSnapshot = useMemo(() => {
     return {
@@ -497,120 +582,160 @@ export default function GovernanceView({
     setFeedback('Guarda de reglas no configurada en este entorno.', 'info');
   };
 
-  const bannerColor =
+  const bannerStyle =
     statusTone === 'error'
-      ? GOV_PALETTE.denyText
+      ? { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' }
       : statusTone === 'success'
-        ? GOV_PALETTE.allowText
-        : GOV_PALETTE.textPrimary;
-  const bannerBg =
-    statusTone === 'error'
-      ? GOV_PALETTE.denyBg
-      : statusTone === 'success'
-        ? GOV_PALETTE.allowBg
-        : GOV_PALETTE.cardBg;
-  const bannerBorder =
-    statusTone === 'error'
-      ? GOV_PALETTE.denyBorder
-      : statusTone === 'success'
-        ? GOV_PALETTE.allowBorder
-        : GOV_PALETTE.slate;
+        ? { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' }
+        : { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' };
 
   const rulesList = Array.isArray(customRules) ? customRules : [];
 
   const cardStyle = {
-    background: GOV_PALETTE.cardBg,
-    border: `1px solid ${GOV_PALETTE.border}`,
-    borderRadius: '10px',
-    padding: '14px 16px',
+    background: UI_THEME.cardBg,
+    border: `1px solid ${UI_THEME.border}`,
+    borderRadius: '12px',
+    padding: '16px 18px',
+    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
     display: 'flex',
     flexDirection: 'column',
-    gap: '8px',
+    gap: '10px',
     minWidth: 0
   };
 
-  const labelStyle = {
-    fontSize: '10px',
-    fontWeight: '800',
-    color: GOV_PALETTE.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: '0.06em'
+  const sectionTitleStyle = {
+    fontSize: '0.92rem',
+    fontWeight: '700',
+    color: UI_THEME.textPrimary,
+    margin: 0
   };
+
+  const kpiLabelStyle = {
+    fontSize: '0.68rem',
+    fontWeight: '700',
+    color: UI_THEME.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: '0.05em'
+  };
+
+  const primaryBtnStyle = (disabled = false) => ({
+    padding: '7px 13px',
+    borderRadius: '8px',
+    border: `1px solid ${UI_THEME.primaryBtnBg}`,
+    background: UI_THEME.primaryBtnBg,
+    color: UI_THEME.primaryBtnText,
+    fontSize: '0.74rem',
+    fontWeight: '600',
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    opacity: disabled ? 0.5 : 1
+  });
+
+  const secondaryBtnStyle = (disabled = false) => ({
+    padding: '7px 13px',
+    borderRadius: '8px',
+    border: `1px solid ${UI_THEME.borderStrong}`,
+    background: UI_THEME.secondaryBtnBg,
+    color: UI_THEME.secondaryBtnText,
+    fontSize: '0.74rem',
+    fontWeight: '600',
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    opacity: disabled ? 0.5 : 1
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
+      {/* Fila superior de KPIs con barras de progreso */}
       <section
         aria-label="Indicadores de políticas y gobernanza"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
           gap: '12px'
         }}
       >
         <div style={cardStyle}>
-          <span style={labelStyle}>Reglas DLP · CCN-1 (op.exp.2)</span>
-          <strong
-            className="saare-mono"
-            style={{
-              fontSize: '1.2rem',
-              color: tenantRulesEnabled ? GOV_PALETTE.allowText : GOV_PALETTE.textSecondary,
-              fontVariantNumeric: 'tabular-nums'
-            }}
-          >
-            {tenantRulesEnabled ? 'ACTIVAS' : 'INACTIVAS'}
-          </strong>
-          <span style={{ fontSize: '0.72rem', color: GOV_PALETTE.textSecondary }}>
-            Reglas personalizadas: {rulesList.length}
-          </span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={kpiLabelStyle}>Reglas DLP · CCN-1</span>
+            <StatusPill
+              text={tenantRulesEnabled ? 'ACTIVAS' : 'INACTIVAS'}
+              tone={tenantRulesEnabled ? 'success' : 'neutral'}
+            />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+            <strong
+              className="saare-mono"
+              style={{ fontSize: '1.3rem', color: UI_THEME.textPrimary, fontVariantNumeric: 'tabular-nums' }}
+            >
+              {rulesList.length}
+            </strong>
+            <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
+              Reglas personalizadas
+            </span>
+          </div>
+          <ProgressBar
+            value={tenantRulesEnabled ? Math.min(100, 60 + rulesList.length * 10) : 15}
+            color={tenantRulesEnabled ? '#0F766E' : '#94A3B8'}
+          />
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Control humano (HITL)</span>
-          <strong
-            className="saare-mono"
-            style={{
-              fontSize: '0.95rem',
-              color: hitlStatus === 'HUMAN_VERIFIED' ? GOV_PALETTE.allowText : GOV_PALETTE.denyText
-            }}
-          >
-            {hitlStatus}
-          </strong>
-          <span style={{ fontSize: '0.72rem', color: GOV_PALETTE.textSecondary }}>
-            IA no es sujeto responsable · Tenant: {tenantLabel}
-          </span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={kpiLabelStyle}>Control Humano (HITL)</span>
+            <StatusPill
+              text={hitlStatus === 'HUMAN_VERIFIED' ? 'VERIFICADO' : 'PENDIENTE'}
+              tone={hitlStatus === 'HUMAN_VERIFIED' ? 'success' : 'warning'}
+            />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+            <strong
+              className="saare-mono"
+              style={{ fontSize: '1.3rem', color: UI_THEME.textPrimary, fontVariantNumeric: 'tabular-nums' }}
+            >
+              {completedChecksCount} / {DEFAULT_HITL_CHECKLIST.length}
+            </strong>
+            <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
+              {hitlCompletionPercent}% completado
+            </span>
+          </div>
+          <ProgressBar
+            value={hitlCompletionPercent}
+            color={hitlStatus === 'HUMAN_VERIFIED' ? '#16A34A' : '#2563EB'}
+          />
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Contexto normativo</span>
-          <strong
-            className="saare-mono"
-            style={{ fontSize: '0.9rem', color: GOV_PALETTE.textPrimary }}
-          >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={kpiLabelStyle}>Marco Normativo</span>
+            <StatusPill text={tenantLabel} tone="blue" />
+          </div>
+          <strong style={{ fontSize: '0.96rem', color: UI_THEME.textPrimary }}>
             ISO/IEC 42001 · CCN-STIC 863
           </strong>
-          <span style={{ fontSize: '0.72rem', color: GOV_PALETTE.textSecondary }}>
-            Tenant: {tenantLabel}
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
+            IA no es sujeto responsable por sí sola
           </span>
+          <ProgressBar value={88} color="#2563EB" />
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Artefactos GRC</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={kpiLabelStyle}>Expedientes GRC</span>
+            <StatusPill text={`${GOVERNANCE_ITEMS.length} DISPONIBLES`} tone="teal" />
+          </div>
           <strong
             className="saare-mono"
-            style={{
-              fontSize: '1.2rem',
-              color: GOV_PALETTE.textPrimary,
-              fontVariantNumeric: 'tabular-nums'
-            }}
+            style={{ fontSize: '1.3rem', color: UI_THEME.textPrimary, fontVariantNumeric: 'tabular-nums' }}
           >
             {GOVERNANCE_ITEMS.length}
           </strong>
-          <span style={{ fontSize: '0.72rem', color: GOV_PALETTE.textSecondary }}>
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             {docCounts.draft} borrador · {docCounts.reviewed} revisado · {docCounts.approved} aprobado
           </span>
+          <ProgressBar value={75} color="#0F766E" />
         </div>
       </section>
 
+      {/* Cadena de responsabilidad jurídica y checklist HITL */}
       <section aria-label="Cadena de responsabilidad jurídica y control HITL" style={cardStyle}>
         <div
           style={{
@@ -621,136 +746,60 @@ export default function GovernanceView({
             flexWrap: 'wrap'
           }}
         >
-          <span style={labelStyle}>Cadena de responsabilidad jurídica, precedentes y control HITL</span>
-          <span className="saare-mono" style={{ fontSize: '0.68rem', color: GOV_PALETTE.textMuted }}>
+          <div>
+            <h3 style={sectionTitleStyle}>Cadena de Responsabilidad Jurídica y Control HITL</h3>
+            <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: UI_THEME.textSecondary }}>
+              La IA genera propuestas y no es sujeto responsable por sí sola; la validación en fuente
+              oficial, literalidad, vigencia y firma final corresponden al responsable humano del{' '}
+              <em>tenant</em> ({LEGAL_RESPONSIBILITY_CHAIN.join(' -> ')}).
+            </p>
+          </div>
+          <span className="saare-mono" style={{ fontSize: '0.68rem', color: UI_THEME.textMuted }}>
             Precedentes: {LEGAL_PRECEDENTS_REFERENCE.join(' · ')}
           </span>
         </div>
 
-        <p style={{ margin: 0, fontSize: '0.74rem', color: GOV_PALETTE.textSecondary, lineHeight: 1.45 }}>
-          <strong style={{ color: GOV_PALETTE.textPrimary }}>Principio vinculante:</strong> la IA propone
-          borradores o análisis y <strong>no es sujeto responsable por sí sola</strong>; la verificación en
-          fuente oficial, literalidad, vigencia/jurisdicción y firma final recaen en la cadena de
-          responsabilidad del <em>tenant</em> ({LEGAL_RESPONSIBILITY_CHAIN.join(' -> ')}).
-        </p>
-
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-            gap: '8px'
+            gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))',
+            gap: '10px'
           }}
         >
-          <label
-            style={{
-              background: GOV_PALETTE.insetBg,
-              border: `1px solid ${GOV_PALETTE.border}`,
-              borderRadius: '6px',
-              padding: '8px 10px',
-              fontSize: '0.72rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              cursor: 'pointer'
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={hitlChecklist.officialSourceVerified}
-              onChange={() => toggleHitlCheck('officialSourceVerified')}
-            />
-            <span>Fuente oficial verificada</span>
-          </label>
-
-          <label
-            style={{
-              background: GOV_PALETTE.insetBg,
-              border: `1px solid ${GOV_PALETTE.border}`,
-              borderRadius: '6px',
-              padding: '8px 10px',
-              fontSize: '0.72rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              cursor: 'pointer'
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={hitlChecklist.citationLiteralTextVerified}
-              onChange={() => toggleHitlCheck('citationLiteralTextVerified')}
-            />
-            <span>Cita y texto literal comprobados</span>
-          </label>
-
-          <label
-            style={{
-              background: GOV_PALETTE.insetBg,
-              border: `1px solid ${GOV_PALETTE.border}`,
-              borderRadius: '6px',
-              padding: '8px 10px',
-              fontSize: '0.72rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              cursor: 'pointer'
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={hitlChecklist.jurisdictionValidityDateChecked}
-              onChange={() => toggleHitlCheck('jurisdictionValidityDateChecked')}
-            />
-            <span>Jurisdicción y vigencia verificadas</span>
-          </label>
-
-          <label
-            style={{
-              background: GOV_PALETTE.insetBg,
-              border: `1px solid ${GOV_PALETTE.border}`,
-              borderRadius: '6px',
-              padding: '8px 10px',
-              fontSize: '0.72rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              cursor: 'pointer'
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={hitlChecklist.confidentialDataProtected}
-              onChange={() => toggleHitlCheck('confidentialDataProtected')}
-            />
-            <span>Datos confidenciales protegidos</span>
-          </label>
-
-          <label
-            style={{
-              background: GOV_PALETTE.insetBg,
-              border: `1px solid ${GOV_PALETTE.border}`,
-              borderRadius: '6px',
-              padding: '8px 10px',
-              fontSize: '0.72rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              cursor: 'pointer'
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={hitlChecklist.humanFinalSignOff}
-              onChange={() => toggleHitlCheck('humanFinalSignOff')}
-            />
-            <span>Firma / validación humana final</span>
-          </label>
+          {DEFAULT_HITL_CHECKLIST.map((item) => {
+            const checked = Boolean(hitlChecklist[item.key]);
+            return (
+              <label
+                key={item.key}
+                style={{
+                  background: UI_THEME.softBg,
+                  border: `1px solid ${checked ? '#99F6E4' : UI_THEME.border}`,
+                  borderRadius: '10px',
+                  padding: '10px 12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.76rem', fontWeight: '600', color: UI_THEME.textPrimary }}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleHitlCheck(item.key)}
+                  />
+                  <span>{item.label}</span>
+                </div>
+                <ProgressBar value={checked ? 100 : 15} color={item.barColor} />
+              </label>
+            );
+          })}
         </div>
 
         <div
           style={{
             display: 'flex',
-            gap: '8px',
+            gap: '10px',
             flexWrap: 'wrap',
             alignItems: 'center',
             marginTop: '4px'
@@ -763,28 +812,19 @@ export default function GovernanceView({
             placeholder="Responsable humano (ej. letrado@despacho.es)"
             aria-label="Responsable humano que valida el control HITL"
             style={{
-              flex: '1 1 220px',
-              padding: '7px 10px',
-              borderRadius: '6px',
-              border: `1px solid ${GOV_PALETTE.border}`,
-              background: GOV_PALETTE.insetBg,
-              color: GOV_PALETTE.textPrimary,
-              fontSize: '0.75rem'
+              flex: '1 1 240px',
+              padding: '8px 12px',
+              borderRadius: '8px',
+              border: `1px solid ${UI_THEME.borderStrong}`,
+              background: UI_THEME.cardBg,
+              color: UI_THEME.textPrimary,
+              fontSize: '0.76rem'
             }}
           />
           <button
             type="button"
             onClick={handleConfirmHumanVerification}
-            style={{
-              padding: '7px 12px',
-              borderRadius: '6px',
-              border: `1px solid ${GOV_PALETTE.charcoal}`,
-              background: GOV_PALETTE.primaryBtnBg,
-              color: GOV_PALETTE.primaryBtnText,
-              fontSize: '0.72rem',
-              fontWeight: '700',
-              cursor: 'pointer'
-            }}
+            style={primaryBtnStyle(false)}
           >
             Validar control HITL
           </button>
@@ -795,12 +835,12 @@ export default function GovernanceView({
         <div
           role="status"
           style={{
-            padding: '10px 14px',
-            borderRadius: '8px',
-            border: `1px solid ${bannerBorder}`,
-            background: bannerBg,
-            color: bannerColor,
-            fontSize: '0.76rem',
+            padding: '11px 15px',
+            borderRadius: '10px',
+            border: `1px solid ${bannerStyle.border}`,
+            background: bannerStyle.bg,
+            color: bannerStyle.color,
+            fontSize: '0.78rem',
             fontWeight: '600'
           }}
         >
@@ -810,47 +850,50 @@ export default function GovernanceView({
 
       {lastArtifact && (
         <section aria-label="Último artefacto exportado" style={cardStyle}>
-          <span style={labelStyle}>Último artefacto generado</span>
-          <div style={{ fontSize: '0.78rem', color: GOV_PALETTE.textPrimary, fontWeight: '700' }}>
-            {lastArtifact.title}{' '}
-            <span className="saare-mono" style={{ fontWeight: '500', color: GOV_PALETTE.textSecondary }}>
-              ({lastArtifact.filename})
-            </span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div>
+              <span style={kpiLabelStyle}>Último artefacto generado</span>
+              <div style={{ fontSize: '0.84rem', color: UI_THEME.textPrimary, fontWeight: '700', marginTop: '2px' }}>
+                {lastArtifact.title}{' '}
+                <span className="saare-mono" style={{ fontWeight: '500', color: UI_THEME.textSecondary }}>
+                  ({lastArtifact.filename})
+                </span>
+              </div>
+            </div>
+            <StatusPill
+              text={`${lastArtifact.documentState} · ${lastArtifact.hitlStatus}`}
+              tone={lastArtifact.hitlStatus === 'HUMAN_VERIFIED' ? 'success' : 'warning'}
+            />
           </div>
-          <div className="saare-mono" style={{ fontSize: '0.7rem', color: GOV_PALETTE.textSecondary }}>
-            Estado: {lastArtifact.documentState} · HITL: {lastArtifact.hitlStatus} ·{' '}
-            {lastArtifact.generatedAt}
+          <div className="saare-mono" style={{ fontSize: '0.7rem', color: UI_THEME.textMuted }}>
+            Generado: {lastArtifact.generatedAt}
           </div>
         </section>
       )}
 
+      {/* Reglas DLP y políticas de tenant */}
       <section aria-label="Gestión de reglas DLP del tenant" style={cardStyle}>
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            gap: '8px',
+            gap: '10px',
             flexWrap: 'wrap'
           }}
         >
-          <span style={labelStyle}>Reglas DLP y políticas de tenant ({tenantLabel})</span>
+          <div>
+            <h3 style={sectionTitleStyle}>Reglas DLP y Políticas de Tenant ({tenantLabel})</h3>
+            <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: UI_THEME.textSecondary }}>
+              Filtrado ex-ante en tiempo de ejecución y reglas personalizadas del tenant.
+            </p>
+          </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               type="button"
               disabled={!canManageRules || isRulesLoading}
               onClick={() => onToggleTenantRules && onToggleTenantRules(!tenantRulesEnabled)}
-              style={{
-                padding: '6px 11px',
-                borderRadius: '6px',
-                border: `1px solid ${GOV_PALETTE.border}`,
-                background: GOV_PALETTE.secondaryBtnBg,
-                color: GOV_PALETTE.secondaryBtnText,
-                fontSize: '0.72rem',
-                fontWeight: '700',
-                cursor: !canManageRules || isRulesLoading ? 'not-allowed' : 'pointer',
-                opacity: !canManageRules || isRulesLoading ? 0.55 : 1
-              }}
+              style={secondaryBtnStyle(!canManageRules || isRulesLoading)}
             >
               {tenantRulesEnabled ? 'Desactivar reglas' : 'Activar reglas'}
             </button>
@@ -859,17 +902,7 @@ export default function GovernanceView({
                 type="button"
                 disabled={!canManageRules || isRulesLoading}
                 onClick={onApplyIso42001}
-                style={{
-                  padding: '6px 11px',
-                  borderRadius: '6px',
-                  border: `1px solid ${GOV_PALETTE.charcoal}`,
-                  background: GOV_PALETTE.primaryBtnBg,
-                  color: GOV_PALETTE.primaryBtnText,
-                  fontSize: '0.72rem',
-                  fontWeight: '700',
-                  cursor: !canManageRules || isRulesLoading ? 'not-allowed' : 'pointer',
-                  opacity: !canManageRules || isRulesLoading ? 0.55 : 1
-                }}
+                style={primaryBtnStyle(!canManageRules || isRulesLoading)}
               >
                 Aplicar base ISO 42001
               </button>
@@ -890,13 +923,13 @@ export default function GovernanceView({
             placeholder="Nombre de la regla"
             aria-label="Nombre de la regla DLP"
             style={{
-              flex: '1 1 180px',
-              padding: '7px 10px',
-              borderRadius: '6px',
-              border: `1px solid ${GOV_PALETTE.border}`,
-              background: GOV_PALETTE.insetBg,
-              color: GOV_PALETTE.textPrimary,
-              fontSize: '0.75rem'
+              flex: '1 1 190px',
+              padding: '8px 12px',
+              borderRadius: '8px',
+              border: `1px solid ${UI_THEME.borderStrong}`,
+              background: UI_THEME.cardBg,
+              color: UI_THEME.textPrimary,
+              fontSize: '0.76rem'
             }}
           />
           <input
@@ -908,61 +941,51 @@ export default function GovernanceView({
             placeholder="Expresión regular (ej. \\b\\d{8}[A-Z]\\b)"
             aria-label="Expresión regular de la regla DLP"
             style={{
-              flex: '2 1 240px',
-              padding: '7px 10px',
-              borderRadius: '6px',
-              border: `1px solid ${GOV_PALETTE.border}`,
-              background: GOV_PALETTE.insetBg,
-              color: GOV_PALETTE.textPrimary,
-              fontSize: '0.75rem',
+              flex: '2 1 250px',
+              padding: '8px 12px',
+              borderRadius: '8px',
+              border: `1px solid ${UI_THEME.borderStrong}`,
+              background: UI_THEME.cardBg,
+              color: UI_THEME.textPrimary,
+              fontSize: '0.76rem',
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
             }}
           />
           <button
             type="submit"
             disabled={!canManageRules || isRulesLoading}
-            style={{
-              padding: '7px 12px',
-              borderRadius: '6px',
-              border: `1px solid ${GOV_PALETTE.charcoal}`,
-              background: GOV_PALETTE.primaryBtnBg,
-              color: GOV_PALETTE.primaryBtnText,
-              fontSize: '0.72rem',
-              fontWeight: '700',
-              cursor: !canManageRules || isRulesLoading ? 'not-allowed' : 'pointer',
-              opacity: !canManageRules || isRulesLoading ? 0.55 : 1
-            }}
+            style={primaryBtnStyle(!canManageRules || isRulesLoading)}
           >
             {isRulesLoading ? 'Guardando...' : 'Guardar regla'}
           </button>
         </form>
 
         {rulesList.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
             {rulesList.map((rule, idx) => {
               const ruleId = rule.id || `rule-${idx}`;
               return (
                 <div
                   key={ruleId}
                   style={{
-                    background: GOV_PALETTE.insetBg,
-                    border: `1px solid ${GOV_PALETTE.border}`,
-                    borderRadius: '6px',
-                    padding: '8px 10px',
+                    background: UI_THEME.softBg,
+                    border: `1px solid ${UI_THEME.border}`,
+                    borderRadius: '10px',
+                    padding: '10px 14px',
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
-                    gap: '8px',
+                    gap: '10px',
                     flexWrap: 'wrap'
                   }}
                 >
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: '0.75rem', fontWeight: '700', color: GOV_PALETTE.textPrimary }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
                       {rule.name || ruleId}
                     </div>
                     <div
                       className="saare-mono"
-                      style={{ fontSize: '0.7rem', color: GOV_PALETTE.textSecondary, wordBreak: 'break-all' }}
+                      style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary, wordBreak: 'break-all', marginTop: '2px' }}
                     >
                       {rule.pattern}
                     </div>
@@ -973,13 +996,13 @@ export default function GovernanceView({
                       disabled={!canManageRules || isRulesLoading}
                       onClick={() => onRemoveCustomRule(ruleId)}
                       style={{
-                        padding: '5px 9px',
-                        borderRadius: '5px',
-                        border: `1px solid ${GOV_PALETTE.denyBorder}`,
-                        background: GOV_PALETTE.denyBg,
-                        color: GOV_PALETTE.denyText,
-                        fontSize: '0.68rem',
-                        fontWeight: '700',
+                        padding: '6px 11px',
+                        borderRadius: '8px',
+                        border: '1px solid #FCA5A5',
+                        background: UI_THEME.redBg,
+                        color: UI_THEME.red,
+                        fontSize: '0.72rem',
+                        fontWeight: '600',
                         cursor: !canManageRules || isRulesLoading ? 'not-allowed' : 'pointer'
                       }}
                     >
@@ -993,6 +1016,7 @@ export default function GovernanceView({
         )}
       </section>
 
+      {/* Expedientes y exportación de gobernanza */}
       <section aria-label="Artefactos y expedientes de gobernanza" style={cardStyle}>
         <div
           style={{
@@ -1003,41 +1027,15 @@ export default function GovernanceView({
             flexWrap: 'wrap'
           }}
         >
-          <span style={labelStyle}>Expedientes y exportación de gobernanza</span>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <h3 style={sectionTitleStyle}>Expedientes y Exportación de Gobernanza</h3>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             {typeof onOpenFriaModal === 'function' && (
-              <button
-                type="button"
-                onClick={onOpenFriaModal}
-                style={{
-                  padding: '6px 11px',
-                  borderRadius: '6px',
-                  border: `1px solid ${GOV_PALETTE.border}`,
-                  background: GOV_PALETTE.secondaryBtnBg,
-                  color: GOV_PALETTE.secondaryBtnText,
-                  fontSize: '0.72rem',
-                  fontWeight: '700',
-                  cursor: 'pointer'
-                }}
-              >
+              <button type="button" onClick={onOpenFriaModal} style={secondaryBtnStyle(false)}>
                 Abrir asistente FRIA
               </button>
             )}
             {typeof onOpenSubsidiesHub === 'function' && (
-              <button
-                type="button"
-                onClick={onOpenSubsidiesHub}
-                style={{
-                  padding: '6px 11px',
-                  borderRadius: '6px',
-                  border: `1px solid ${GOV_PALETTE.border}`,
-                  background: GOV_PALETTE.secondaryBtnBg,
-                  color: GOV_PALETTE.secondaryBtnText,
-                  fontSize: '0.72rem',
-                  fontWeight: '700',
-                  cursor: 'pointer'
-                }}
-              >
+              <button type="button" onClick={onOpenSubsidiesHub} style={secondaryBtnStyle(false)}>
                 Hub de subvenciones
               </button>
             )}
@@ -1048,35 +1046,45 @@ export default function GovernanceView({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-            gap: '10px'
+            gridTemplateColumns: 'repeat(auto-fit, minmax(245px, 1fr))',
+            gap: '12px'
           }}
         >
           {GOVERNANCE_ITEMS.map((item) => {
             const allowed = item.permission ? can(item.permission) : true;
             const isBusy = busyKey === item.key;
+            const stateTone =
+              item.documentState === DOCUMENT_LIFECYCLE.APPROVED
+                ? 'success'
+                : item.documentState === DOCUMENT_LIFECYCLE.REVIEWED
+                  ? 'blue'
+                  : 'warning';
+
             return (
               <div
                 key={item.key}
                 style={{
-                  background: GOV_PALETTE.insetBg,
-                  border: `1px solid ${GOV_PALETTE.border}`,
-                  borderRadius: '8px',
-                  padding: '12px',
+                  background: UI_THEME.softBg,
+                  border: `1px solid ${UI_THEME.border}`,
+                  borderRadius: '10px',
+                  padding: '14px',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  gap: '10px'
+                  gap: '12px'
                 }}
               >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <span className="saare-mono" style={{ fontSize: '0.66rem', color: GOV_PALETTE.textMuted }}>
-                    {item.ccnTag} · {item.documentState}
-                  </span>
-                  <h4 style={{ margin: 0, fontSize: '0.82rem', fontWeight: '700', color: GOV_PALETTE.textPrimary }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                    <span className="saare-mono" style={{ fontSize: '0.66rem', color: UI_THEME.textMuted }}>
+                      {item.ccnTag}
+                    </span>
+                    <StatusPill text={item.documentState} tone={stateTone} />
+                  </div>
+                  <h4 style={{ margin: 0, fontSize: '0.84rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
                     {item.title}
                   </h4>
-                  <p style={{ margin: 0, fontSize: '0.72rem', color: GOV_PALETTE.textSecondary, lineHeight: 1.4 }}>
+                  <p style={{ margin: 0, fontSize: '0.74rem', color: UI_THEME.textSecondary, lineHeight: 1.45 }}>
                     {item.description}
                   </p>
                 </div>
@@ -1085,17 +1093,7 @@ export default function GovernanceView({
                   type="button"
                   disabled={Boolean(busyKey) || !allowed}
                   onClick={() => executeGovernanceItem(item)}
-                  style={{
-                    padding: '7px 11px',
-                    borderRadius: '6px',
-                    border: `1px solid ${GOV_PALETTE.charcoal}`,
-                    background: GOV_PALETTE.primaryBtnBg,
-                    color: GOV_PALETTE.primaryBtnText,
-                    fontSize: '0.72rem',
-                    fontWeight: '700',
-                    cursor: Boolean(busyKey) || !allowed ? 'not-allowed' : 'pointer',
-                    opacity: Boolean(busyKey) || !allowed ? 0.5 : 1
-                  }}
+                  style={primaryBtnStyle(Boolean(busyKey) || !allowed)}
                 >
                   {isBusy ? 'Exportando...' : 'Generar y exportar'}
                 </button>
@@ -1107,40 +1105,50 @@ export default function GovernanceView({
 
       {ConsultantPortfolioSlot}
 
+      {/* Referencia CCN-STIC 863 con barras de progreso */}
       <section aria-label="Marco de referencia CCN-STIC 863" style={cardStyle}>
-        <span style={labelStyle}>Referencia de controles CCN-STIC 863</span>
+        <h3 style={sectionTitleStyle}>Referencia de Controles CCN-STIC 863</h3>
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-            gap: '8px'
+            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+            gap: '12px'
           }}
         >
           {CCN_STIC_863_BLOCKS.map((block) => (
             <div
               key={block.id}
               style={{
-                background: GOV_PALETTE.insetBg,
-                border: `1px solid ${GOV_PALETTE.border}`,
-                borderRadius: '6px',
-                padding: '10px',
+                background: UI_THEME.softBg,
+                border: `1px solid ${UI_THEME.border}`,
+                borderRadius: '10px',
+                padding: '12px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '4px'
+                justifyContent: 'space-between',
+                gap: '8px'
               }}
             >
-              <strong style={{ fontSize: '0.74rem', color: GOV_PALETTE.textPrimary }}>
-                {block.title}
-              </strong>
-              <span className="saare-mono" style={{ fontSize: '0.66rem', color: GOV_PALETTE.textMuted }}>
-                {block.codes}
-              </span>
-              <span style={{ fontSize: '0.7rem', color: GOV_PALETTE.textSecondary }}>
-                {block.saareCoverage}
-              </span>
-              <span style={{ fontSize: '0.68rem', color: GOV_PALETTE.textMuted }}>
-                {block.consultorTask}
-              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                  <span className="saare-mono" style={{ fontSize: '0.68rem', color: UI_THEME.textMuted }}>
+                    {block.codes}
+                  </span>
+                  <span className="saare-mono" style={{ fontSize: '0.72rem', fontWeight: '700', color: block.color }}>
+                    {block.progress}%
+                  </span>
+                </div>
+                <strong style={{ fontSize: '0.8rem', color: UI_THEME.textPrimary }}>
+                  {block.title}
+                </strong>
+                <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary, lineHeight: 1.4 }}>
+                  {block.saareCoverage}
+                </span>
+                <span style={{ fontSize: '0.7rem', color: UI_THEME.textMuted, lineHeight: 1.35 }}>
+                  {block.consultorTask}
+                </span>
+              </div>
+              <ProgressBar value={block.progress} color={block.color} />
             </div>
           ))}
         </div>

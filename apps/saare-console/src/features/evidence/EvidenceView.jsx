@@ -4,26 +4,29 @@ import { useConsole, normalizeConsoleTenantId } from '../../context/ConsoleConte
 import { sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS } from '../../domain/contracts';
 
-const EVIDENCE_PALETTE = {
-  cardBg: '#F6F6F5',
-  insetBg: '#FFFFFF',
-  mutedBg: '#E4E2DC',
-  primaryBtnBg: '#1A1D20',
-  primaryBtnText: '#F6F6F5',
+const UI_THEME = {
+  cardBg: '#FFFFFF',
+  softBg: '#F8FAFC',
+  mutedBarBg: '#E2E8F0',
+  border: '#E2E8F0',
+  borderStrong: '#CBD5E1',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#64748B',
+  primaryBtnBg: '#334155',
+  primaryBtnText: '#FFFFFF',
   secondaryBtnBg: '#FFFFFF',
-  secondaryBtnText: '#1A1D20',
-  textPrimary: '#1A1D20',
-  textSecondary: '#4A5258',
-  textMuted: '#5C646B',
-  border: '#B5B7B9',
-  charcoal: '#1A1D20',
-  allowBg: '#E3ECE7',
-  allowText: '#1B4332',
-  allowBorder: '#749C88',
-  denyBg: '#F3E4E2',
-  denyText: '#6B211B',
-  denyBorder: '#B87A74',
-  neutralBadgeBg: '#ECEAE4'
+  secondaryBtnText: '#1E293B',
+  teal: '#0F766E',
+  tealBg: '#CCFBF1',
+  green: '#15803D',
+  greenBg: '#DCFCE7',
+  blue: '#1D4ED8',
+  blueBg: '#DBEAFE',
+  amber: '#B45309',
+  amberBg: '#FEF3C7',
+  red: '#B91C1C',
+  redBg: '#FEE2E2'
 };
 
 function cleanTenantValue(val) {
@@ -64,6 +67,63 @@ function extractEvidenceReason(ev) {
     (normalizeDecision(ev) === 'DENY'
       ? 'Bloqueo preventivo por regla o umbral de seguridad'
       : 'Evaluación conforme sin incidencia crítica')
+  );
+}
+
+function StatusPill({ text, tone = 'neutral' }) {
+  const paletteMap = {
+    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' },
+    teal: { bg: UI_THEME.tealBg, color: UI_THEME.teal, border: '#99F6E4' },
+    blue: { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' },
+    warning: { bg: UI_THEME.amberBg, color: UI_THEME.amber, border: '#FCD34D' },
+    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' },
+    neutral: { bg: '#F1F5F9', color: '#334155', border: '#CBD5E1' }
+  };
+  const colors = paletteMap[tone] || paletteMap.neutral;
+
+  return (
+    <span
+      className="saare-mono"
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '3px 9px',
+        borderRadius: '999px',
+        fontSize: '0.68rem',
+        fontWeight: '700',
+        background: colors.bg,
+        color: colors.color,
+        border: `1px solid ${colors.border}`,
+        whiteSpace: 'nowrap'
+      }}
+    >
+      {text}
+    </span>
+  );
+}
+
+function ProgressBar({ value = 0, color = '#0F766E' }) {
+  const safeValue = Math.max(0, Math.min(100, Number(value) || 0));
+  return (
+    <div
+      style={{
+        width: '100%',
+        height: '8px',
+        borderRadius: '999px',
+        background: UI_THEME.mutedBarBg,
+        overflow: 'hidden'
+      }}
+    >
+      <div
+        style={{
+          width: `${safeValue}%`,
+          height: '100%',
+          borderRadius: '999px',
+          background: color,
+          transition: 'width 0.25s ease'
+        }}
+      />
+    </div>
   );
 }
 
@@ -182,6 +242,9 @@ export default function EvidenceView({
   const hasBatch = Boolean(scopedBatch?.batchId || scopedBatch?.merkleRoot);
   const canSealBatch = Boolean(cleanTenant) && scopedEvidences.length > 0 && !isSealingBatch;
 
+  const verificationPct =
+    scopedEvidences.length > 0 ? Math.round((verifiedCount / scopedEvidences.length) * 100) : 0;
+
   const selectedEvidence = useMemo(
     () => filteredEvidences.find((ev) => ev.id === selectedId) || null,
     [filteredEvidences, selectedId]
@@ -225,10 +288,11 @@ export default function EvidenceView({
   };
 
   const cardStyle = {
-    background: EVIDENCE_PALETTE.cardBg,
-    border: `1px solid ${EVIDENCE_PALETTE.border}`,
-    borderRadius: '10px',
-    padding: '14px 16px',
+    background: UI_THEME.cardBg,
+    border: `1px solid ${UI_THEME.border}`,
+    borderRadius: '12px',
+    padding: '16px 18px',
+    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
     display: 'flex',
     flexDirection: 'column',
     gap: '10px',
@@ -236,24 +300,36 @@ export default function EvidenceView({
   };
 
   const labelStyle = {
-    fontSize: '10px',
-    fontWeight: '800',
-    color: EVIDENCE_PALETTE.textMuted,
+    fontSize: '0.68rem',
+    fontWeight: '700',
+    color: UI_THEME.textMuted,
     textTransform: 'uppercase',
-    letterSpacing: '0.06em'
+    letterSpacing: '0.05em'
   };
 
-  const secondaryBtnStyle = {
-    padding: '7px 12px',
-    borderRadius: '6px',
-    background: EVIDENCE_PALETTE.secondaryBtnBg,
-    color: EVIDENCE_PALETTE.secondaryBtnText,
-    border: `1px solid ${EVIDENCE_PALETTE.border}`,
+  const primaryBtnStyle = (disabled = false) => ({
+    padding: '7px 13px',
+    borderRadius: '8px',
+    background: disabled ? UI_THEME.mutedBarBg : UI_THEME.primaryBtnBg,
+    color: disabled ? UI_THEME.textMuted : UI_THEME.primaryBtnText,
+    border: `1px solid ${disabled ? UI_THEME.border : UI_THEME.primaryBtnBg}`,
     fontSize: '0.73rem',
-    fontWeight: '700',
-    cursor: 'pointer',
+    fontWeight: '600',
+    cursor: disabled ? 'not-allowed' : 'pointer',
     whiteSpace: 'nowrap'
-  };
+  });
+
+  const secondaryBtnStyle = (disabled = false) => ({
+    padding: '7px 12px',
+    borderRadius: '8px',
+    background: UI_THEME.secondaryBtnBg,
+    color: disabled ? UI_THEME.textMuted : UI_THEME.secondaryBtnText,
+    border: `1px solid ${UI_THEME.borderStrong}`,
+    fontSize: '0.73rem',
+    fontWeight: '600',
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    whiteSpace: 'nowrap'
+  });
 
   const selectedHash = extractEvidenceHash(selectedEvidence);
   const selectedReason = extractEvidenceReason(selectedEvidence);
@@ -264,17 +340,20 @@ export default function EvidenceView({
         aria-label="Resumen de evidencias e integridad criptográfica"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
           gap: '12px'
         }}
       >
         <div style={cardStyle}>
-          <span style={labelStyle}>Evidencias registradas</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Evidencias registradas</span>
+            <StatusPill text={`${scopedEvidences.length} TOTAL`} tone="teal" />
+          </div>
           <strong
             className="saare-mono"
             style={{
-              fontSize: '1.15rem',
-              color: EVIDENCE_PALETTE.textPrimary,
+              fontSize: '1.3rem',
+              color: UI_THEME.textPrimary,
               fontVariantNumeric: 'tabular-nums'
             }}
           >
@@ -283,38 +362,49 @@ export default function EvidenceView({
           <span
             style={{
               fontSize: '0.72rem',
-              color: EVIDENCE_PALETTE.textSecondary,
+              color: UI_THEME.textSecondary,
               fontVariantNumeric: 'tabular-nums'
             }}
           >
             Permitidas: {allowedCount} · Denegadas: {deniedCount}
           </span>
+          <ProgressBar
+            value={scopedEvidences.length > 0 ? Math.round((allowedCount / scopedEvidences.length) * 100) : 0}
+            color="#0F766E"
+          />
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Verificaciones de integridad</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Verificaciones de integridad</span>
+            <StatusPill text={`${verificationPct}%`} tone={verificationPct === 100 && scopedEvidences.length > 0 ? 'success' : 'blue'} />
+          </div>
           <strong
             className="saare-mono"
             style={{
-              fontSize: '1.15rem',
-              color: EVIDENCE_PALETTE.textPrimary,
+              fontSize: '1.3rem',
+              color: UI_THEME.textPrimary,
               fontVariantNumeric: 'tabular-nums'
             }}
           >
             {verifiedCount} / {scopedEvidences.length}
           </strong>
-          <span style={{ fontSize: '0.72rem', color: EVIDENCE_PALETTE.textSecondary }}>
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             {verifiedCount === 0 && scopedEvidences.length > 0
               ? 'Sin verificaciones ejecutadas aún'
               : 'Pruebas verificadas en sesión'}
           </span>
+          <ProgressBar value={verificationPct} color="#2563EB" />
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Lote Merkle y TSA</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Lote Merkle y TSA</span>
+            <StatusPill text={hasBatch ? 'SELLADO' : 'SIN LOTE'} tone={hasBatch ? 'success' : 'warning'} />
+          </div>
           <strong
             className="saare-mono"
-            style={{ fontSize: '1.05rem', color: EVIDENCE_PALETTE.textPrimary }}
+            style={{ fontSize: '1rem', color: UI_THEME.textPrimary }}
           >
             {hasBatch ? scopedBatch.batchId : 'SIN_LOTE'}
           </strong>
@@ -322,7 +412,7 @@ export default function EvidenceView({
             className="saare-mono"
             style={{
               fontSize: '0.7rem',
-              color: EVIDENCE_PALETTE.textSecondary,
+              color: UI_THEME.textSecondary,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap'
@@ -332,37 +422,24 @@ export default function EvidenceView({
               ? `Raíz: ${scopedBatch.merkleRoot}`
               : 'Sin lote consolidado aún (pendiente de sellado)'}
           </span>
+          <ProgressBar value={hasBatch ? 100 : 20} color="#16A34A" />
         </div>
 
         <div style={cardStyle}>
-          <span style={labelStyle}>Sellado temporal TSA</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <span
-              className="saare-mono"
-              style={{
-                padding: '3px 8px',
-                borderRadius: '999px',
-                fontSize: '0.76rem',
-                fontWeight: '800',
-                background: scopedBatch?.timestampSeal?.status
-                  ? EVIDENCE_PALETTE.allowBg
-                  : EVIDENCE_PALETTE.neutralBadgeBg,
-                color: scopedBatch?.timestampSeal?.status
-                  ? EVIDENCE_PALETTE.allowText
-                  : EVIDENCE_PALETTE.textSecondary,
-                border: `1px solid ${
-                  scopedBatch?.timestampSeal?.status
-                    ? EVIDENCE_PALETTE.allowBorder
-                    : EVIDENCE_PALETTE.border
-                }`
-              }}
-            >
-              {scopedBatch?.timestampSeal?.status || scopedBatch?.assuranceLevel || 'PENDIENTE'}
-            </span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={labelStyle}>Sellado temporal TSA</span>
+            <StatusPill
+              text={scopedBatch?.timestampSeal?.status || scopedBatch?.assuranceLevel || 'PENDIENTE'}
+              tone={scopedBatch?.timestampSeal?.status ? 'success' : 'neutral'}
+            />
+          </div>
+          <strong style={{ fontSize: '0.92rem', color: UI_THEME.textPrimary }}>
+            RFC 3161 · {cleanTenant || 'Sin asignar'}
+          </strong>
+          <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
+            Cadena de custodia forense
           </span>
-          <span style={{ fontSize: '0.72rem', color: EVIDENCE_PALETTE.textSecondary }}>
-            Tenant: {cleanTenant || 'Sin asignar'}
-          </span>
+          <ProgressBar value={scopedBatch?.timestampSeal?.status ? 100 : 35} color="#0284C7" />
         </div>
       </section>
 
@@ -370,19 +447,17 @@ export default function EvidenceView({
         <div
           role="note"
           style={{
-            padding: '8px 12px',
-            borderRadius: '8px',
-            background: EVIDENCE_PALETTE.cardBg,
-            border: `1px solid ${EVIDENCE_PALETTE.border}`,
-            borderLeft: `3px solid ${EVIDENCE_PALETTE.primaryBtnBg}`,
-            fontSize: '0.73rem',
-            color: EVIDENCE_PALETTE.textSecondary,
-            lineHeight: 1.4
+            padding: '10px 14px',
+            borderRadius: '10px',
+            background: UI_THEME.blueBg,
+            border: '1px solid #93C5FD',
+            fontSize: '0.74rem',
+            color: UI_THEME.blue,
+            lineHeight: 1.45
           }}
         >
-          <strong style={{ color: EVIDENCE_PALETTE.textPrimary }}>Estado inicial normal:</strong>{' '}
-          {scopedEvidences.length} evidencia(s) en bóveda sin lote Merkle sellado ni pruebas de
-          inclusión verificadas todavía.
+          <strong>Estado inicial normal:</strong> {scopedEvidences.length} evidencia(s) en bóveda
+          sin lote Merkle sellado ni pruebas de inclusión verificadas todavía.
         </div>
       )}
 
@@ -396,7 +471,9 @@ export default function EvidenceView({
             flexWrap: 'wrap'
           }}
         >
-          <span style={labelStyle}>Bóveda de evidencias y pruebas de inclusión</span>
+          <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
+            Bóveda de Evidencias y Pruebas de Inclusión
+          </h3>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             {typeof onSyncVault === 'function' && (
@@ -405,11 +482,7 @@ export default function EvidenceView({
                 disabled={isFetchingVault || !cleanTenant}
                 onClick={() => onSyncVault(cleanTenant)}
                 style={{
-                  ...secondaryBtnStyle,
-                  background: !cleanTenant
-                    ? EVIDENCE_PALETTE.mutedBg
-                    : EVIDENCE_PALETTE.secondaryBtnBg,
-                  color: !cleanTenant ? EVIDENCE_PALETTE.textMuted : EVIDENCE_PALETTE.textPrimary,
+                  ...secondaryBtnStyle(isFetchingVault || !cleanTenant),
                   cursor: isFetchingVault ? 'wait' : !cleanTenant ? 'not-allowed' : 'pointer'
                 }}
               >
@@ -423,21 +496,8 @@ export default function EvidenceView({
                 disabled={!canSealBatch}
                 onClick={() => onSealForensicBatch(cleanTenant)}
                 style={{
-                  padding: '7px 14px',
-                  borderRadius: '6px',
-                  background: !canSealBatch
-                    ? EVIDENCE_PALETTE.mutedBg
-                    : EVIDENCE_PALETTE.primaryBtnBg,
-                  color: !canSealBatch
-                    ? EVIDENCE_PALETTE.textMuted
-                    : EVIDENCE_PALETTE.primaryBtnText,
-                  border: `1px solid ${
-                    !canSealBatch ? EVIDENCE_PALETTE.border : EVIDENCE_PALETTE.charcoal
-                  }`,
-                  fontSize: '0.73rem',
-                  fontWeight: '800',
-                  cursor: isSealingBatch ? 'wait' : !canSealBatch ? 'not-allowed' : 'pointer',
-                  whiteSpace: 'nowrap'
+                  ...primaryBtnStyle(!canSealBatch),
+                  cursor: isSealingBatch ? 'wait' : !canSealBatch ? 'not-allowed' : 'pointer'
                 }}
               >
                 {isSealingBatch ? 'Sellando lote...' : 'Sellar lote Merkle'}
@@ -445,13 +505,13 @@ export default function EvidenceView({
             )}
 
             {scopedBatch && typeof onDownloadForensicBatchBundle === 'function' && (
-              <button type="button" onClick={onDownloadForensicBatchBundle} style={secondaryBtnStyle}>
+              <button type="button" onClick={onDownloadForensicBatchBundle} style={secondaryBtnStyle(false)}>
                 Descargar lote JSON
               </button>
             )}
 
             {scopedBatch?.timestampSeal?.tsrBase64 && typeof onDownloadTsaToken === 'function' && (
-              <button type="button" onClick={onDownloadTsaToken} style={secondaryBtnStyle}>
+              <button type="button" onClick={onDownloadTsaToken} style={secondaryBtnStyle(false)}>
                 Descargar sello (.tsr)
               </button>
             )}
@@ -467,19 +527,13 @@ export default function EvidenceView({
                 type="button"
                 onClick={() => setDecisionFilter(mode)}
                 style={{
-                  padding: '5px 10px',
-                  borderRadius: '6px',
-                  background: active
-                    ? EVIDENCE_PALETTE.primaryBtnBg
-                    : EVIDENCE_PALETTE.secondaryBtnBg,
-                  color: active
-                    ? EVIDENCE_PALETTE.primaryBtnText
-                    : EVIDENCE_PALETTE.textSecondary,
-                  border: `1px solid ${
-                    active ? EVIDENCE_PALETTE.charcoal : EVIDENCE_PALETTE.border
-                  }`,
-                  fontSize: '0.71rem',
-                  fontWeight: '800',
+                  padding: '6px 11px',
+                  borderRadius: '8px',
+                  background: active ? UI_THEME.primaryBtnBg : UI_THEME.secondaryBtnBg,
+                  color: active ? UI_THEME.primaryBtnText : UI_THEME.secondaryBtnText,
+                  border: `1px solid ${active ? UI_THEME.primaryBtnBg : UI_THEME.borderStrong}`,
+                  fontSize: '0.72rem',
+                  fontWeight: '600',
                   cursor: 'pointer'
                 }}
               >
@@ -494,12 +548,12 @@ export default function EvidenceView({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Buscar por ID, categoría, veredicto o hash..."
             style={{
-              padding: '6px 10px',
-              borderRadius: '6px',
-              background: EVIDENCE_PALETTE.insetBg,
-              color: EVIDENCE_PALETTE.textPrimary,
-              border: `1px solid ${EVIDENCE_PALETTE.border}`,
-              fontSize: '0.74rem',
+              padding: '7px 12px',
+              borderRadius: '8px',
+              background: UI_THEME.cardBg,
+              color: UI_THEME.textPrimary,
+              border: `1px solid ${UI_THEME.borderStrong}`,
+              fontSize: '0.75rem',
               minWidth: '220px',
               flex: 1
             }}
@@ -507,7 +561,7 @@ export default function EvidenceView({
         </div>
 
         {filteredEvidences.length === 0 ? (
-          <div style={{ fontSize: '0.76rem', color: EVIDENCE_PALETTE.textSecondary, padding: '8px 0' }}>
+          <div style={{ fontSize: '0.76rem', color: UI_THEME.textSecondary, padding: '8px 0' }}>
             {!cleanTenant
               ? 'Selecciona un tenant activo para consultar las evidencias.'
               : 'No hay evidencias que coincidan con el filtro actual.'}
@@ -525,16 +579,16 @@ export default function EvidenceView({
               <thead>
                 <tr
                   style={{
-                    borderBottom: `1px solid ${EVIDENCE_PALETTE.border}`,
-                    color: EVIDENCE_PALETTE.textMuted
+                    borderBottom: `1px solid ${UI_THEME.borderStrong}`,
+                    color: UI_THEME.textMuted
                   }}
                 >
-                  <th style={{ padding: '8px 8px' }}>ID / Hora</th>
-                  <th style={{ padding: '8px 8px' }}>Decisión</th>
-                  <th style={{ padding: '8px 8px' }}>Categoría</th>
-                  <th style={{ padding: '8px 8px' }}>Carga / Resumen</th>
-                  <th style={{ padding: '8px 8px' }}>Inclusión</th>
-                  <th style={{ padding: '8px 8px', textAlign: 'right' }}>Acciones</th>
+                  <th style={{ padding: '8px 10px' }}>ID / Hora</th>
+                  <th style={{ padding: '8px 10px' }}>Decisión</th>
+                  <th style={{ padding: '8px 10px' }}>Categoría</th>
+                  <th style={{ padding: '8px 10px' }}>Carga / Resumen</th>
+                  <th style={{ padding: '8px 10px' }}>Inclusión</th>
+                  <th style={{ padding: '8px 10px', textAlign: 'right' }}>Acciones</th>
                 </tr>
               </thead>
               <tbody>
@@ -557,19 +611,16 @@ export default function EvidenceView({
                         }
                       }}
                       style={{
-                        borderBottom: `1px solid ${EVIDENCE_PALETTE.mutedBg}`,
-                        borderLeft: isSelected
-                          ? `3px solid ${EVIDENCE_PALETTE.charcoal}`
-                          : '3px solid transparent',
-                        background: isSelected ? EVIDENCE_PALETTE.insetBg : 'transparent',
+                        borderBottom: `1px solid ${UI_THEME.border}`,
+                        background: isSelected ? UI_THEME.softBg : 'transparent',
                         cursor: 'pointer'
                       }}
                     >
-                      <td style={{ padding: '8px 8px', whiteSpace: 'nowrap' }}>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>
                         <div
                           className="saare-mono"
                           style={{
-                            color: EVIDENCE_PALETTE.textPrimary,
+                            color: UI_THEME.textPrimary,
                             fontWeight: '700',
                             fontVariantNumeric: 'tabular-nums'
                           }}
@@ -579,7 +630,7 @@ export default function EvidenceView({
                         <div
                           style={{
                             fontSize: '0.68rem',
-                            color: EVIDENCE_PALETTE.textMuted,
+                            color: UI_THEME.textMuted,
                             fontVariantNumeric: 'tabular-nums'
                           }}
                         >
@@ -587,31 +638,14 @@ export default function EvidenceView({
                         </div>
                       </td>
 
-                      <td style={{ padding: '8px 8px', whiteSpace: 'nowrap' }}>
-                        <span
-                          className="saare-mono"
-                          style={{
-                            padding: '2px 7px',
-                            borderRadius: '999px',
-                            fontSize: '0.68rem',
-                            fontWeight: '800',
-                            background: isDeny
-                              ? EVIDENCE_PALETTE.denyBg
-                              : EVIDENCE_PALETTE.allowBg,
-                            color: isDeny ? EVIDENCE_PALETTE.denyText : EVIDENCE_PALETTE.allowText,
-                            border: `1px solid ${
-                              isDeny ? EVIDENCE_PALETTE.denyBorder : EVIDENCE_PALETTE.allowBorder
-                            }`
-                          }}
-                        >
-                          {decision || 'ALLOW'}
-                        </span>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>
+                        <StatusPill text={decision || 'ALLOW'} tone={isDeny ? 'danger' : 'success'} />
                       </td>
 
                       <td
                         style={{
-                          padding: '8px 8px',
-                          color: EVIDENCE_PALETTE.textSecondary,
+                          padding: '9px 10px',
+                          color: UI_THEME.textSecondary,
                           whiteSpace: 'nowrap'
                         }}
                       >
@@ -620,8 +654,8 @@ export default function EvidenceView({
 
                       <td
                         style={{
-                          padding: '8px 8px',
-                          color: EVIDENCE_PALETTE.textPrimary,
+                          padding: '9px 10px',
+                          color: UI_THEME.textPrimary,
                           maxWidth: '300px',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
@@ -631,31 +665,15 @@ export default function EvidenceView({
                         {ev.prompt || '—'}
                       </td>
 
-                      <td style={{ padding: '8px 8px', whiteSpace: 'nowrap' }}>
-                        <span
-                          className="saare-mono"
-                          style={{
-                            padding: '2px 7px',
-                            borderRadius: '999px',
-                            fontSize: '0.68rem',
-                            fontWeight: '700',
-                            background: isVerified
-                              ? EVIDENCE_PALETTE.allowBg
-                              : EVIDENCE_PALETTE.neutralBadgeBg,
-                            color: isVerified
-                              ? EVIDENCE_PALETTE.allowText
-                              : EVIDENCE_PALETTE.textSecondary,
-                            border: `1px solid ${
-                              isVerified ? EVIDENCE_PALETTE.allowBorder : EVIDENCE_PALETTE.border
-                            }`
-                          }}
-                        >
-                          {inclusionState || 'NO_VERIFICADA'}
-                        </span>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>
+                        <StatusPill
+                          text={inclusionState || 'NO_VERIFICADA'}
+                          tone={isVerified ? 'success' : 'neutral'}
+                        />
                       </td>
 
                       <td
-                        style={{ padding: '8px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}
+                        style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div style={{ display: 'inline-flex', gap: '6px' }}>
@@ -664,23 +682,7 @@ export default function EvidenceView({
                               type="button"
                               disabled={!canVerify || !hasBatch}
                               onClick={() => onVerifyEvidenceInclusion(ev)}
-                              style={{
-                                padding: '4px 8px',
-                                borderRadius: '5px',
-                                background: 'transparent',
-                                color:
-                                  canVerify && hasBatch
-                                    ? EVIDENCE_PALETTE.textPrimary
-                                    : EVIDENCE_PALETTE.textMuted,
-                                border: `1px solid ${
-                                  canVerify && hasBatch
-                                    ? EVIDENCE_PALETTE.border
-                                    : EVIDENCE_PALETTE.mutedBg
-                                }`,
-                                fontSize: '0.69rem',
-                                fontWeight: '700',
-                                cursor: canVerify && hasBatch ? 'pointer' : 'not-allowed'
-                              }}
+                              style={secondaryBtnStyle(!canVerify || !hasBatch)}
                             >
                               Verificar
                             </button>
@@ -690,16 +692,7 @@ export default function EvidenceView({
                             <button
                               type="button"
                               onClick={() => onOpenPdfReport(ev)}
-                              style={{
-                                padding: '4px 8px',
-                                borderRadius: '5px',
-                                background: 'transparent',
-                                color: EVIDENCE_PALETTE.textPrimary,
-                                border: `1px solid ${EVIDENCE_PALETTE.border}`,
-                                fontSize: '0.69rem',
-                                fontWeight: '700',
-                                cursor: 'pointer'
-                              }}
+                              style={secondaryBtnStyle(false)}
                             >
                               Informe
                             </button>
@@ -720,7 +713,7 @@ export default function EvidenceView({
           aria-label="Detalle de evidencia seleccionada"
           style={{
             ...cardStyle,
-            background: EVIDENCE_PALETTE.insetBg
+            background: UI_THEME.softBg
           }}
         >
           <div
@@ -741,7 +734,7 @@ export default function EvidenceView({
                 <button
                   type="button"
                   onClick={() => handleCopyHash(selectedHash)}
-                  style={secondaryBtnStyle}
+                  style={secondaryBtnStyle(false)}
                 >
                   {copiedHash ? 'Hash copiado' : 'Copiar hash'}
                 </button>
@@ -750,7 +743,7 @@ export default function EvidenceView({
               <button
                 type="button"
                 onClick={() => setShowRawJson((prev) => !prev)}
-                style={secondaryBtnStyle}
+                style={secondaryBtnStyle(false)}
               >
                 {showRawJson ? 'Ocultar JSON raw' : 'Ver JSON raw'}
               </button>
@@ -763,17 +756,17 @@ export default function EvidenceView({
               gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
               gap: '10px',
               fontSize: '0.73rem',
-              color: EVIDENCE_PALETTE.textSecondary
+              color: UI_THEME.textSecondary
             }}
           >
             <div>
-              <strong style={{ color: EVIDENCE_PALETTE.textPrimary }}>Veredicto:</strong>{' '}
+              <strong style={{ color: UI_THEME.textPrimary }}>Veredicto:</strong>{' '}
               <span className="saare-mono">
                 {selectedEvidence.verdict || selectedEvidence.decision || 'N/A'}
               </span>
             </div>
             <div>
-              <strong style={{ color: EVIDENCE_PALETTE.textPrimary }}>Motivo / Regla:</strong>{' '}
+              <strong style={{ color: UI_THEME.textPrimary }}>Motivo / Regla:</strong>{' '}
               {selectedReason}
             </div>
             <div
@@ -783,7 +776,7 @@ export default function EvidenceView({
                 whiteSpace: 'nowrap'
               }}
             >
-              <strong style={{ color: EVIDENCE_PALETTE.textPrimary }}>Hash / Hoja:</strong>{' '}
+              <strong style={{ color: UI_THEME.textPrimary }}>Hash / Hoja:</strong>{' '}
               <span className="saare-mono">{selectedHash || 'No registrado en fila'}</span>
             </div>
           </div>
@@ -793,12 +786,12 @@ export default function EvidenceView({
               className="saare-mono"
               style={{
                 margin: 0,
-                padding: '10px 12px',
-                borderRadius: '6px',
-                background: EVIDENCE_PALETTE.cardBg,
-                border: `1px solid ${EVIDENCE_PALETTE.border}`,
-                color: EVIDENCE_PALETTE.textPrimary,
-                fontSize: '0.69rem',
+                padding: '12px 14px',
+                borderRadius: '8px',
+                background: UI_THEME.cardBg,
+                border: `1px solid ${UI_THEME.border}`,
+                color: UI_THEME.textPrimary,
+                fontSize: '0.7rem',
                 overflowX: 'auto'
               }}
             >
@@ -822,13 +815,13 @@ export default function EvidenceView({
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {typeof onExportTracesJson === 'function' && (
-              <button type="button" onClick={onExportTracesJson} style={secondaryBtnStyle}>
+              <button type="button" onClick={onExportTracesJson} style={secondaryBtnStyle(false)}>
                 Exportar trazas (JSON)
               </button>
             )}
 
             {typeof onExportSovereigntyCert === 'function' && (
-              <button type="button" onClick={onExportSovereigntyCert} style={secondaryBtnStyle}>
+              <button type="button" onClick={onExportSovereigntyCert} style={secondaryBtnStyle(false)}>
                 Certificado soberanía D1
               </button>
             )}

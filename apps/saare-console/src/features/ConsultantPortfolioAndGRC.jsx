@@ -20,6 +20,31 @@ function toSafeText(value, fallback = '') {
   return fallback;
 }
 
+const UI_THEME = {
+  cardBg: '#FFFFFF',
+  softBg: '#F8FAFC',
+  mutedBarBg: '#E2E8F0',
+  border: '#E2E8F0',
+  borderStrong: '#CBD5E1',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#64748B',
+  primaryBtnBg: '#334155',
+  primaryBtnText: '#FFFFFF',
+  secondaryBtnBg: '#FFFFFF',
+  secondaryBtnText: '#1E293B',
+  teal: '#0F766E',
+  tealBg: '#CCFBF1',
+  green: '#15803D',
+  greenBg: '#DCFCE7',
+  blue: '#1D4ED8',
+  blueBg: '#DBEAFE',
+  amber: '#B45309',
+  amberBg: '#FEF3C7',
+  red: '#B91C1C',
+  redBg: '#FEE2E2'
+};
+
 const BASELINE_TENANTS = [
   {
     tenantId: 'ENTERPRISE',
@@ -84,6 +109,99 @@ const PDCA_LABELS = {
   CHECK: 'Verificar (Evidencia / Inclusión)',
   ACT: 'Actuar (Cierre / Estandarización)'
 };
+
+function StatusPill({ text, tone = 'neutral' }) {
+  const paletteMap = {
+    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' },
+    teal: { bg: UI_THEME.tealBg, color: UI_THEME.teal, border: '#99F6E4' },
+    blue: { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' },
+    warning: { bg: UI_THEME.amberBg, color: UI_THEME.amber, border: '#FCD34D' },
+    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' },
+    neutral: { bg: '#F1F5F9', color: '#334155', border: '#CBD5E1' }
+  };
+  const colors = paletteMap[tone] || paletteMap.neutral;
+
+  return (
+    <span
+      className="saare-mono"
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '3px 10px',
+        borderRadius: '999px',
+        fontSize: '0.68rem',
+        fontWeight: '700',
+        background: colors.bg,
+        color: colors.color,
+        border: `1px solid ${colors.border}`,
+        whiteSpace: 'nowrap'
+      }}
+    >
+      {text}
+    </span>
+  );
+}
+
+function ProgressBar({ value = 0, color = '#0F766E' }) {
+  const safeValue = Math.max(0, Math.min(100, Number(value) || 0));
+  return (
+    <div
+      style={{
+        width: '100%',
+        height: '8px',
+        borderRadius: '999px',
+        background: UI_THEME.mutedBarBg,
+        overflow: 'hidden'
+      }}
+    >
+      <div
+        style={{
+          width: `${safeValue}%`,
+          height: '100%',
+          borderRadius: '999px',
+          background: color,
+          transition: 'width 0.25s ease'
+        }}
+      />
+    </div>
+  );
+}
+
+function DonutGauge({ percent = 0, color = '#0F766E' }) {
+  const safe = Math.max(0, Math.min(100, Number(percent) || 0));
+  return (
+    <div
+      style={{
+        width: '44px',
+        height: '44px',
+        borderRadius: '999px',
+        background: `conic-gradient(${color} ${safe * 3.6}deg, ${UI_THEME.mutedBarBg} 0deg)`,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0
+      }}
+    >
+      <div
+        className="saare-mono"
+        style={{
+          width: '32px',
+          height: '32px',
+          borderRadius: '999px',
+          background: UI_THEME.cardBg,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '0.64rem',
+          fontWeight: '700',
+          color: UI_THEME.textPrimary
+        }}
+      >
+        {safe}%
+      </div>
+    </div>
+  );
+}
 
 export default function ConsultantPortfolioAndGRC({
   activeTenantId = 'ENTERPRISE',
@@ -351,31 +469,78 @@ export default function ConsultantPortfolioAndGRC({
     );
   };
 
+  const cardStyle = {
+    background: UI_THEME.cardBg,
+    border: `1px solid ${UI_THEME.border}`,
+    borderRadius: '12px',
+    padding: '16px 18px',
+    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)'
+  };
+
+  const primaryBtnStyle = {
+    padding: '7px 13px',
+    borderRadius: '8px',
+    background: UI_THEME.primaryBtnBg,
+    color: UI_THEME.primaryBtnText,
+    border: `1px solid ${UI_THEME.primaryBtnBg}`,
+    fontSize: '0.74rem',
+    fontWeight: '600',
+    cursor: 'pointer'
+  };
+
+  const secondaryBtnStyle = {
+    padding: '7px 13px',
+    borderRadius: '8px',
+    background: UI_THEME.secondaryBtnBg,
+    color: UI_THEME.secondaryBtnText,
+    border: `1px solid ${UI_THEME.borderStrong}`,
+    fontSize: '0.74rem',
+    fontWeight: '600',
+    cursor: 'pointer'
+  };
+
+  const pdcaToneMap = {
+    PLAN: 'warning',
+    DO: 'blue',
+    CHECK: 'teal',
+    ACT: 'success'
+  };
+
   return (
-    <section
-      style={{ backgroundColor: '#F6F6F5', borderColor: '#B5B7B9', color: '#1A1D20' }}
-      className="space-y-6 p-4 rounded-xl border"
-    >
-      <div
-        style={{ backgroundColor: '#FFFFFF', borderColor: '#B5B7B9' }}
-        className="border rounded-lg p-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <section style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
+      {/* Cartera de Clientes (Multi-Tenant) */}
+      <div style={cardStyle}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            marginBottom: '14px'
+          }}
+        >
           <div>
-            <h2 className="text-lg font-semibold">Cartera de Clientes (Multi-Tenant)</h2>
-            <p className="text-xs" style={{ color: '#4A5258' }}>
+            <h2 style={{ margin: 0, fontSize: '0.96rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
+              Cartera de Clientes (Multi-Tenant)
+            </h2>
+            <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: UI_THEME.textSecondary }}>
               Seguimiento de cumplimiento, modo de ejecución y estado de sellado por cliente
             </p>
           </div>
-          <span
-            style={{ backgroundColor: '#E4E2DC', color: '#1A1D20' }}
-            className="text-xs px-2.5 py-1 rounded font-medium"
-          >
-            Estándar: {toSafeText(grcMatrix?.standard)} v{toSafeText(grcMatrix?.governanceVersion)}
-          </span>
+          <StatusPill
+            text={`${toSafeText(grcMatrix?.standard)} v${toSafeText(grcMatrix?.governanceVersion)}`}
+            tone="teal"
+          />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+            gap: '12px'
+          }}
+        >
           {tenants.map((t) => {
             const isSelected = t.tenantId === activeTenant.tenantId;
             return (
@@ -383,43 +548,56 @@ export default function ConsultantPortfolioAndGRC({
                 key={t.tenantId}
                 onClick={() => onSelectTenant && onSelectTenant(t.tenantId)}
                 style={{
-                  borderColor: isSelected ? '#4A5258' : '#B5B7B9',
-                  backgroundColor: isSelected ? '#E4E2DC' : '#F6F6F5'
+                  border: `1px solid ${isSelected ? '#0F766E' : UI_THEME.border}`,
+                  background: isSelected ? UI_THEME.softBg : UI_THEME.cardBg,
+                  borderRadius: '10px',
+                  padding: '14px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px'
                 }}
-                className="border rounded-md p-3 cursor-pointer transition"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                   <div>
-                    <p className="font-semibold text-sm">{toSafeText(t.clientName)}</p>
-                    <p className="text-xs" style={{ color: '#4A5258' }}>
-                      Tenant: <code>{toSafeText(t.tenantId)}</code> · Ruta: {toSafeText(t.routeMode)}
-                    </p>
+                    <div style={{ fontWeight: '700', fontSize: '0.84rem', color: UI_THEME.textPrimary }}>
+                      {toSafeText(t.clientName)}
+                    </div>
+                    <div className="saare-mono" style={{ fontSize: '0.7rem', color: UI_THEME.textMuted, marginTop: '2px' }}>
+                      {toSafeText(t.tenantId)} · {toSafeText(t.routeMode)}
+                    </div>
                   </div>
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded font-medium ${
-                      t.merkleSealed
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {t.merkleSealed ? `SELLADO (${t.tsaStatus})` : 'PENDIENTE SELLADO'}
-                  </span>
+                  <StatusPill
+                    text={t.merkleSealed ? `SELLADO (${t.tsaStatus})` : 'PENDIENTE SELLADO'}
+                    tone={t.merkleSealed ? 'success' : 'warning'}
+                  />
                 </div>
 
-                <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                  <div
-                    style={{ backgroundColor: '#FFFFFF', borderColor: '#C8CCD1' }}
-                    className="p-2 rounded border"
-                  >
-                    <span style={{ color: '#4A5258' }}>ISO/IEC 42001:</span>{' '}
-                    <strong>{toSafeText(t.iso42001Score)}%</strong>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', marginBottom: '4px' }}>
+                        <span style={{ color: UI_THEME.textSecondary, fontWeight: '600' }}>ISO/IEC 42001</span>
+                        <strong className="saare-mono" style={{ color: UI_THEME.textPrimary }}>
+                          {toSafeText(t.iso42001Score)}%
+                        </strong>
+                      </div>
+                      <ProgressBar value={t.iso42001Score} color="#0F766E" />
+                    </div>
+                    <DonutGauge percent={t.iso42001Score} color="#0F766E" />
                   </div>
-                  <div
-                    style={{ backgroundColor: '#FFFFFF', borderColor: '#C8CCD1' }}
-                    className="p-2 rounded border"
-                  >
-                    <span style={{ color: '#4A5258' }}>CCN-STIC 863:</span>{' '}
-                    <strong>{toSafeText(t.ccnStic863Score)}%</strong>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', marginBottom: '4px' }}>
+                        <span style={{ color: UI_THEME.textSecondary, fontWeight: '600' }}>CCN-STIC 863</span>
+                        <strong className="saare-mono" style={{ color: UI_THEME.textPrimary }}>
+                          {toSafeText(t.ccnStic863Score)}%
+                        </strong>
+                      </div>
+                      <ProgressBar value={t.ccnStic863Score} color="#16A34A" />
+                    </div>
+                    <DonutGauge percent={t.ccnStic863Score} color="#16A34A" />
                   </div>
                 </div>
               </div>
@@ -428,59 +606,70 @@ export default function ConsultantPortfolioAndGRC({
         </div>
       </div>
 
-      <div
-        style={{ backgroundColor: '#FFFFFF', borderColor: '#B5B7B9' }}
-        className="border rounded-lg p-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+      {/* No Conformidades y Acciones Correctivas (PDCA) */}
+      <div style={cardStyle}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            marginBottom: '12px'
+          }}
+        >
           <div>
-            <h2 className="text-lg font-semibold">
+            <h2 style={{ margin: 0, fontSize: '0.96rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
               No Conformidades y Acciones Correctivas (PDCA) — {toSafeText(activeTenant.tenantId)}
             </h2>
-            <p className="text-xs" style={{ color: '#4A5258' }}>
+            <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: UI_THEME.textSecondary }}>
               Trazabilidad de bloqueos DENY y hallazgos gestionados por el técnico de calidad
             </p>
           </div>
-          <span className="text-xs" style={{ color: '#4A5258' }}>
-            {tenantIncidents.length} registro(s) en el tenant activo
-          </span>
+          <StatusPill text={`${tenantIncidents.length} registro(s)`} tone="neutral" />
         </div>
 
-        <div className="space-y-2">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {tenantIncidents.map((inc) => (
             <div
               key={inc.id}
-              style={{ borderColor: '#B5B7B9', backgroundColor: '#F6F6F5' }}
-              className="flex flex-wrap items-center justify-between gap-3 border rounded-md p-3 text-sm"
+              style={{
+                border: `1px solid ${UI_THEME.border}`,
+                background: UI_THEME.softBg,
+                borderRadius: '10px',
+                padding: '12px 14px',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px'
+              }}
             >
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-rose-100 text-rose-800">
-                    {toSafeText(inc.id)} · {toSafeText(inc.decision)}
-                  </span>
-                  <span className="text-xs font-medium" style={{ color: '#4A5258' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <StatusPill text={`${toSafeText(inc.id)} · ${toSafeText(inc.decision)}`} tone="danger" />
+                  <span className="saare-mono" style={{ fontSize: '0.72rem', fontWeight: '700', color: UI_THEME.textSecondary }}>
                     {toSafeText(inc.controlId)}
                   </span>
                 </div>
-                <p className="font-medium mt-1">{toSafeText(inc.title)}</p>
-                <p className="text-xs" style={{ color: '#4A5258' }}>
+                <div style={{ fontWeight: '700', fontSize: '0.82rem', color: UI_THEME.textPrimary, marginTop: '2px' }}>
+                  {toSafeText(inc.title)}
+                </div>
+                <div style={{ fontSize: '0.72rem', color: UI_THEME.textMuted }}>
                   Responsable: {toSafeText(inc.owner)}
-                </p>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <span
-                  style={{ backgroundColor: '#E4E2DC', color: '#1A1D20' }}
-                  className="text-xs px-2.5 py-1 rounded font-medium"
-                >
-                  {toSafeText(PDCA_LABELS[inc.pdcaStage], inc.pdcaStage)}
-                </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <StatusPill
+                  text={toSafeText(PDCA_LABELS[inc.pdcaStage], inc.pdcaStage)}
+                  tone={pdcaToneMap[inc.pdcaStage] || 'neutral'}
+                />
                 {inc.pdcaStage !== 'ACT' && (
                   <button
                     type="button"
                     onClick={() => advancePdcaStage(inc.id, inc.pdcaStage)}
-                    style={{ backgroundColor: '#4A5258', color: '#F6F6F5' }}
-                    className="text-xs px-3 py-1.5 rounded font-semibold"
+                    style={primaryBtnStyle}
                   >
                     Avanzar PDCA
                   </button>
@@ -491,55 +680,50 @@ export default function ConsultantPortfolioAndGRC({
         </div>
       </div>
 
-      <div
-        style={{ backgroundColor: '#FFFFFF', borderColor: '#B5B7B9' }}
-        className="border rounded-lg p-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      {/* Matriz Normativa GRC y Justificación de Subvenciones */}
+      <div style={cardStyle}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            marginBottom: '14px'
+          }}
+        >
           <div>
-            <h2 className="text-lg font-semibold">
+            <h2 style={{ margin: 0, fontSize: '0.96rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
               Matriz Normativa GRC y Justificación de Subvenciones
             </h2>
-            <p className="text-xs" style={{ color: '#4A5258' }}>
-              Lote activo: <code>{toSafeText(activeTenant.lastBatchId)}</code> · Pruebas verificadas:{' '}
-              <strong>{toSafeText(activeTenant.verifiedProofs)}</strong>
+            <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: UI_THEME.textSecondary }}>
+              Lote activo: <code className="saare-mono">{toSafeText(activeTenant.lastBatchId)}</code> · Pruebas verificadas:{' '}
+              <strong className="saare-mono">{toSafeText(activeTenant.verifiedProofs)}</strong>
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
             {typeof onSealBatch === 'function' && (
-              <button
-                type="button"
-                onClick={() => onSealBatch()}
-                style={{ backgroundColor: '#4A5258', color: '#F6F6F5' }}
-                className="text-xs px-3 py-2 rounded font-semibold"
-              >
+              <button type="button" onClick={() => onSealBatch()} style={primaryBtnStyle}>
                 Sellar Lote Merkle
               </button>
             )}
             {scopedBatch?.timestampSeal?.tsrBase64 && typeof onDownloadTsa === 'function' && (
-              <button
-                type="button"
-                onClick={() => onDownloadTsa()}
-                style={{ backgroundColor: '#1A1D20', color: '#F6F6F5' }}
-                className="text-xs px-3 py-2 rounded font-semibold"
-              >
+              <button type="button" onClick={() => onDownloadTsa()} style={secondaryBtnStyle}>
                 Descargar Sello (.tsr)
               </button>
             )}
             <button
               type="button"
               onClick={() => handleExportDossier('SOA_ISO42001')}
-              style={{ backgroundColor: '#E4E2DC', color: '#1A1D20', borderColor: '#4A5258' }}
-              className="text-xs px-3 py-2 rounded border font-semibold"
+              style={secondaryBtnStyle}
             >
               Exportar SoA ISO 42001 (.JSON)
             </button>
             <button
               type="button"
               onClick={() => handleExportDossier('DOSSIER_SUBVENCIONES')}
-              style={{ backgroundColor: '#4A5258', color: '#F6F6F5' }}
-              className="text-xs px-3 py-2 rounded font-semibold"
+              style={primaryBtnStyle}
             >
               Exportar Dossier Subvención (.JSON)
             </button>
@@ -548,14 +732,22 @@ export default function ConsultantPortfolioAndGRC({
 
         {exportStatus && (
           <div
-            style={{ backgroundColor: '#E4E2DC', borderColor: '#B5B7B9', color: '#1A1D20' }}
-            className="mb-4 text-xs p-2.5 rounded border"
+            style={{
+              background: UI_THEME.blueBg,
+              border: '1px solid #93C5FD',
+              color: UI_THEME.blue,
+              borderRadius: '10px',
+              padding: '10px 14px',
+              fontSize: '0.76rem',
+              fontWeight: '600',
+              marginBottom: '12px'
+            }}
           >
             {toSafeText(exportStatus)}
           </div>
         )}
 
-        <div className="flex flex-wrap gap-1.5 mb-3">
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '12px' }}>
           {[
             ['ALL', 'Todos los marcos'],
             ['ISO42001', 'ISO/IEC 42001'],
@@ -572,11 +764,15 @@ export default function ConsultantPortfolioAndGRC({
                 type="button"
                 onClick={() => setSelectedFramework(key)}
                 style={{
-                  backgroundColor: active ? '#4A5258' : '#FFFFFF',
-                  color: active ? '#F6F6F5' : '#1A1D20',
-                  borderColor: active ? '#1A1D20' : '#B5B7B9'
+                  padding: '6px 11px',
+                  borderRadius: '8px',
+                  fontSize: '0.72rem',
+                  fontWeight: '600',
+                  cursor: 'pointer',
+                  background: active ? UI_THEME.primaryBtnBg : UI_THEME.secondaryBtnBg,
+                  color: active ? UI_THEME.primaryBtnText : UI_THEME.secondaryBtnText,
+                  border: `1px solid ${active ? UI_THEME.primaryBtnBg : UI_THEME.borderStrong}`
                 }}
-                className="text-xs px-2.5 py-1 rounded border font-medium"
               >
                 {label}
               </button>
@@ -584,38 +780,41 @@ export default function ConsultantPortfolioAndGRC({
           })}
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+        <div style={{ overflowX: 'auto' }}>
+          <table
+            style={{
+              width: '100%',
+              borderCollapse: 'collapse',
+              fontSize: '0.74rem',
+              textAlign: 'left'
+            }}
+          >
             <thead>
-              <tr style={{ borderColor: '#B5B7B9', color: '#4A5258' }} className="border-b">
-                <th className="py-2 pr-3">Control</th>
-                <th className="py-2 pr-3">Dominio</th>
-                <th className="py-2 pr-3">Modo</th>
-                <th className="py-2 pr-3">Evidencia requerida</th>
-                <th className="py-2">Argumento para subvención / auditoría</th>
+              <tr style={{ borderBottom: `1px solid ${UI_THEME.borderStrong}`, color: UI_THEME.textMuted }}>
+                <th style={{ padding: '8px 10px' }}>Control</th>
+                <th style={{ padding: '8px 10px' }}>Dominio</th>
+                <th style={{ padding: '8px 10px' }}>Modo</th>
+                <th style={{ padding: '8px 10px' }}>Evidencia requerida</th>
+                <th style={{ padding: '8px 10px' }}>Argumento para subvención / auditoría</th>
               </tr>
             </thead>
             <tbody>
               {filteredControls.map((ctrl, ctrlIdx) => (
                 <tr
                   key={toSafeText(ctrl?.controlId, String(ctrlIdx))}
-                  style={{ borderColor: '#E4E2DC' }}
-                  className="border-b align-top"
+                  style={{ borderBottom: `1px solid ${UI_THEME.border}`, verticalAlign: 'top' }}
                 >
-                  <td className="py-2.5 pr-3 font-mono font-semibold whitespace-nowrap">
+                  <td className="saare-mono" style={{ padding: '10px', fontWeight: '700', whiteSpace: 'nowrap', color: UI_THEME.textPrimary }}>
                     {toSafeText(ctrl?.controlId)}
                   </td>
-                  <td className="py-2.5 pr-3 font-medium">{toSafeText(ctrl?.domain)}</td>
-                  <td className="py-2.5 pr-3">
-                    <span
-                      style={{ backgroundColor: '#E4E2DC', color: '#1A1D20' }}
-                      className="px-2 py-0.5 rounded font-mono"
-                    >
-                      {toSafeText(ctrl?.enforcementMode)}
-                    </span>
+                  <td style={{ padding: '10px', fontWeight: '600', color: UI_THEME.textPrimary }}>
+                    {toSafeText(ctrl?.domain)}
                   </td>
-                  <td className="py-2.5 pr-3">
-                    <ul style={{ color: '#4A5258' }} className="list-disc pl-4 space-y-0.5">
+                  <td style={{ padding: '10px', whiteSpace: 'nowrap' }}>
+                    <StatusPill text={toSafeText(ctrl?.enforcementMode)} tone="blue" />
+                  </td>
+                  <td style={{ padding: '10px', color: UI_THEME.textSecondary }}>
+                    <ul style={{ margin: 0, paddingLeft: '16px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
                       {(Array.isArray(ctrl?.requiredEvidence) ? ctrl.requiredEvidence : []).map(
                         (ev, idx) => (
                           <li key={idx}>{toSafeText(ev)}</li>
@@ -623,7 +822,7 @@ export default function ConsultantPortfolioAndGRC({
                       )}
                     </ul>
                   </td>
-                  <td style={{ color: '#4A5258' }} className="py-2.5">
+                  <td style={{ padding: '10px', color: UI_THEME.textSecondary, lineHeight: 1.45 }}>
                     {toSafeText(ctrl?.grantJustificationNote)}
                   </td>
                 </tr>
