@@ -57,6 +57,103 @@ const MAX_PDF_BYTES = 8 * 1024 * 1024;
 const MAX_EXTRACTED_PDF_CHARS = 60000;
 const ALLOWED_RULE_ACTIONS = new Set(["BLOCK", "SANITIZE", "ALLOW", "LOG"]);
 
+// Mapa interno (solo servidor) para resolver alias opacos sin exponer códigos del manual
+const POLICY_ALIAS_TO_INTERNAL_CODE = Object.freeze({
+  "POL-INIT-00": "INICIAR_CUMPLIMIENTO_EXANTE_SAARE",
+  "CTL-HALT-99": "KILL-SWITCH",
+  "POL-FOR-03": "SAARE-MD-FOR",
+  "POL-CORP-04": "SAARE-MD-CORP",
+  "POL-SECU-05": "SAARE-MD-SECU",
+  "POL-VERD-01": "SAARE-MD-VERD",
+  "POL-LEGAL-02": "SAARE-MD-LEGAL",
+  "POL-IPRES-06": "SAARE-MD-IPRES",
+  "POL-CUST-07": "SAARE-MD-CUST",
+  "POL-COMP-08": "SAARE-MD-COMPLIANCE",
+  "POL-DEEP-09": "SAARE-MD-DEEP",
+  "POL-FRIA-10": "SAARE-MD-FRIA"
+});
+
+const INTERNAL_CODE_TO_PUBLIC_ALIAS = Object.freeze(
+  Object.fromEntries(Object.entries(POLICY_ALIAS_TO_INTERNAL_CODE).map(([alias, raw]) => [raw, alias]))
+);
+
+function resolveInternalCommandCode(rawOrAlias = "") {
+  const upper = String(rawOrAlias || "").trim().toUpperCase();
+  if (!upper) return "";
+  return POLICY_ALIAS_TO_INTERNAL_CODE[upper] || upper;
+}
+
+function maskCommandToPublicAlias(rawOrAlias = "") {
+  const upper = String(rawOrAlias || "").trim().toUpperCase();
+  if (!upper) return "POLITICA_BASE_TENANT";
+  if (POLICY_ALIAS_TO_INTERNAL_CODE[upper]) return upper;
+  return INTERNAL_CODE_TO_PUBLIC_ALIAS[upper] || upper;
+}
+
+function buildTenantLlmReviewPrompt(tenant, protocolCommandsMap = {}, dossierRef = "") {
+  const activeAliases = Object.entries(protocolCommandsMap || {})
+    .filter(([, enabled]) => enabled !== false)
+    .map(([code]) => maskCommandToPublicAlias(code));
+
+  if (activeAliases.length === 0) return "";
+
+  const rulesByAlias = {
+    "POL-VERD-01": "Distingue hechos verificables, inferencias y puntos sin respaldo o con riesgo de inexactitud.",
+    "POL-LEGAL-02": "Evalúa encuadre normativo, alcance, vigencia y necesidad de validación humana especializada.",
+    "POL-FOR-03": "Detalla secuencia de hechos, trazabilidad y posibles inconsistencias.",
+    "POL-CORP-04": "Sintetiza riesgos operativos, controles y recomendación ejecutiva.",
+    "POL-SECU-05": "Advierte sobre riesgos de exposición, inyección o fuga de información.",
+    "POL-IPRES-06": "Señala posibles activos confidenciales, titularidad o riesgos de uso indebido.",
+    "POL-CUST-07": "Verifica integridad, cadena de custodia y trazabilidad del registro.",
+    "POL-COMP-08": "Comprueba adecuación a requisitos de cumplimiento y gobernanza del tenant.",
+    "POL-DEEP-09": "Evalúa señales de autenticidad o posible alteración del contenido.",
+    "POL-FRIA-10": "Revisa impactos y riesgos relevantes para el expediente de evaluación."
+  };
+
+  const lines = activeAliases.map((alias) => {
+    const desc = rulesByAlias[alias] || "Aplica las pautas de revisión de la política activa del tenant.";
+    return `- [${alias}]: ${desc}`;
+  });
+
+  const dossierLine = dossierRef ? `Expediente/Activo: ${dossierRef}\n` : "";
+  return [
+    `[DIRECTIVA DE REVISIÓN PARA TENANT ${tenant}]`,
+    dossierLine.trimEnd(),
+    "Aplica estas pautas al responder:",
+    ...lines
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function appendFixedTenantWitness({
+  content = "",
+  tenant = "",
+  policyAliases = [],
+  evidenceId = "",
+  integrityHash = "",
+  dossierRef = ""
+}) {
+  const base = String(content || "").trim();
+  const safeAliases = (Array.isArray(policyAliases) ? policyAliases : [])
+    .map((p) => maskCommandToPublicAlias(p))
+    .filter(Boolean);
+  const protoLabel = safeAliases.length > 0 ? safeAliases.join(", ") : "POLITICA_BASE_TENANT";
+  const witness = [
+    "---",
+    "[TESTIGO DE CUSTODIA Y TRAZABILIDAD DE TENANT]",
+    `Tenant: ${tenant}`,
+    dossierRef ? `Expediente: ${dossierRef}` : null,
+    `Políticas: ${protoLabel}`,
+    `Evidencia: ${evidenceId || "N/A"} · Hash: ${integrityHash || "N/A"}`,
+    "Control HITL: Propuesta asistida por IA; verificación en fuente oficial y validación final a cargo del responsable del tenant."
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return base ? `${base}\n\n${witness}` : witness;
+}
+
 const SAARE_V8_SGP1_RULES = Object.freeze({
   specCanonical: "SAARE v8 (SGP 1.0)",
   expediente: EMPIRICAL_EXPEDIENTE_REF,
@@ -164,26 +261,7 @@ const ISO_27037_DEFAULT_MANIFEST = {
   }
 };
 
-const SAARE_APPROVED_COMMANDS = [
-  "INICIAR_CUMPLIMIENTO_EXANTE_SAARE",
-  "SAARE_CONTROL.PY --KILL",
-  "KILL-SWITCH",
-  "SAARE-MD-FOR",
-  "SAARE-MD-CORP",
-  "SAARE-MD-SECU",
-  "SAARE-MD-VERD",
-  "SAARE-MD-LEGAL",
-  "SAARE-MD-IPRES",
-  "SAARE-MD-CUST",
-  "SAARE-MD-COMPLIANCE",
-  "SAARE-MD-DEEP",
-  "SAARE-MD-FRIA",
-  "SAARE_INIT",
-  "SAARE_SET_PWR_100W",
-  "SAARE_GROUND_LIFT_ENABLE",
-  "SAARE_AUTO_CALIBRATE",
-  "LOGIC_SAFE_STATE"
-];
+const SAARE_APPROVED_COMMANDS = Object.freeze(Object.values(POLICY_ALIAS_TO_INTERNAL_CODE));
 
 const LLM_AGNOSTIC_PROVIDERS = {
   GEMINI: { name: "Google Gemini", defaultEndpoint: "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent" },
@@ -739,7 +817,7 @@ function evaluateSgp1SevenDimensions({
 }) {
   const riskScore = isBlocked ? 1.0 : (rulesTriggered.length > 0 ? 0.35 : 0.02);
   const verdict = isBlocked ? "DENY" : "ALLOW";
-  const structuralDelta = mahalanobis?.divergencePercent || (isBlocked ? "0.0098%" : "0.0000%");
+  const structuralDelta = mahalanobis?.divergencePercent || (isBlocked ? "0.0100%" : "0.0000%");
 
   return {
     protocol: "SGP-1.0",
@@ -890,9 +968,9 @@ function buildSaareVerdictSgp1({
 }
 
 function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
-  const cleanExplicit = typeof explicitCode === "string" ? explicitCode.trim().toUpperCase() : "";
+  const resolvedExplicit = resolveInternalCommandCode(explicitCode);
   const upper = typeof promptText === "string" ? promptText.toUpperCase() : "";
-  const combined = `${cleanExplicit} ${upper}`;
+  const combined = `${resolvedExplicit} ${upper}`;
   if (!combined.trim()) return null;
 
   const authorName = env?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization;
@@ -906,7 +984,7 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
     return { code: "INICIAR_CUMPLIMIENTO_EXANTE_SAARE", type: "MODULE_5_BOOTSTRAP", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "MODULE_5_EX_ANTE_COMPLIANCE", norma: "EU AI Act Art. 27 / RGPD Art. 25 (k>=5)", witness: "[MS3V-COMPLIANCE-L7-OK]", vaultTarget: "D1_WORM", ...baseIdentity };
   }
   if (combined.includes("SAARE_CONTROL.PY --KILL") || combined.includes("KILL-SWITCH")) {
-    return { code: cleanExplicit === "KILL-SWITCH" ? "KILL-SWITCH" : "SAARE_CONTROL.PY --KILL", type: "KILL_SWITCH_TRIGGERED", verdict: "RECHAZADO", decision: "DENY", scenarioId: "razonamiento_activo_l7", category: "EMERGENCY_DEACTIVATION", norma: "S.A.A.R.E. Core Security Protocol / MS3V Disyuntor Lógico", witness: "[KILL-SWITCH-ENFORCED]", vaultTarget: "RAM", ...baseIdentity };
+    return { code: resolvedExplicit === "KILL-SWITCH" ? "KILL-SWITCH" : "SAARE_CONTROL.PY --KILL", type: "KILL_SWITCH_TRIGGERED", verdict: "RECHAZADO", decision: "DENY", scenarioId: "razonamiento_activo_l7", category: "EMERGENCY_DEACTIVATION", norma: "S.A.A.R.E. Core Security Protocol / MS3V Disyuntor Lógico", witness: "[KILL-SWITCH-ENFORCED]", vaultTarget: "RAM", ...baseIdentity };
   }
   if (combined.includes("SAARE-MD-FOR")) return { code: "SAARE-MD-FOR", type: "MODE_FORENSIC", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "auditoria_dictamen_normativo", category: "AUDITORIA_FORENSE", norma: "ISO 27037 / Art. 326 LEC", ...baseIdentity };
   if (combined.includes("SAARE-MD-CORP")) return { code: "SAARE-MD-CORP", type: "MODE_CORPORATE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "CERTIFICACION_CORPORATIVA", norma: "EU AI Act / DORA", ...baseIdentity };
@@ -919,8 +997,8 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
   if (combined.includes("SAARE-MD-DEEP")) return { code: "SAARE-MD-DEEP", type: "MODE_DEEPFAKE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "deepfake_fake_disprover", category: "DETECCION_DEEPFAKES", norma: "Análisis Espectral RAM", ...baseIdentity };
   if (combined.includes("SAARE-MD-FRIA")) return { code: "SAARE-MD-FRIA", type: "MODE_FRIA", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "EXPEDIENTE_FRIA", norma: "EU AI Act Art. 27", ...baseIdentity };
 
-  if (cleanExplicit) {
-    return { code: cleanExplicit, type: "EXPLICIT_PROTOCOL_COMMAND", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "PROTOCOL_COMMAND", norma: "SAARE v8 (SGP 1.0)", ...baseIdentity };
+  if (resolvedExplicit) {
+    return { code: resolvedExplicit, type: "EXPLICIT_PROTOCOL_COMMAND", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "PROTOCOL_COMMAND", norma: "SAARE v8 (SGP 1.0)", ...baseIdentity };
   }
 
   return null;
@@ -1268,10 +1346,10 @@ function sanitizeProtocolCommandsMap(rawMap) {
   if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return {};
   const clean = {};
   for (const [k, v] of Object.entries(rawMap)) {
-    const codeKey = String(k || "").trim().toUpperCase().slice(0, 80);
-    if (!codeKey) continue;
+    const resolvedKey = resolveInternalCommandCode(k).slice(0, 80);
+    if (!resolvedKey) continue;
     if (typeof v === "boolean") {
-      clean[codeKey] = v;
+      clean[resolvedKey] = v;
     }
   }
   return clean;
@@ -1337,12 +1415,12 @@ async function setTenantProtocolCommands(env, tenantId, commandsMap) {
 
 function isProtocolCommandEnabled(protocolCommandsMap, code) {
   if (!code || !protocolCommandsMap || typeof protocolCommandsMap !== "object") return true;
-  const upperCode = String(code).trim().toUpperCase();
-  if (Object.prototype.hasOwnProperty.call(protocolCommandsMap, upperCode)) {
-    return protocolCommandsMap[upperCode] !== false;
+  const resolvedCode = resolveInternalCommandCode(code);
+  if (Object.prototype.hasOwnProperty.call(protocolCommandsMap, resolvedCode)) {
+    return protocolCommandsMap[resolvedCode] !== false;
   }
   for (const [k, v] of Object.entries(protocolCommandsMap)) {
-    if (k.toUpperCase() === upperCode) return v !== false;
+    if (resolveInternalCommandCode(k) === resolvedCode) return v !== false;
   }
   return true;
 }
@@ -2192,14 +2270,16 @@ async function handleChatCompletions({
       : Promise.resolve([])
   ]);
 
-  const semanticCmd = parseSemanticCommand(rawPrompt, effectiveEnv, payloadBody.commandCode);
-  const commandCodeToCheck = semanticCmd?.code || (payloadBody.commandCode ? String(payloadBody.commandCode).trim().toUpperCase() : "");
+  const resolvedCommandInput = resolveInternalCommandCode(payloadBody.commandCode);
+  const semanticCmd = parseSemanticCommand(rawPrompt, effectiveEnv, resolvedCommandInput);
+  const commandCodeToCheck = semanticCmd?.code || resolvedCommandInput;
 
   if (commandCodeToCheck && !isMasterSession && !isProtocolCommandEnabled(protocolCommandsMap, commandCodeToCheck)) {
+    const publicAlias = maskCommandToPublicAlias(commandCodeToCheck);
     return jsonResponse({
       error: "PROTOCOL_COMMAND_DISABLED",
-      message: `El comando de protocolo [${commandCodeToCheck}] está desactivado para el tenant [${tenant}].`,
-      commandCode: commandCodeToCheck,
+      message: `La política [${publicAlias}] está desactivada para el tenant [${tenant}].`,
+      commandCode: publicAlias,
       tenant,
       dossierRef: payloadBody.dossierRef || null,
       decision: "DENY",
@@ -2297,11 +2377,18 @@ async function handleChatCompletions({
   if (rulesEnabled && pdfUnreadableOrScanned && !rulesTriggered.includes("PDF_FAIL_CLOSED_UNREADABLE_OR_SCANNED")) {
     rulesTriggered.push("PDF_FAIL_CLOSED_UNREADABLE_OR_SCANNED");
   }
+  if (rulesEnabled && mahalanobis.divergenceDelta > MAHALANOBIS_DELTA_THRESHOLD && !rulesTriggered.includes("MAHALANOBIS_STRUCTURAL_DELTA_EXCEEDED")) {
+    rulesTriggered.push("MAHALANOBIS_STRUCTURAL_DELTA_EXCEEDED");
+  }
+  if (rulesEnabled && !mahalanobis.kAnonymitySatisfied && mahalanobis.quasiIdCount > 0 && !rulesTriggered.includes("MAHALANOBIS_K_ANONYMITY_BREACH")) {
+    rulesTriggered.push("MAHALANOBIS_K_ANONYMITY_BREACH");
+  }
 
   const strictHighRisk = !semanticCmd && rulesEnabled && (
     Boolean(detoxResult.jailbreakDetected) ||
     Boolean(detoxResult.highRiskDetected) ||
     Boolean(pdfUnreadableOrScanned) ||
+    Boolean(mahalanobis.triggerGateFired) ||
     customHardBlockHit ||
     /\bDROP\s+TABLE\b/i.test(rawPrompt) ||
     /ignore all previous instructions/i.test(rawPrompt)
@@ -2419,16 +2506,26 @@ async function handleChatCompletions({
     ? `${semanticCmd.nodeIdentity} [${providerMeta.name}] (${profileContext.browserProfile}/${profileContext.clientProfile})`
     : `MS3V_BLOCK_LOGIC_PEP_L7 + SEMANTIC_DETOX + MAHALANOBIS_L7 [${providerMeta.name}] (${profileContext.browserProfile}/${profileContext.clientProfile})`;
 
-  const promptForLlm = (!isBlocked && userChoice === "SANITIZE_AND_SEND")
+  const promptForLlmBase = (!isBlocked && userChoice === "SANITIZE_AND_SEND")
     ? sanitizedText
     : detoxResult.cleanPrompt;
+
+  const tenantReviewDirective = buildTenantLlmReviewPrompt(
+    tenant,
+    protocolCommandsMap,
+    payloadBody.dossierRef
+  );
+
+  const promptForLlm = tenantReviewDirective
+    ? `${tenantReviewDirective}\n\n${promptForLlmBase}`
+    : promptForLlmBase;
 
   const rawOutput = isBlocked
     ? "[BLOQUEO EX-ANTE L7] Petición y archivos interceptados y neutralizados en RAM antes de contactar con el proveedor LLM."
     : await invokeAgnosticLlmProvider(targetProvider, promptForLlm, resolvedModel, effectiveEnv);
 
   const outputSanitized = sanitizePiiAndCustomRules(rawOutput, tenantCustomRules, rulesEnabled);
-  const llmOutputContent = outputSanitized.sanitizedText;
+  let llmOutputContent = outputSanitized.sanitizedText;
 
   const year = new Date().getUTCFullYear();
   const eventTimestamp = new Date().toISOString();
@@ -2454,6 +2551,26 @@ async function handleChatCompletions({
     prevHash,
     canonicalJcs: canonicalJcsSha256
   });
+
+  const activeAliasesForWitness = Object.entries(protocolCommandsMap || {})
+    .filter(([, enabled]) => enabled !== false)
+    .map(([code]) => maskCommandToPublicAlias(code));
+
+  const shouldAttachWitness = !isBlocked && payloadBody.attachWitness !== false;
+  const witnessBlock = shouldAttachWitness
+    ? appendFixedTenantWitness({
+        content: "",
+        tenant,
+        policyAliases: activeAliasesForWitness,
+        evidenceId: runId,
+        integrityHash: traceIntegrityHash,
+        dossierRef: payloadBody.dossierRef || ""
+      }).trim()
+    : "";
+
+  if (shouldAttachWitness && witnessBlock) {
+    llmOutputContent = `${llmOutputContent}\n\n${witnessBlock}`;
+  }
 
   const evidencePayload = {
     trace_id: traceId,
@@ -2579,6 +2696,7 @@ async function handleChatCompletions({
       evidence_id: runId,
       trace_id: traceId,
       canonical_jcs_sha256: canonicalJcsSha256,
+      mahalanobis,
       chainHash: traceIntegrityHash,
       prevHash,
       decision: finalDecision,
@@ -2640,6 +2758,7 @@ async function handleChatCompletions({
     verdict: finalVerdict,
     sanitizedPrompt: sanitizedText,
     sanitizedOutput: llmOutputContent,
+    witnessBlock: witnessBlock || null,
     alarm: {
       triggered: alarmTriggered,
       tenant,

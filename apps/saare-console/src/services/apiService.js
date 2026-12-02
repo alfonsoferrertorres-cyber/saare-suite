@@ -26,6 +26,65 @@ const EXTRA_KEYS = [
   ROUTE_MODE_KEY
 ];
 
+const RAW_TO_OPAQUE_ALIAS = {
+  'SAARE-MD-VERD': 'POL-VERD-01',
+  'SAARE-MD-LEGAL': 'POL-LEGAL-02',
+  'SAARE-MD-FOR': 'POL-FOR-03',
+  'SAARE-MD-CORP': 'POL-CORP-04',
+  'SAARE-MD-SECU': 'POL-SECU-05',
+  'SAARE-MD-IPRES': 'POL-IPRES-06',
+  'SAARE-MD-CUST': 'POL-CUST-07',
+  'SAARE-MD-COMPLIANCE': 'POL-COMP-08',
+  'SAARE-MD-DEEP': 'POL-DEEP-09',
+  'SAARE-MD-FRIA': 'POL-FRIA-10',
+  'INICIAR_CUMPLIMIENTO_EXANTE_SAARE': 'POL-INIT-00',
+  'KILL-SWITCH': 'CTL-HALT-99',
+  'SAARE_CONTROL.PY --KILL': 'CTL-HALT-99'
+};
+
+const SPANISH_NAME_BY_ALIAS = {
+  'POL-VERD-01': 'Veredicto',
+  'POL-LEGAL-02': 'Revisión jurídica',
+  'POL-FOR-03': 'Análisis forense',
+  'POL-CORP-04': 'Gobierno corporativo',
+  'POL-SECU-05': 'Seguridad',
+  'POL-IPRES-06': 'Propiedad intelectual',
+  'POL-CUST-07': 'Cadena de custodia',
+  'POL-COMP-08': 'Cumplimiento',
+  'POL-DEEP-09': 'Autenticidad',
+  'POL-FRIA-10': 'Impacto (FRIA)',
+  'POL-INIT-00': 'Iniciar control',
+  'CTL-HALT-99': 'Detener flujo'
+};
+
+function maskProtocolIdentifier(rawValue = '') {
+  const clean = String(rawValue || '').trim();
+  if (!clean) return '';
+  const upper = clean.toUpperCase();
+  if (RAW_TO_OPAQUE_ALIAS[upper]) {
+    return RAW_TO_OPAQUE_ALIAS[upper];
+  }
+  if (/^(POL|CTL)-[A-Z0-9-]+$/i.test(upper)) {
+    return upper;
+  }
+  if (/SAARE-|KILL-SWITCH|INICIAR_CUMPLIMIENTO/i.test(clean)) {
+    return `POL-${upper.replace(/[^A-Z0-9]+/g, '-').slice(0, 16) || 'GEN'}`;
+  }
+  return clean;
+}
+
+function resolveSpanishProcessLabel(codeOrAlias = '', fallbackLabel = '') {
+  const alias = maskProtocolIdentifier(codeOrAlias);
+  if (SPANISH_NAME_BY_ALIAS[alias]) {
+    return SPANISH_NAME_BY_ALIAS[alias];
+  }
+  const cleanFallback = String(fallbackLabel || '').trim();
+  if (cleanFallback && !/SAARE-|KILL-SWITCH|INICIAR_CUMPLIMIENTO/i.test(cleanFallback)) {
+    return cleanFallback;
+  }
+  return 'Revisión de proceso';
+}
+
 let onUnauthorizedCallback = null;
 
 export function setUnauthorizedHandler(handler) {
@@ -765,8 +824,20 @@ export const apiService = {
 
     const legalGovernance = buildTenantLegalGovernance(resolvedTenant, rawBody.legalGovernance);
 
+    const maskedCommandCode = rawBody.commandCode
+      ? maskProtocolIdentifier(rawBody.commandCode)
+      : '';
+    const maskedAliases = Array.isArray(rawBody.policyAliases)
+      ? rawBody.policyAliases.map((a) => maskProtocolIdentifier(a)).filter(Boolean)
+      : maskedCommandCode
+        ? [maskedCommandCode]
+        : [];
+
     const cleanBody = {
       ...rawBody,
+      ...(maskedCommandCode ? { commandCode: maskedCommandCode } : {}),
+      ...(maskedAliases.length > 0 ? { policyAliases: maskedAliases } : {}),
+      ...(rawBody.dossierRef ? { dossierRef: String(rawBody.dossierRef).trim() } : {}),
       tenant: resolvedTenant,
       tenant_id: resolvedTenant,
       hitlRequired: legalGovernance.hitlRequired,
@@ -797,6 +868,9 @@ export const apiService = {
             scenario: cleanBody.scenarioId || cleanBody.scenario || 'DEFAULT',
             tenant_id: resolvedTenant,
             simulation: isSimulation,
+            ...(maskedCommandCode ? { commandCode: maskedCommandCode } : {}),
+            ...(maskedAliases.length > 0 ? { policyAliases: maskedAliases } : {}),
+            ...(cleanBody.dossierRef ? { dossierRef: cleanBody.dossierRef } : {}),
             legalGovernance
           })
         });
@@ -805,7 +879,7 @@ export const apiService = {
         const isDeny =
           localData?.verdict === 'DENY' || localRes.status === 403 || !localRes.ok;
 
-        return normalizeVerdictResponse(
+        const normalized = normalizeVerdictResponse(
           {
             ...localData,
             success: !isDeny,
@@ -831,6 +905,20 @@ export const apiService = {
           },
           { simulation: isSimulation, tenantId: resolvedTenant }
         );
+
+        const resolvedAlias = maskProtocolIdentifier(
+          localData?.code || maskedCommandCode || ''
+        );
+        return {
+          ...normalized,
+          ...(resolvedAlias
+            ? {
+                code: resolvedAlias,
+                alias: resolvedAlias,
+                processName: resolveSpanishProcessLabel(resolvedAlias, localData?.processName)
+              }
+            : {})
+        };
       } catch (e) {
         return normalizeVerdictResponse(
           {
@@ -862,7 +950,7 @@ export const apiService = {
 
       const data = await res?.json().catch(() => ({}));
       if (res && res.ok) {
-        return normalizeVerdictResponse(
+        const normalized = normalizeVerdictResponse(
           {
             ...data,
             legalGovernance: data?.legalGovernance || legalGovernance
@@ -872,6 +960,20 @@ export const apiService = {
             tenantId: resolvedTenant
           }
         );
+
+        const resolvedAlias = maskProtocolIdentifier(
+          data?.code || maskedCommandCode || ''
+        );
+        return {
+          ...normalized,
+          ...(resolvedAlias
+            ? {
+                code: resolvedAlias,
+                alias: resolvedAlias,
+                processName: resolveSpanishProcessLabel(resolvedAlias, data?.processName)
+              }
+            : {})
+        };
       }
 
       const isAuthError = res?.status === 401;

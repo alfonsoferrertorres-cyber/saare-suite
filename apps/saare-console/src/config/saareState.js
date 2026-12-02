@@ -75,6 +75,28 @@ export const SAARE_CONFIG = Object.freeze({
     'EU AI Act / RGPD / ISO/IEC 42001 / CCN-STIC 863 / ISO 27037'
   ),
 
+  MODULES: Object.freeze({
+    RUNTIME: Object.freeze({
+      code: 'SEGURIDAD-OPERATIVA',
+      label: 'Seguridad operativa',
+      path: '/runtime',
+      description: 'Filtrado ex-ante en tiempo de ejecución y controles operativos en vivo'
+    }),
+    GOVERNANCE: Object.freeze({
+      code: 'CUMPLIMIENTO-NORMATIVO',
+      label: 'Cumplimiento normativo',
+      path: '/governance',
+      description: 'Marcos normativos, control HITL, expedientes y cartera multi-tenant'
+    })
+  }),
+
+  PORTFOLIO: Object.freeze({
+    HIDE_DEMO_BY_DEFAULT: parseBooleanEnv(['VITE_HIDE_DEMO_CLIENTS'], false),
+    HIDDEN_STORAGE_KEY: 'saare_hidden_portfolio_tenants',
+    SEATS_STORAGE_PREFIX: 'saare_tenant_seats_v1_',
+    MAX_SEATS_PER_TENANT: getFiniteNumberEnv(['VITE_MAX_SEATS_PER_TENANT'], 10000)
+  }),
+
   GOVERNANCE: Object.freeze({
     AI_IS_RESPONSIBLE_SUBJECT: false,
     TENANT_ISOLATION_STRICT: parseBooleanEnv(['VITE_TENANT_ISOLATION_STRICT'], true),

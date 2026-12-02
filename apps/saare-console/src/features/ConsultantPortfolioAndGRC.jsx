@@ -265,7 +265,11 @@ export default function ConsultantPortfolioAndGRC({
         : null;
 
       const rulesBonus = Math.min(20, (Array.isArray(customRules) ? customRules.length : 0) * 5);
-      const isSealed = Boolean(scopedBatch?.batchId || scopedBatch?.merkleRoot);
+      const isSealed = Boolean(
+        scopedBatch?.batchId ||
+          scopedBatch?.merkleRoot ||
+          scopedBatch?.timestampSeal?.status === 'SEALED'
+      );
       const dynamicIsoScore =
         totalEv === 0 && !isSealed && rulesBonus === 0
           ? 0
@@ -380,11 +384,13 @@ export default function ConsultantPortfolioAndGRC({
     }));
   };
 
+  const merkleRequiredForExport = Boolean(
+    grcMatrix?.consultantWorkflow?.merkleBatchRequiredForGrantExport
+  );
+  const exportBlockedByMerkle = merkleRequiredForExport && !activeTenant.merkleSealed;
+
   const handleExportDossier = (kind) => {
-    if (
-      grcMatrix?.consultantWorkflow?.merkleBatchRequiredForGrantExport &&
-      !activeTenant.merkleSealed
-    ) {
+    if (exportBlockedByMerkle) {
       setExportStatus(
         `Bloqueado por regla GRC: el tenant ${activeTenant.tenantId} aún no tiene un lote Merkle sellado para exportar ${kind}.`
       );
@@ -458,6 +464,17 @@ export default function ConsultantPortfolioAndGRC({
     fontSize: '0.74rem',
     fontWeight: '600',
     cursor: 'pointer'
+  };
+
+  const disabledBtnStyle = {
+    padding: '7px 13px',
+    borderRadius: '8px',
+    background: UI_THEME.mutedBarBg,
+    color: UI_THEME.textMuted,
+    border: `1px solid ${UI_THEME.border}`,
+    fontSize: '0.74rem',
+    fontWeight: '600',
+    cursor: 'not-allowed'
   };
 
   const pdcaToneMap = {
@@ -690,6 +707,9 @@ export default function ConsultantPortfolioAndGRC({
             <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: UI_THEME.textSecondary }}>
               Lote activo: <code className="saare-mono">{toSafeText(activeTenant.lastBatchId)}</code> · Pruebas verificadas:{' '}
               <strong className="saare-mono">{toSafeText(activeTenant.verifiedProofs)}</strong>
+              {merkleRequiredForExport && !activeTenant.merkleSealed
+                ? ' · Requiere lote Merkle sellado para exportar expedientes de ayuda'
+                : ''}
             </p>
           </div>
 
@@ -707,14 +727,14 @@ export default function ConsultantPortfolioAndGRC({
             <button
               type="button"
               onClick={() => handleExportDossier('SOA_ISO42001')}
-              style={secondaryBtnStyle}
+              style={exportBlockedByMerkle ? disabledBtnStyle : secondaryBtnStyle}
             >
               Exportar SoA ISO 42001 (.JSON)
             </button>
             <button
               type="button"
               onClick={() => handleExportDossier('DOSSIER_SUBVENCIONES')}
-              style={primaryBtnStyle}
+              style={exportBlockedByMerkle ? disabledBtnStyle : primaryBtnStyle}
             >
               Exportar Dossier Subvención (.JSON)
             </button>
@@ -724,9 +744,9 @@ export default function ConsultantPortfolioAndGRC({
         {exportStatus && (
           <div
             style={{
-              background: UI_THEME.blueBg,
-              border: '1px solid #93C5FD',
-              color: UI_THEME.blue,
+              background: exportBlockedByMerkle ? UI_THEME.amberBg : UI_THEME.blueBg,
+              border: `1px solid ${exportBlockedByMerkle ? '#FCD34D' : '#93C5FD'}`,
+              color: exportBlockedByMerkle ? UI_THEME.amber : UI_THEME.blue,
               borderRadius: '10px',
               padding: '10px 14px',
               fontSize: '0.76rem',

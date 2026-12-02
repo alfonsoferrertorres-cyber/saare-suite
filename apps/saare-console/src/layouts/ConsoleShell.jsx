@@ -23,7 +23,10 @@ const SHELL_PALETTE = {
   allowBorder: '#7C9487',
   denyBg: '#E7D8D6',
   denyText: '#5C231E',
-  denyBorder: '#B88984'
+  denyBorder: '#B88984',
+  linkBg: '#DCE8E6',
+  linkText: '#134E4A',
+  linkBorder: '#6BA39E'
 };
 
 const ROLE_LABELS = {
@@ -93,6 +96,7 @@ export default function ConsoleShell({
   children,
   detailPanel = null,
   availableTenants = [],
+  onLinkNode,
   onLogout,
   headerActions = null,
   logoSrc = defaultSaareLogo
@@ -384,6 +388,7 @@ export default function ConsoleShell({
           >
             <button
               type="button"
+              aria-pressed={routeMode === 'CLOUD_EDGE'}
               disabled={routeBusy}
               onClick={() => handleSwitchRouteMode('CLOUD_EDGE')}
               style={{
@@ -403,6 +408,7 @@ export default function ConsoleShell({
             </button>
             <button
               type="button"
+              aria-pressed={routeMode === 'LOCAL_SIDECAR'}
               disabled={routeBusy}
               onClick={() => handleSwitchRouteMode('LOCAL_SIDECAR')}
               style={{
@@ -443,6 +449,26 @@ export default function ConsoleShell({
           >
             {loadingNode ? 'Comprobando...' : 'Refrescar estado'}
           </button>
+
+          {typeof onLinkNode === 'function' && (
+            <button
+              type="button"
+              onClick={onLinkNode}
+              style={{
+                padding: '6px 10px',
+                borderRadius: '6px',
+                background: SHELL_PALETTE.linkBg,
+                color: SHELL_PALETTE.linkText,
+                border: `1px solid ${SHELL_PALETTE.linkBorder}`,
+                fontSize: '0.72rem',
+                fontWeight: '700',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              Vincular Nodo L7
+            </button>
+          )}
 
           {headerActions}
 

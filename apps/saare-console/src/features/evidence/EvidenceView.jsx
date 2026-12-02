@@ -1,8 +1,9 @@
 // saare-console/src/features/evidence/EvidenceView.jsx
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useConsole, normalizeConsoleTenantId } from '../../context/ConsoleContext';
 import { sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS } from '../../domain/contracts';
+import { SAARE_CONFIG } from '../../config/saareState';
 
 const UI_THEME = {
   cardBg: '#FFFFFF',
@@ -48,6 +49,7 @@ function extractEvidenceHash(ev) {
     ev.hash ||
     ev.merkleRoot ||
     ev.leafHash ||
+    ev.ms3v_hash ||
     ev.rawJson?.ms3v_hash ||
     ev.rawJson?.hash ||
     ev.rawJson?.merkleRoot ||
@@ -68,6 +70,46 @@ function extractEvidenceReason(ev) {
       ? 'Bloqueo preventivo por regla o umbral de seguridad'
       : 'Evaluación conforme sin incidencia crítica')
   );
+}
+
+function normalizeBridgeTraceItem(item, fallbackTenant = '') {
+  if (!item || typeof item !== 'object') return null;
+  const itemTenant = cleanTenantValue(
+    item.tenant || item.tenantId || item.tenant_id || item.raw?.tenant_id || fallbackTenant
+  );
+  if (fallbackTenant && itemTenant && itemTenant !== fallbackTenant) {
+    return null;
+  }
+
+  const id = String(item.id || item.evidence_id || item.trace_id || '').trim();
+  if (!id) return null;
+
+  const rawTs = item.timestamp || item.rawTimestamp || new Date().toISOString();
+  const parsedDate = new Date(rawTs);
+  const timeStr = Number.isNaN(parsedDate.getTime())
+    ? String(item.time || '—')
+    : parsedDate.toLocaleTimeString();
+
+  const decision = String(
+    item.decision || (String(item.verdict || '').toUpperCase().includes('RECHAZ') ? 'DENY' : 'ALLOW')
+  )
+    .trim()
+    .toUpperCase();
+
+  return {
+    id,
+    evidenceId: String(item.evidence_id || item.evidenceId || id).trim(),
+    time: item.time || timeStr,
+    rawTimestamp: rawTs,
+    cat: item.cat || (decision === 'DENY' ? 'POLICY_DENY' : 'EX_ANTE_L7'),
+    prompt: item.prompt || item.sanitizedPrompt || '(Sin instrucción)',
+    verdict: item.verdict || decision,
+    decision,
+    tenant: itemTenant || fallbackTenant,
+    merkleRoot: item.ms3v_hash || item.merkleRoot || item.hash || '',
+    hash: item.hash || item.ms3v_hash || item.merkleRoot || '',
+    rawJson: item.rawJson || item.raw || item
+  };
 }
 
 function StatusPill({ text, tone = 'neutral' }) {
@@ -150,6 +192,9 @@ export default function EvidenceView({
   const [selectedId, setSelectedId] = useState('');
   const [showRawJson, setShowRawJson] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
+  const [actionNotice, setActionNotice] = useState('');
+  const [bridgeTraces, setBridgeTraces] = useState([]);
+  const [localInclusionMap, setLocalInclusionMap] = useState({});
 
   const onSelectEvidenceRef = useRef(onSelectEvidence);
   useEffect(() => {
@@ -158,6 +203,88 @@ export default function EvidenceView({
 
   const cleanTenant = cleanTenantValue(tenantId || '');
   const canVerify = can(CONSOLE_ACTIONS.VERIFY_SIGNATURE) || can(CONSOLE_ACTIONS.SYNC_VAULT);
+
+  const requestBridgeTraces = useCallback((targetTenant) => {
+    if (!targetTenant || typeof window === 'undefined') return;
+    const msg = {
+      source: 'SAARE_CONSOLE_WEB',
+      type: 'SAARE_GET_EVIDENCE_TRACES',
+      payload: { tenantId: targetTenant }
+    };
+    try {
+      window.postMessage(msg, window.location.origin);
+    } catch {
+      // Ignorar si no hay receptor
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('saare:console:bridge', { detail: msg }));
+    } catch {
+      // Ignorar errores de evento
+    }
+  }, []);
+
+  useEffect(() => {
+    setBridgeTraces([]);
+    setLocalInclusionMap({});
+    if (cleanTenant) {
+      requestBridgeTraces(cleanTenant);
+    }
+  }, [cleanTenant, requestBridgeTraces]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const ingestTracesPayload = (detail) => {
+      if (!detail || detail.source !== 'SAARE_L7_EXTENSION') return;
+      if (detail.type !== 'SAARE_EVIDENCE_TRACES_STATE' && detail.type !== 'SAARE_INSPECT_PROMPT_RESULT') {
+        return;
+      }
+
+      const msgTenant = cleanTenantValue(detail.tenantId || '');
+      if (cleanTenant && msgTenant && msgTenant !== cleanTenant) return;
+
+      const incomingList = Array.isArray(detail.traces) ? detail.traces : [];
+      if (incomingList.length > 0) {
+        const normalized = incomingList
+          .map((item) => normalizeBridgeTraceItem(item, cleanTenant))
+          .filter(Boolean);
+
+        setBridgeTraces((prev) => {
+          const map = new Map();
+          normalized.forEach((item) => map.set(item.evidenceId || item.id, item));
+          prev.forEach((item) => {
+            const key = item.evidenceId || item.id;
+            if (!map.has(key)) map.set(key, item);
+          });
+          return Array.from(map.values()).slice(0, 200);
+        });
+      }
+    };
+
+    const onWindowMessage = (event) => {
+      if (event.source !== window) return;
+      ingestTracesPayload(event.data);
+    };
+
+    const onCustomEvent = (event) => {
+      ingestTracesPayload(event?.detail);
+    };
+
+    window.addEventListener('message', onWindowMessage);
+    window.addEventListener('saare:extension:bridge', onCustomEvent);
+    return () => {
+      window.removeEventListener('message', onWindowMessage);
+      window.removeEventListener('saare:extension:bridge', onCustomEvent);
+    };
+  }, [cleanTenant]);
+
+  const effectiveInclusionMap = useMemo(
+    () => ({
+      ...(inclusionStatusByEvidence || {}),
+      ...localInclusionMap
+    }),
+    [inclusionStatusByEvidence, localInclusionMap]
+  );
 
   const scopedBatch = useMemo(() => {
     if (!forensicBatch || !cleanTenant) return null;
@@ -171,16 +298,30 @@ export default function EvidenceView({
   }, [forensicBatch, cleanTenant]);
 
   const scopedEvidences = useMemo(() => {
-    const list = Array.isArray(evidences) ? evidences : [];
     if (!cleanTenant) return [];
-    return list.filter((item) => {
+    const primaryList = Array.isArray(evidences) ? evidences : [];
+    const mergedMap = new Map();
+
+    primaryList.forEach((item) => {
       const itemTenant = cleanTenantValue(
         item?.tenant || item?.tenantId || item?.tenant_id || item?.rawJson?.tenant_id || ''
       );
-      if (!itemTenant) return false;
-      return itemTenant === cleanTenant;
+      if (!itemTenant || itemTenant !== cleanTenant) return;
+      const key = String(item.evidenceId || item.id || '').trim();
+      if (key) mergedMap.set(key, item);
     });
-  }, [evidences, cleanTenant]);
+
+    bridgeTraces.forEach((item) => {
+      const itemTenant = cleanTenantValue(item?.tenant || '');
+      if (itemTenant && itemTenant !== cleanTenant) return;
+      const key = String(item.evidenceId || item.id || '').trim();
+      if (key && !mergedMap.has(key)) {
+        mergedMap.set(key, item);
+      }
+    });
+
+    return Array.from(mergedMap.values());
+  }, [evidences, bridgeTraces, cleanTenant]);
 
   const filteredEvidences = useMemo(() => {
     const q = String(searchQuery || '').trim().toLowerCase();
@@ -210,6 +351,7 @@ export default function EvidenceView({
     setSelectedId('');
     setShowRawJson(false);
     setCopiedHash(false);
+    setActionNotice('');
     if (typeof onSelectEvidenceRef.current === 'function') {
       onSelectEvidenceRef.current(null);
     }
@@ -234,12 +376,16 @@ export default function EvidenceView({
 
   const verifiedCount = useMemo(() => {
     const scopedIds = new Set(scopedEvidences.map((ev) => ev.id));
-    return Object.entries(inclusionStatusByEvidence || {}).filter(
+    return Object.entries(effectiveInclusionMap).filter(
       ([id, status]) => scopedIds.has(id) && status === 'VERIFIED'
     ).length;
-  }, [inclusionStatusByEvidence, scopedEvidences]);
+  }, [effectiveInclusionMap, scopedEvidences]);
 
-  const hasBatch = Boolean(scopedBatch?.batchId || scopedBatch?.merkleRoot);
+  const hasBatch = Boolean(
+    scopedBatch?.batchId ||
+      scopedBatch?.merkleRoot ||
+      scopedBatch?.timestampSeal?.status === 'SEALED'
+  );
   const canSealBatch = Boolean(cleanTenant) && scopedEvidences.length > 0 && !isSealingBatch;
 
   const verificationPct =
@@ -287,6 +433,35 @@ export default function EvidenceView({
     }
   };
 
+  const handleSyncVaultClick = () => {
+    if (!cleanTenant) return;
+    requestBridgeTraces(cleanTenant);
+    if (typeof onSyncVault === 'function') {
+      onSyncVault(cleanTenant);
+    }
+  };
+
+  const handleVerifyClick = async (ev) => {
+    if (!canVerify || !hasBatch || typeof onVerifyEvidenceInclusion !== 'function') return;
+    setActionNotice(`Verificando prueba de inclusión Merkle para ${ev.id}...`);
+    try {
+      const res = await onVerifyEvidenceInclusion(ev);
+      if (typeof res === 'string' && res.trim()) {
+        const normalizedStatus = res.trim().toUpperCase();
+        setLocalInclusionMap((prev) => ({ ...prev, [ev.id]: normalizedStatus }));
+        setActionNotice(`Verificación de ${ev.id}: ${normalizedStatus}`);
+      } else if (res && typeof res === 'object' && res.status) {
+        const normalizedStatus = String(res.status).trim().toUpperCase();
+        setLocalInclusionMap((prev) => ({ ...prev, [ev.id]: normalizedStatus }));
+        setActionNotice(`Verificación de ${ev.id}: ${normalizedStatus}`);
+      } else {
+        setActionNotice(`Comprobación de inclusión enviada para ${ev.id}.`);
+      }
+    } catch (err) {
+      setActionNotice(err?.message || `Error al verificar la inclusión de ${ev.id}.`);
+    }
+  };
+
   const cardStyle = {
     background: UI_THEME.cardBg,
     border: `1px solid ${UI_THEME.border}`,
@@ -324,7 +499,7 @@ export default function EvidenceView({
     borderRadius: '8px',
     background: UI_THEME.secondaryBtnBg,
     color: disabled ? UI_THEME.textMuted : UI_THEME.secondaryBtnText,
-    border: `1px solid ${UI_THEME.borderStrong}`,
+    border: `1px solid ${disabled ? UI_THEME.border : UI_THEME.borderStrong}`,
     fontSize: '0.73rem',
     fontWeight: '600',
     cursor: disabled ? 'not-allowed' : 'pointer',
@@ -377,7 +552,10 @@ export default function EvidenceView({
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Verificaciones de integridad</span>
-            <StatusPill text={`${verificationPct}%`} tone={verificationPct === 100 && scopedEvidences.length > 0 ? 'success' : 'blue'} />
+            <StatusPill
+              text={`${verificationPct}%`}
+              tone={verificationPct === 100 && scopedEvidences.length > 0 ? 'success' : 'blue'}
+            />
           </div>
           <strong
             className="saare-mono"
@@ -437,11 +615,28 @@ export default function EvidenceView({
             RFC 3161 · {cleanTenant || 'Sin asignar'}
           </strong>
           <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
-            Cadena de custodia forense
+            {SAARE_CONFIG.MERKLE_ROOT_VERSION} · Cadena de custodia forense
           </span>
           <ProgressBar value={scopedBatch?.timestampSeal?.status ? 100 : 35} color="#0284C7" />
         </div>
       </section>
+
+      {actionNotice && (
+        <div
+          role="status"
+          style={{
+            padding: '9px 14px',
+            borderRadius: '10px',
+            background: UI_THEME.tealBg,
+            border: '1px solid #99F6E4',
+            color: UI_THEME.teal,
+            fontSize: '0.74rem',
+            fontWeight: '600'
+          }}
+        >
+          {actionNotice}
+        </div>
+      )}
 
       {scopedEvidences.length > 0 && (!hasBatch || verifiedCount === 0) && (
         <div
@@ -457,7 +652,8 @@ export default function EvidenceView({
           }}
         >
           <strong>Estado inicial normal:</strong> {scopedEvidences.length} evidencia(s) en bóveda
-          sin lote Merkle sellado ni pruebas de inclusión verificadas todavía.
+          sin lote Merkle sellado ni pruebas de inclusión verificadas todavía. Sella el lote Merkle para
+          habilitar la verificación individual y la exportación de expedientes.
         </div>
       )}
 
@@ -476,11 +672,11 @@ export default function EvidenceView({
           </h3>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            {typeof onSyncVault === 'function' && (
+            {(typeof onSyncVault === 'function' || cleanTenant) && (
               <button
                 type="button"
                 disabled={isFetchingVault || !cleanTenant}
-                onClick={() => onSyncVault(cleanTenant)}
+                onClick={handleSyncVaultClick}
                 style={{
                   ...secondaryBtnStyle(isFetchingVault || !cleanTenant),
                   cursor: isFetchingVault ? 'wait' : !cleanTenant ? 'not-allowed' : 'pointer'
@@ -596,7 +792,7 @@ export default function EvidenceView({
                   const decision = normalizeDecision(ev);
                   const isDeny = decision === 'DENY';
                   const isSelected = selectedId === ev.id;
-                  const inclusionState = inclusionStatusByEvidence?.[ev.id];
+                  const inclusionState = effectiveInclusionMap?.[ev.id];
                   const isVerified = inclusionState === 'VERIFIED';
 
                   return (
@@ -681,7 +877,8 @@ export default function EvidenceView({
                             <button
                               type="button"
                               disabled={!canVerify || !hasBatch}
-                              onClick={() => onVerifyEvidenceInclusion(ev)}
+                              title={!hasBatch ? 'Sella primero un lote Merkle para verificar inclusión' : 'Verificar prueba de inclusión'}
+                              onClick={() => handleVerifyClick(ev)}
                               style={secondaryBtnStyle(!canVerify || !hasBatch)}
                             >
                               Verificar

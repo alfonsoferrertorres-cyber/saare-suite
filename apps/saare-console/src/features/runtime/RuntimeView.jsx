@@ -32,6 +32,101 @@ const UI_THEME = {
   redBorder: '#FCA5A5'
 };
 
+const OPAQUE_ALIAS_BY_RAW_CODE = {
+  'SAARE-MD-VERD': 'POL-VERD-01',
+  'SAARE-MD-LEGAL': 'POL-LEGAL-02',
+  'SAARE-MD-FOR': 'POL-FOR-03',
+  'SAARE-MD-CORP': 'POL-CORP-04',
+  'SAARE-MD-SECU': 'POL-SECU-05',
+  'SAARE-MD-IPRES': 'POL-IPRES-06',
+  'SAARE-MD-CUST': 'POL-CUST-07',
+  'SAARE-MD-COMPLIANCE': 'POL-COMP-08',
+  'SAARE-MD-DEEP': 'POL-DEEP-09',
+  'SAARE-MD-FRIA': 'POL-FRIA-10',
+  'INICIAR_CUMPLIMIENTO_EXANTE_SAARE': 'POL-INIT-00',
+  'KILL-SWITCH': 'CTL-HALT-99',
+  'SAARE_CONTROL.PY --KILL': 'CTL-HALT-99'
+};
+
+const SPANISH_LABEL_BY_ALIAS = {
+  'POL-VERD-01': 'Veredicto',
+  'POL-LEGAL-02': 'Revisión jurídica',
+  'POL-FOR-03': 'Análisis forense',
+  'POL-CORP-04': 'Gobierno corporativo',
+  'POL-SECU-05': 'Seguridad',
+  'POL-IPRES-06': 'Propiedad intelectual',
+  'POL-CUST-07': 'Cadena de custodia',
+  'POL-COMP-08': 'Cumplimiento',
+  'POL-DEEP-09': 'Autenticidad',
+  'POL-FRIA-10': 'Impacto (FRIA)',
+  'POL-INIT-00': 'Iniciar control',
+  'CTL-HALT-99': 'Detener flujo'
+};
+
+const SPANISH_LABEL_BY_RAW_CODE = {
+  'SAARE-MD-VERD': 'Veredicto',
+  'SAARE-MD-LEGAL': 'Revisión jurídica',
+  'SAARE-MD-FOR': 'Análisis forense',
+  'SAARE-MD-CORP': 'Gobierno corporativo',
+  'SAARE-MD-SECU': 'Seguridad',
+  'SAARE-MD-IPRES': 'Propiedad intelectual',
+  'SAARE-MD-CUST': 'Cadena de custodia',
+  'SAARE-MD-COMPLIANCE': 'Cumplimiento',
+  'SAARE-MD-DEEP': 'Autenticidad',
+  'SAARE-MD-FRIA': 'Impacto (FRIA)',
+  'INICIAR_CUMPLIMIENTO_EXANTE_SAARE': 'Iniciar control',
+  'KILL-SWITCH': 'Detener flujo',
+  'SAARE_CONTROL.PY --KILL': 'Detener flujo'
+};
+
+const PROCESS_DESCRIPTION_BY_ALIAS = {
+  'POL-VERD-01': 'Revisa qué está confirmado, qué es inferencia y qué falta por contrastar',
+  'POL-LEGAL-02': 'Comprueba encuadre legal, normativa aplicable y necesidad de revisión humana',
+  'POL-FOR-03': 'Ordena hechos, secuencia y trazabilidad del caso',
+  'POL-CORP-04': 'Resume riesgos operativos, controles y criterio de gestión',
+  'POL-SECU-05': 'Revisa riesgos de exposición, inyección o fuga de información',
+  'POL-IPRES-06': 'Advierte sobre confidencialidad, titularidad o uso de activos',
+  'POL-CUST-07': 'Comprueba integridad y trazabilidad del registro',
+  'POL-COMP-08': 'Revisa adecuación a marcos normativos y políticas del tenant',
+  'POL-DEEP-09': 'Evalúa señales de alteración o manipulación del contenido',
+  'POL-FRIA-10': 'Revisa riesgos e impactos relevantes en el expediente',
+  'POL-INIT-00': 'Prepara el entorno de control ex-ante del tenant',
+  'CTL-HALT-99': 'Detiene de forma segura la operación activa'
+};
+
+function resolveOpaqueAlias(cmd) {
+  if (!cmd) return '';
+  if (cmd.alias) return String(cmd.alias).trim().toUpperCase();
+  const rawCode = String(cmd.code || '').trim().toUpperCase();
+  if (OPAQUE_ALIAS_BY_RAW_CODE[rawCode]) {
+    return OPAQUE_ALIAS_BY_RAW_CODE[rawCode];
+  }
+  if (/^(POL|CTL)-[A-Z0-9-]+$/i.test(rawCode)) {
+    return rawCode;
+  }
+  return `POL-${rawCode.replace(/[^A-Z0-9]+/g, '-').slice(0, 16) || 'GEN'}`;
+}
+
+function resolveNormalSpanishName(cmd, aliasCode) {
+  const rawCode = String(cmd?.code || '').trim().toUpperCase();
+  if (SPANISH_LABEL_BY_ALIAS[aliasCode]) return SPANISH_LABEL_BY_ALIAS[aliasCode];
+  if (SPANISH_LABEL_BY_RAW_CODE[rawCode]) return SPANISH_LABEL_BY_RAW_CODE[rawCode];
+
+  const candidateLabel = String(cmd?.label || '').trim();
+  if (candidateLabel && !/SAARE-|KILL-SWITCH|INICIAR_CUMPLIMIENTO/i.test(candidateLabel)) {
+    return candidateLabel;
+  }
+  return 'Revisión de proceso';
+}
+
+function resolveProcessDescription(cmd, aliasCode, normalName) {
+  const rawDesc = String(cmd?.description || cmd?.tooltip || '').trim();
+  if (rawDesc && !/SAARE-|KILL-SWITCH|INICIAR_CUMPLIMIENTO/i.test(rawDesc)) {
+    return rawDesc;
+  }
+  return PROCESS_DESCRIPTION_BY_ALIAS[aliasCode] || `Ejecuta el proceso de ${normalName.toLowerCase()}`;
+}
+
 const SAMPLE_PROMPTS = [
   {
     label: 'Consulta limpia',
@@ -115,7 +210,29 @@ export default function RuntimeView({
     can(CONSOLE_ACTIONS.EXECUTE_L7_INFERENCE) || can(CONSOLE_ACTIONS.EVALUATE_SIMULATION);
 
   const cleanTenant = sanitizeTenantCode(tenantId || '');
-  const commandsList = Array.isArray(protocolCommands) ? protocolCommands : [];
+  const commandsList = (Array.isArray(protocolCommands) ? protocolCommands : []).map((cmd) => {
+    const alias = resolveOpaqueAlias(cmd);
+    const displayName = resolveNormalSpanishName(cmd, alias);
+    const description = resolveProcessDescription(cmd, alias, displayName);
+    return {
+      ...cmd,
+      alias,
+      displayName,
+      description
+    };
+  });
+
+  const isCommandEnabled = (cmd) => {
+    const aliasKey = cmd.alias;
+    const rawKey = cmd.code;
+    if (aliasKey && Object.prototype.hasOwnProperty.call(protocolCommandsEnabled || {}, aliasKey)) {
+      return protocolCommandsEnabled[aliasKey] !== false;
+    }
+    if (rawKey && Object.prototype.hasOwnProperty.call(protocolCommandsEnabled || {}, rawKey)) {
+      return protocolCommandsEnabled[rawKey] !== false;
+    }
+    return true;
+  };
 
   const handleRunExAnte = async (overrideText = null) => {
     setLocalError('');
@@ -128,13 +245,18 @@ export default function RuntimeView({
     }
 
     if (!canEvaluateL7) {
-      setLocalError('El rol actual no tiene permisos para ejecutar evaluaciones L7.');
+      setLocalError('El rol actual no tiene permisos para ejecutar controles en seguridad operativa.');
+      return;
+    }
+
+    if (!cleanTenant) {
+      setLocalError('Selecciona o aplica un tenant activo antes de ejecutar controles en vivo.');
       return;
     }
 
     if (typeof onExecuteTestExAnte === 'function') {
       try {
-        await onExecuteTestExAnte(trimmed);
+        await onExecuteTestExAnte(trimmed, { tenantId: cleanTenant });
       } catch (err) {
         setLocalError(err?.message || 'Error al ejecutar la evaluación ex-ante.');
       }
@@ -145,35 +267,46 @@ export default function RuntimeView({
     setLocalError('');
     if (!cmd) return;
 
-    const isEnabled = protocolCommandsEnabled?.[cmd.code] !== false;
-    if (!isEnabled) {
-      setLocalError(`El comando ${cmd.code} está desactivado en este tenant.`);
+    const aliasCode = cmd.alias || resolveOpaqueAlias(cmd);
+    if (!isCommandEnabled(cmd)) {
+      setLocalError(`El control "${cmd.displayName}" está desactivado en el tenant ${cleanTenant || 'actual'}.`);
       return;
     }
 
     if (!canExecuteCommands) {
-      setLocalError(`El rol actual no tiene permisos para ejecutar ${cmd.code}.`);
+      setLocalError(`El rol actual no tiene permisos para ejecutar "${cmd.displayName}".`);
+      return;
+    }
+
+    if (!cleanTenant) {
+      setLocalError('Selecciona o aplica un tenant activo antes de ejecutar controles operativos.');
       return;
     }
 
     if (typeof onExecuteProtocolCommand === 'function') {
       try {
-        await onExecuteProtocolCommand(cmd);
+        await onExecuteProtocolCommand({
+          ...cmd,
+          code: aliasCode,
+          alias: aliasCode,
+          tenantId: cleanTenant,
+          dossierRef: String(dossierValue || '').trim() || undefined
+        });
       } catch (err) {
-        setLocalError(err?.message || `Error al ejecutar el comando ${cmd.code}.`);
+        setLocalError(err?.message || `Error al ejecutar "${cmd.displayName}".`);
       }
     }
   };
 
-  const handleToggleCommandState = async (event, code) => {
+  const handleToggleCommandState = async (event, toggleKey, displayName) => {
     event.preventDefault();
     event.stopPropagation();
     if (typeof onToggleProtocolCommand !== 'function') return;
     setLocalError('');
     try {
-      await onToggleProtocolCommand(code);
+      await onToggleProtocolCommand(toggleKey, { tenantId: cleanTenant });
     } catch (err) {
-      setLocalError(err?.message || `No se pudo cambiar el estado de ${code}.`);
+      setLocalError(err?.message || `No se pudo cambiar el estado de "${displayName}".`);
     }
   };
 
@@ -181,9 +314,9 @@ export default function RuntimeView({
     if (typeof onSetAllProtocolCommands !== 'function') return;
     setLocalError('');
     try {
-      await onSetAllProtocolCommands(enabled);
+      await onSetAllProtocolCommands(enabled, { tenantId: cleanTenant });
     } catch (err) {
-      setLocalError(err?.message || 'No se pudo actualizar el estado de los comandos.');
+      setLocalError(err?.message || 'No se pudo actualizar el estado de los controles operativos.');
     }
   };
 
@@ -192,6 +325,13 @@ export default function RuntimeView({
     String(testResult?.verdict || '').toUpperCase().includes('RECHAZADO') ||
     String(testResult?.verdict || '').toUpperCase().includes('BLOQUEADO') ||
     String(testResult?.verdict || '').toUpperCase().includes('NO AUTORIZADO');
+
+  const outputAlias = protocolOutput
+    ? resolveOpaqueAlias({ code: protocolOutput.code, alias: protocolOutput.alias })
+    : '';
+  const outputDisplayName = protocolOutput
+    ? resolveNormalSpanishName(protocolOutput, outputAlias)
+    : '';
 
   const cardStyle = {
     background: UI_THEME.cardBg,
@@ -231,7 +371,7 @@ export default function RuntimeView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
-      <section style={cardStyle} aria-label="Evaluación ex-ante en runtime L7">
+      <section style={cardStyle} aria-label="Seguridad operativa en tiempo de ejecución">
         <div
           style={{
             display: 'flex',
@@ -243,7 +383,7 @@ export default function RuntimeView({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
-              Interceptor Ex-Ante L7
+              Seguridad operativa · Interceptor ex-ante
             </h3>
             <StatusPill text={`PEP: ${nodeStatus?.mode || 'FAIL-CLOSED'}`} tone="blue" />
           </div>
@@ -253,6 +393,10 @@ export default function RuntimeView({
             <strong style={{ color: UI_THEME.textPrimary }}>{routeMode}</strong>
           </span>
         </div>
+
+        <p style={{ margin: 0, fontSize: '0.74rem', color: UI_THEME.textSecondary }}>
+          Filtrado en tiempo real, contención de fugas o inyección y respuesta Fail-Closed aislada por tenant.
+        </p>
 
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
           <span style={{ fontSize: '0.72rem', color: UI_THEME.textMuted, fontWeight: '600' }}>
@@ -400,7 +544,7 @@ export default function RuntimeView({
         )}
       </section>
 
-      <section style={cardStyle} aria-label="Comandos de protocolo S.A.A.R.E.">
+      <section style={cardStyle} aria-label="Controles operativos de ejecución">
         <div
           style={{
             display: 'flex',
@@ -411,7 +555,7 @@ export default function RuntimeView({
           }}
         >
           <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
-            Comandos de Protocolo
+            Controles operativos en vivo ({cleanTenant || 'Sin tenant'})
           </h3>
 
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -475,8 +619,15 @@ export default function RuntimeView({
         {commandsList.length > 0 ? (
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {commandsList.map((cmd) => {
-              const isEnabled = protocolCommandsEnabled?.[cmd.code] !== false;
-              const isRunning = runningProtocolCode === cmd.code;
+              const aliasCode = cmd.alias;
+              const displayName = cmd.displayName;
+              const description = cmd.description;
+              const toggleKey = Object.prototype.hasOwnProperty.call(protocolCommandsEnabled || {}, cmd.code)
+                ? cmd.code
+                : aliasCode;
+              const isEnabled = isCommandEnabled(cmd);
+              const isRunning =
+                runningProtocolCode === cmd.code || runningProtocolCode === aliasCode;
               const executeDisabled = !isEnabled || Boolean(runningProtocolCode) || !canExecuteCommands;
               const canToggle = typeof onToggleProtocolCommand === 'function';
 
@@ -509,7 +660,7 @@ export default function RuntimeView({
 
               return (
                 <div
-                  key={cmd.code}
+                  key={aliasCode || cmd.code}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -526,8 +677,8 @@ export default function RuntimeView({
                     onClick={() => handleRunCommand(cmd)}
                     title={
                       isEnabled
-                        ? `Ejecutar ${cmd.code}`
-                        : `${cmd.code} está desactivado (OFF)`
+                        ? `${displayName}: ${description}`
+                        : `${displayName} está desactivado (OFF) — ${description}`
                     }
                     style={{
                       padding: '7px 11px',
@@ -544,14 +695,14 @@ export default function RuntimeView({
                       whiteSpace: 'nowrap'
                     }}
                   >
-                    {isRunning ? `Ejecutando ${cmd.code}...` : `${cmd.label} (${cmd.code})`}
+                    {isRunning ? `Ejecutando ${displayName}...` : displayName}
                   </button>
 
                   {canToggle && (
                     <button
                       type="button"
-                      onClick={(e) => handleToggleCommandState(e, cmd.code)}
-                      title={`Cambiar disponibilidad de ${cmd.code} (${isEnabled ? 'ON → OFF' : 'OFF → ON'})`}
+                      onClick={(e) => handleToggleCommandState(e, toggleKey, displayName)}
+                      title={`Cambiar disponibilidad de ${displayName} (${isEnabled ? 'ON → OFF' : 'OFF → ON'})`}
                       className="saare-mono"
                       style={{
                         padding: '7px 9px',
@@ -574,7 +725,7 @@ export default function RuntimeView({
           </div>
         ) : (
           <div style={{ fontSize: '0.75rem', color: UI_THEME.textSecondary }}>
-            No hay comandos de protocolo configurados en este contexto.
+            No hay controles operativos configurados en este tenant.
           </div>
         )}
 
@@ -601,7 +752,7 @@ export default function RuntimeView({
               }}
             >
               <StatusPill
-                text={`${protocolOutput.code} · ${protocolOutput.verdict} (${protocolOutput.decision})`}
+                text={`${outputDisplayName || outputAlias || protocolOutput.code} · ${protocolOutput.verdict} (${protocolOutput.decision})`}
                 tone={protocolOutput.decision === 'DENY' ? 'danger' : 'success'}
               />
               <span

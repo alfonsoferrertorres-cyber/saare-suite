@@ -29,6 +29,12 @@ const UI_THEME = {
   redBg: '#FEE2E2'
 };
 
+function extractItemTenant(item) {
+  return sanitizeTenantCode(
+    item?.tenant || item?.tenantId || item?.tenant_id || item?.rawJson?.tenant_id || ''
+  );
+}
+
 function computeTraceCounts(list = []) {
   const traces = Array.isArray(list) ? list : [];
   const total = traces.length;
@@ -137,6 +143,7 @@ export default function OverviewView({
   });
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [loadingKpis, setLoadingKpis] = useState(false);
+  const [bridgeTraces, setBridgeTraces] = useState([]);
 
   // Estado para gestión directa de asientos y retirada
   const [seatsOpen, setSeatsOpen] = useState(false);
@@ -145,6 +152,67 @@ export default function OverviewView({
   const [seatEmailToRevoke, setSeatEmailToRevoke] = useState('');
   const [revokingSeat, setRevokingSeat] = useState(false);
   const [seatFeedback, setSeatFeedback] = useState(null);
+
+  const requestBridgeTraces = useCallback((targetTenant) => {
+    if (!targetTenant || typeof window === 'undefined') return;
+    const msg = {
+      source: 'SAARE_CONSOLE_WEB',
+      type: 'SAARE_GET_EVIDENCE_TRACES',
+      payload: { tenantId: targetTenant }
+    };
+    try {
+      window.postMessage(msg, window.location.origin);
+    } catch {
+      // Ignorar si no hay receptor
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('saare:console:bridge', { detail: msg }));
+    } catch {
+      // Ignorar errores de evento
+    }
+  }, []);
+
+  useEffect(() => {
+    setBridgeTraces([]);
+    if (cleanTenant) {
+      requestBridgeTraces(cleanTenant);
+    }
+  }, [cleanTenant, requestBridgeTraces]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleBridgePayload = (detail) => {
+      if (!detail || detail.source !== 'SAARE_L7_EXTENSION') return;
+      if (detail.type !== 'SAARE_EVIDENCE_TRACES_STATE' && detail.type !== 'SAARE_INSPECT_PROMPT_RESULT') {
+        return;
+      }
+      const msgTenant = sanitizeTenantCode(detail.tenantId || '');
+      if (cleanTenant && msgTenant && msgTenant !== cleanTenant) return;
+
+      const list = Array.isArray(detail.traces) ? detail.traces : [];
+      if (list.length > 0) {
+        const filtered = list.filter((item) => {
+          const itemTenant = extractItemTenant(item);
+          return !itemTenant || itemTenant === cleanTenant;
+        });
+        setBridgeTraces(filtered);
+      }
+    };
+
+    const onMessage = (event) => {
+      if (event.source !== window) return;
+      handleBridgePayload(event.data);
+    };
+    const onCustom = (event) => handleBridgePayload(event?.detail);
+
+    window.addEventListener('message', onMessage);
+    window.addEventListener('saare:extension:bridge', onCustom);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('saare:extension:bridge', onCustom);
+    };
+  }, [cleanTenant]);
 
   const loadSeatsForTenant = useCallback(async (targetTenant) => {
     const resolvedTenant = sanitizeTenantCode(targetTenant || '');
@@ -233,14 +301,23 @@ export default function OverviewView({
   const loadOverviewMetrics = useCallback(async () => {
     const list = Array.isArray(evidences) ? evidences : [];
     const matchingEvidences = cleanTenant
-      ? list.filter((item) => {
-          const itemTenant = sanitizeTenantCode(
-            item?.tenant || item?.tenantId || item?.tenant_id || ''
-          );
-          return itemTenant === cleanTenant;
-        })
+      ? list.filter((item) => extractItemTenant(item) === cleanTenant)
       : [];
-    const fallbackCounts = computeTraceCounts(matchingEvidences);
+
+    const combinedLocal = (() => {
+      const map = new Map();
+      matchingEvidences.forEach((item) => {
+        const key = String(item?.evidenceId || item?.id || '').trim();
+        if (key) map.set(key, item);
+      });
+      bridgeTraces.forEach((item) => {
+        const key = String(item?.evidence_id || item?.evidenceId || item?.id || '').trim();
+        if (key && !map.has(key)) map.set(key, item);
+      });
+      return Array.from(map.values());
+    })();
+
+    const fallbackCounts = computeTraceCounts(combinedLocal);
 
     if (!cleanTenant) {
       setKpis({
@@ -265,15 +342,10 @@ export default function OverviewView({
       ]);
 
       const remoteList = Array.isArray(traces)
-        ? traces.filter((item) => {
-            const itemTenant = sanitizeTenantCode(
-              item?.tenant || item?.tenantId || item?.tenant_id || ''
-            );
-            return itemTenant === cleanTenant;
-          })
+        ? traces.filter((item) => extractItemTenant(item) === cleanTenant)
         : [];
 
-      const sourceTraces = remoteList.length > 0 ? remoteList : matchingEvidences;
+      const sourceTraces = remoteList.length > 0 ? remoteList : combinedLocal;
       const traceCounts = computeTraceCounts(sourceTraces);
 
       const hasValidKpi =
@@ -316,7 +388,7 @@ export default function OverviewView({
       setLoadingKpis(false);
       setHasLoadedOnce(true);
     }
-  }, [cleanTenant, evidences]);
+  }, [cleanTenant, evidences, bridgeTraces]);
 
   useEffect(() => {
     loadOverviewMetrics();
@@ -329,6 +401,9 @@ export default function OverviewView({
   }, [seatsOpen, cleanTenant, loadSeatsForTenant]);
 
   const handleRefreshAll = async () => {
+    if (cleanTenant) {
+      requestBridgeTraces(cleanTenant);
+    }
     const tasks = [refreshNodeStatus(), loadOverviewMetrics()];
     if (typeof onSyncVault === 'function' && cleanTenant) {
       tasks.push(onSyncVault(cleanTenant));
@@ -406,7 +481,7 @@ export default function OverviewView({
     borderRadius: '8px',
     background: UI_THEME.secondaryBtnBg,
     color: disabled ? UI_THEME.textMuted : UI_THEME.secondaryBtnText,
-    border: `1px solid ${UI_THEME.borderStrong}`,
+    border: `1px solid ${disabled ? UI_THEME.border : UI_THEME.borderStrong}`,
     fontSize: '0.75rem',
     fontWeight: '600',
     cursor: disabled ? 'not-allowed' : 'pointer',

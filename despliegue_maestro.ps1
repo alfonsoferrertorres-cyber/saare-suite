@@ -9,6 +9,7 @@ param(
     [string]$CrossTenantProbeId = "TENANT_ISOLATION_PROBE",
     [string]$PublicKeyOutputPath = "saare_ed25519_public.pem",
     [string]$CommitMessage = "chore(release): despliegue maestro v9.3.1",
+    [int]$PropagationWaitSeconds = 8,
     [switch]$RotateEd25519Keys,
     [switch]$VerifyEd25519Signature,
     [switch]$SkipEd25519Verify,
@@ -50,9 +51,13 @@ function Resolve-ToolInStandardPaths {
     $knownCandidates = @(
         "$env:ProgramFiles\Git\cmd\$CommandName.exe",
         "$env:ProgramFiles\nodejs\$CommandName.exe",
+        "$env:ProgramFiles\nodejs\$CommandName.cmd",
         "$env:ProgramFiles\OpenSSL-Win64\bin\$CommandName.exe",
         "C:\Program Files (x86)\OpenSSL-Win32\bin\$CommandName.exe",
         "$env:LOCALAPPDATA\Microsoft\WinGet\Links\$CommandName.exe",
+        "$env:LOCALAPPDATA\pnpm\$CommandName.exe",
+        "$env:LOCALAPPDATA\pnpm\$CommandName.cmd",
+        "$env:APPDATA\npm\$CommandName.cmd",
         "$env:LOCALAPPDATA\Programs\Python\Python312\$CommandName.exe",
         "$env:LOCALAPPDATA\Programs\Python\Python312\Scripts\$CommandName.exe"
     ) | Where-Object { $_ -and (Test-Path $_) }
@@ -322,6 +327,7 @@ if (-not (Resolve-ToolInStandardPaths -CommandName "pnpm")) {
     Write-Host " -> Instalando pnpm via corepack/npm..." -ForegroundColor Yellow
     if (Resolve-ToolInStandardPaths -CommandName "corepack") {
         corepack enable
+        Assert-LastExitCode -FailureMessage "Fallo al habilitar corepack"
         corepack prepare pnpm@latest --activate
         Assert-LastExitCode -FailureMessage "Fallo al activar pnpm con corepack"
     } else {
@@ -333,7 +339,9 @@ if (-not (Resolve-ToolInStandardPaths -CommandName "pnpm")) {
         throw "No se pudo localizar 'pnpm' tras la instalacion."
     }
 }
-Write-Host " -> [OK] pnpm disponible ($(pnpm -v))." -ForegroundColor Green
+$pnpmVersion = (pnpm -v).Trim()
+Assert-LastExitCode -FailureMessage "Fallo al consultar la version de pnpm"
+Write-Host " -> [OK] pnpm disponible ($pnpmVersion)." -ForegroundColor Green
 
 Write-Host " -> Verificando permisos en Cloudflare..." -ForegroundColor Gray
 $whoamiRaw = & pnpm exec wrangler whoami 2>&1
@@ -527,12 +535,20 @@ if (Test-Path "saare-console/package.json") {
     Write-Host " -> Compilando Consola GRC (saare-console)..." -ForegroundColor Gray
     pnpm --filter saare-console run build
     Assert-LastExitCode -FailureMessage "Fallo al compilar saare-console"
+} elseif (Test-Path "apps/saare-console/package.json") {
+    Write-Host " -> Compilando Consola GRC (apps/saare-console)..." -ForegroundColor Gray
+    pnpm --filter saare-console run build
+    Assert-LastExitCode -FailureMessage "Fallo al compilar saare-console"
 } else {
     Write-Host " -> [AVISO] saare-console no encontrado en workspace; se omite compilacion." -ForegroundColor DarkYellow
 }
 
 if (Test-Path "saare-suite/package.json") {
     Write-Host " -> Compilando Landing Comercial (saare-suite)..." -ForegroundColor Gray
+    pnpm --filter saare-suite run build
+    Assert-LastExitCode -FailureMessage "Fallo al compilar saare-suite"
+} elseif (Test-Path "apps/saare-suite/package.json") {
+    Write-Host " -> Compilando Landing Comercial (apps/saare-suite)..." -ForegroundColor Gray
     pnpm --filter saare-suite run build
     Assert-LastExitCode -FailureMessage "Fallo al compilar saare-suite"
 } else {
@@ -648,7 +664,7 @@ try {
 
     if ($RemoveMasterTestPassword) {
         Write-Host " -> Eliminando secreto MASTER_TEST_PASSWORD en produccion..." -ForegroundColor Gray
-        pnpm exec wrangler secret delete MASTER_TEST_PASSWORD --env production
+        pnpm exec wrangler secret delete MASTER_TEST_PASSWORD --env production --force
         Assert-LastExitCode -FailureMessage "Fallo al eliminar MASTER_TEST_PASSWORD"
         Write-Host " -> [OK] Secreto MASTER_TEST_PASSWORD eliminado." -ForegroundColor Green
     } elseif ($ConfigureMasterTestPassword) {
@@ -700,7 +716,9 @@ if ($SkipGitPush) {
 # FASE 7: VERIFICACION INTEGRAL DE SALUD, ARTEFACTOS, CORS, HUMO Y MULTITENANT
 # ------------------------------------------------------------------------------
 Write-Host "`n==> [7/7] Verificando salud, artefactos, CORS, humo y aislacion multitenant..." -ForegroundColor Cyan
-Start-Sleep -Seconds 5
+if ($PropagationWaitSeconds -gt 0) {
+    Start-Sleep -Seconds $PropagationWaitSeconds
+}
 
 $testFailureCount = 0
 

@@ -29,6 +29,65 @@ const UI_THEME = {
   redBg: '#FEE2E2'
 };
 
+const SEATS_STORAGE_PREFIX = 'saare_tenant_seats_v1_';
+
+const RBAC_ROLE_OPTIONS = [
+  'DPO GRC (Nivel 2) — Informes Legal, FRIA y Dossiers de Subvención',
+  'OPERADOR L7 (Nivel 1) — Seguridad Operativa y Telemetría',
+  'AUDITOR FORENSE (Nivel 3) — Evidencias, Custodia y Verificación',
+  'ADMINISTRADOR TENANT (Nivel 4) — Gobernanza y Asientos'
+];
+
+function buildDefaultSeatsForTenant(cleanTenant = '', currentEmail = '') {
+  const ownerEmail = String(currentEmail || 'alfonsosb1@gmail.com').trim() || 'alfonsosb1@gmail.com';
+  return [
+    {
+      id: `owner-${cleanTenant || 'DEFAULT'}`,
+      name: 'Operador Principal',
+      email: ownerEmail,
+      role: 'CISO ADMIN (NIVEL 4)',
+      createdAt: new Date().toISOString().slice(0, 10),
+      status: 'ACTIVO',
+      isOwner: true
+    }
+  ];
+}
+
+function readSeatsForTenant(cleanTenant = '', currentEmail = '') {
+  if (typeof window === 'undefined') {
+    return buildDefaultSeatsForTenant(cleanTenant, currentEmail);
+  }
+  const key = `${SEATS_STORAGE_PREFIX}${cleanTenant || 'DEFAULT'}`;
+  try {
+    const raw =
+      window.sessionStorage?.getItem(key) ||
+      window.localStorage?.getItem(key) ||
+      '';
+    if (!raw) {
+      return buildDefaultSeatsForTenant(cleanTenant, currentEmail);
+    }
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+  return buildDefaultSeatsForTenant(cleanTenant, currentEmail);
+}
+
+function writeSeatsForTenant(cleanTenant = '', seats = []) {
+  if (typeof window === 'undefined') return;
+  const key = `${SEATS_STORAGE_PREFIX}${cleanTenant || 'DEFAULT'}`;
+  try {
+    const serialized = JSON.stringify(Array.isArray(seats) ? seats : []);
+    window.localStorage?.setItem(key, serialized);
+    window.sessionStorage?.setItem(key, serialized);
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
+
 function maskCredentialRef(rawRef = '') {
   const clean = String(rawRef || '').trim();
   if (!clean) return 'No disponible';
@@ -115,9 +174,22 @@ export default function AdministrationView({
   const [issuedTokenOnce, setIssuedTokenOnce] = useState('');
   const [apiTokensList, setApiTokensList] = useState([]);
 
+  const activeTenant = sanitizeTenantCode(tenantId || '');
+  const tenantLabel = activeTenant || 'Sin asignar';
+
+  const [seatsPanelOpen, setSeatsPanelOpen] = useState(false);
+  const [seatsList, setSeatsList] = useState(() => readSeatsForTenant(activeTenant, userEmail));
+  const [newSeatEmail, setNewSeatEmail] = useState('');
+  const [newSeatName, setNewSeatName] = useState('');
+  const [newSeatRole, setNewSeatRole] = useState(RBAC_ROLE_OPTIONS[0]);
+
   useEffect(() => {
     setTenantDraft(tenantId || '');
   }, [tenantId]);
+
+  useEffect(() => {
+    setSeatsList(readSeatsForTenant(activeTenant, userEmail));
+  }, [activeTenant, userEmail]);
 
   useEffect(() => {
     if (userEmail && !loginEmail) {
@@ -125,8 +197,6 @@ export default function AdministrationView({
     }
   }, [userEmail, loginEmail]);
 
-  const activeTenant = sanitizeTenantCode(tenantId || '');
-  const tenantLabel = activeTenant || 'Sin asignar';
   const effectiveTokenPresent = Boolean(
     hasSessionToken ||
       authToken ||
@@ -137,6 +207,94 @@ export default function AdministrationView({
     setStatusMessage(msg);
     setStatusTone(tone);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleExternalOpenSeats = (event) => {
+      const requestedTenant = sanitizeTenantCode(event?.detail?.tenantId || '');
+      if (requestedTenant && requestedTenant !== activeTenant) {
+        if (typeof onTenantChange === 'function') {
+          onTenantChange(requestedTenant);
+        } else if (typeof selectTenant === 'function') {
+          selectTenant(requestedTenant);
+        }
+        apiService.setTenant(requestedTenant);
+      }
+      if (typeof onOpenSeatsModal === 'function') {
+        onOpenSeatsModal(requestedTenant || activeTenant);
+      } else {
+        setSeatsPanelOpen(true);
+      }
+    };
+
+    window.addEventListener('saare:open-seats-modal', handleExternalOpenSeats);
+    return () => window.removeEventListener('saare:open-seats-modal', handleExternalOpenSeats);
+  }, [activeTenant, onOpenSeatsModal, onTenantChange, selectTenant]);
+
+  const handleOpenSeatsManager = () => {
+    if (typeof onOpenSeatsModal === 'function') {
+      onOpenSeatsModal(activeTenant);
+      return;
+    }
+    setSeatsPanelOpen((prev) => !prev);
+  };
+
+  const handleAssignSeat = (e) => {
+    e.preventDefault();
+    const cleanMail = String(newSeatEmail || '').trim().toLowerCase();
+    const cleanName = String(newSeatName || '').trim() || cleanMail.split('@')[0] || 'Operador';
+    if (!cleanMail || !cleanMail.includes('@')) {
+      setFeedback('Indica un correo válido para asignar el asiento.', 'error');
+      return;
+    }
+
+    const nextSeat = {
+      id: `seat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      email: cleanMail,
+      role: newSeatRole,
+      createdAt: new Date().toISOString().slice(0, 10),
+      status: 'ACTIVO',
+      isOwner: false
+    };
+
+    const updated = [...seatsList, nextSeat];
+    setSeatsList(updated);
+    writeSeatsForTenant(activeTenant, updated);
+    setNewSeatEmail('');
+    setNewSeatName('');
+
+    const msg = `Asiento asignado a ${cleanMail} en [${tenantLabel}].`;
+    setFeedback(msg, 'success');
+    pushActivity({
+      module: 'ADMINISTRATION',
+      action: 'ASSIGN_SEAT',
+      status: EXECUTION_STATUS.VERIFIED,
+      summary: msg
+    });
+  };
+
+  const handleRevokeSeat = (seatId) => {
+    const target = seatsList.find((s) => s.id === seatId);
+    if (!target) return;
+    if (target.isOwner) {
+      setFeedback('No se puede quitar el asiento del operador principal.', 'error');
+      return;
+    }
+
+    const updated = seatsList.filter((s) => s.id !== seatId);
+    setSeatsList(updated);
+    writeSeatsForTenant(activeTenant, updated);
+
+    const msg = `Asiento revocado para ${target.email} en [${tenantLabel}].`;
+    setFeedback(msg, 'success');
+    pushActivity({
+      module: 'ADMINISTRATION',
+      action: 'REVOKE_SEAT',
+      status: EXECUTION_STATUS.VERIFIED,
+      summary: msg
+    });
+  };
 
   const refreshTokensList = useCallback(
     async (targetTenant = '') => {
@@ -935,11 +1093,9 @@ export default function AdministrationView({
             </button>
           )}
 
-          {typeof onOpenSeatsModal === 'function' && (
-            <button type="button" onClick={onOpenSeatsModal} style={secondaryBtnStyle(false)}>
-              Gestionar plazas
-            </button>
-          )}
+          <button type="button" onClick={handleOpenSeatsManager} style={secondaryBtnStyle(false)}>
+            Gestionar plazas
+          </button>
 
           {effectiveTokenPresent && (
             <button type="button" onClick={handleCloseSession} style={secondaryBtnStyle(false)}>
@@ -947,6 +1103,136 @@ export default function AdministrationView({
             </button>
           )}
         </div>
+
+        {seatsPanelOpen && typeof onOpenSeatsModal !== 'function' && (
+          <div
+            style={{
+              marginTop: '6px',
+              padding: '14px',
+              borderRadius: '10px',
+              background: UI_THEME.softBg,
+              border: `1px solid ${UI_THEME.border}`,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px'
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                flexWrap: 'wrap'
+              }}
+            >
+              <div>
+                <strong style={{ fontSize: '0.84rem', color: UI_THEME.textPrimary }}>
+                  Gestión de asientos y roles RBAC · {tenantLabel}
+                </strong>
+                <div style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
+                  Asientos asignados: <strong className="saare-mono">{seatsList.length}</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSeatsPanelOpen(false)}
+                style={secondaryBtnStyle(false)}
+              >
+                Cerrar panel
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleAssignSeat}
+              style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}
+            >
+              <input
+                type="email"
+                value={newSeatEmail}
+                onChange={(e) => setNewSeatEmail(e.target.value)}
+                placeholder="Correo del operador (ej. operador@empresa.es)"
+                aria-label="Correo del operador"
+                style={{ ...inputStyle, flex: '1 1 200px' }}
+              />
+              <input
+                type="text"
+                value={newSeatName}
+                onChange={(e) => setNewSeatName(e.target.value)}
+                placeholder="Nombre o puesto (opcional)"
+                aria-label="Nombre o puesto del operador"
+                style={{ ...inputStyle, flex: '1 1 170px' }}
+              />
+              <select
+                value={newSeatRole}
+                onChange={(e) => setNewSeatRole(e.target.value)}
+                aria-label="Rol RBAC del asiento"
+                style={{ ...inputStyle, flex: '1 1 220px' }}
+              >
+                {RBAC_ROLE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+              <button type="submit" style={primaryBtnStyle(false)}>
+                Asignar asiento
+              </button>
+            </form>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {seatsList.map((seat) => (
+                <div
+                  key={seat.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '10px',
+                    flexWrap: 'wrap',
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    background: UI_THEME.cardBg,
+                    border: `1px solid ${UI_THEME.border}`,
+                    fontSize: '0.73rem'
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <strong style={{ color: UI_THEME.textPrimary }}>{seat.name}</strong>{' '}
+                    <span className="saare-mono" style={{ color: UI_THEME.textMuted }}>
+                      ({seat.email})
+                    </span>
+                    <div style={{ fontSize: '0.7rem', color: UI_THEME.textSecondary, marginTop: '2px' }}>
+                      {seat.role} · Alta: {seat.createdAt}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <StatusPill text={seat.status || 'ACTIVO'} tone="success" />
+                    {!seat.isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => handleRevokeSeat(seat.id)}
+                        style={{
+                          padding: '5px 10px',
+                          borderRadius: '7px',
+                          border: '1px solid #FCA5A5',
+                          background: UI_THEME.redBg,
+                          color: UI_THEME.red,
+                          fontSize: '0.7rem',
+                          fontWeight: '600',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Quitar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {tokenPanelOpen && typeof onOpenAuthModal !== 'function' && (
           <div

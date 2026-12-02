@@ -133,6 +133,25 @@ function syncApiTenant(tenant = '') {
   }
 }
 
+function dispatchBridgeCommand(type, payload = {}) {
+  if (typeof window === 'undefined') return;
+  const msg = {
+    source: 'SAARE_CONSOLE_WEB',
+    type,
+    payload
+  };
+  try {
+    window.postMessage(msg, window.location.origin);
+  } catch {
+    // Ignorar errores de postMessage
+  }
+  try {
+    window.dispatchEvent(new CustomEvent('saare:console:bridge', { detail: msg }));
+  } catch {
+    // Ignorar errores de evento personalizado
+  }
+}
+
 function readInitialSession() {
   if (isExplicitLogoutFlagSet()) {
     return {
@@ -225,6 +244,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   });
 
   const [activityLog, setActivityLog] = useState([]);
+  const [bridgeEvidenceTraces, setBridgeEvidenceTraces] = useState([]);
 
   const activeTenantRef = useRef(startTenant);
   const nodeRequestSeqRef = useRef(0);
@@ -305,6 +325,78 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
     setActivityLog([]);
   }, []);
 
+  const requestEvidenceTraces = useCallback((targetTenant = '') => {
+    const resolved = normalizeConsoleTenantId(targetTenant || activeTenantRef.current || '');
+    if (!resolved) return;
+    dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: resolved });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleBridgeMessage = (detail) => {
+      if (!detail || detail.source !== 'SAARE_L7_EXTENSION') return;
+
+      if (detail.type === 'SAARE_BRIDGE_READY') {
+        const current = normalizeConsoleTenantId(activeTenantRef.current || '');
+        if (current) {
+          dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: current });
+        }
+        return;
+      }
+
+      if (detail.type === 'SAARE_EVIDENCE_TRACES_STATE') {
+        const msgTenant = normalizeConsoleTenantId(detail.tenantId || '');
+        const current = normalizeConsoleTenantId(activeTenantRef.current || '');
+        if (current && msgTenant && msgTenant !== current) return;
+
+        const list = Array.isArray(detail.traces) ? detail.traces : [];
+        const scoped = current
+          ? list.filter((item) => {
+              const itemTenant = normalizeConsoleTenantId(
+                item?.tenant_id || item?.tenantId || item?.tenant || ''
+              );
+              return !itemTenant || itemTenant === current;
+            })
+          : list;
+
+        setBridgeEvidenceTraces(scoped.slice(0, 200));
+      }
+
+      if (detail.type === 'SAARE_INSPECT_PROMPT_RESULT') {
+        const verdict = detail.verdict || null;
+        if (verdict) {
+          pushActivity({
+            module: 'EXTENSION_L7',
+            action: 'INSPECT_PROMPT_EX_ANTE',
+            status: verdict.decision === 'DENY' ? EXECUTION_STATUS.FAILED : EXECUTION_STATUS.VERIFIED,
+            traceId: toSafeText(verdict.evidence_id || verdict.trace_id || ''),
+            summary: `Evaluación L7 (${verdict.verdict || verdict.decision || 'OK'}) en ${
+              detail.tenantId || activeTenantRef.current || 'TENANT'
+            }.`
+          });
+        }
+        const current = normalizeConsoleTenantId(activeTenantRef.current || '');
+        if (current) {
+          dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: current });
+        }
+      }
+    };
+
+    const onWindowMessage = (event) => {
+      if (event.source !== window) return;
+      handleBridgeMessage(event.data);
+    };
+    const onCustomEvent = (event) => handleBridgeMessage(event?.detail);
+
+    window.addEventListener('message', onWindowMessage);
+    window.addEventListener('saare:extension:bridge', onCustomEvent);
+    return () => {
+      window.removeEventListener('message', onWindowMessage);
+      window.removeEventListener('saare:extension:bridge', onCustomEvent);
+    };
+  }, [pushActivity]);
+
   const clearSession = useCallback(
     (reason = 'Sesión cerrada.') => {
       nodeRequestSeqRef.current += 1;
@@ -323,6 +415,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       setRoleState(ROLES.READ_ONLY);
       setRouteModeState('CLOUD_EDGE');
       setNodeStatus(normalizeNodeStatus({ status: 'NO_DISPONIBLE' }, ''));
+      setBridgeEvidenceTraces([]);
       setLastVerification({
         status: EXECUTION_STATUS.NOT_RUN,
         verified: false,
@@ -367,6 +460,10 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       setTenantId(cleanTenant);
       setUserEmailState(cleanEmail);
       setRoleState(normRole);
+
+      if (cleanTenant) {
+        dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: cleanTenant });
+      }
 
       pushActivity({
         module: 'SESSION',
@@ -423,6 +520,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
 
       if (clean === activeTenantRef.current) {
         syncApiTenant(clean);
+        if (clean) {
+          dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: clean });
+        }
         return;
       }
 
@@ -431,6 +531,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       syncApiTenant(clean);
       setTenantId(clean);
       writeStoredValue(TENANT_STORAGE_KEYS, clean);
+      setBridgeEvidenceTraces([]);
 
       const storedExplicitRole = readStoredValue([ROLE_STORAGE_KEY]);
       if (!storedExplicitRole) {
@@ -450,6 +551,10 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
         verifiedAt: '',
         error: ''
       });
+
+      if (clean) {
+        dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: clean });
+      }
 
       pushActivity({
         module: 'CONTEXT',
@@ -592,7 +697,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       setLastVerification,
       activityLog,
       pushActivity,
-      clearActivityLog
+      clearActivityLog,
+      bridgeEvidenceTraces,
+      requestEvidenceTraces
     }),
     [
       tenantId,
@@ -619,7 +726,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       setLastVerification,
       activityLog,
       pushActivity,
-      clearActivityLog
+      clearActivityLog,
+      bridgeEvidenceTraces,
+      requestEvidenceTraces
     ]
   );
 

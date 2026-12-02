@@ -1,6 +1,44 @@
-// S.A.A.R.E. Enterprise L7 Service Worker (SGP 1.0 Production + Semantic Detox + ISO 42001 Alarms + Multi-Profile)
+// S.A.A.R.E. Enterprise L7 Service Worker (SGP 1.0 Production + Semantic Detox + ISO 42001 Alarms + Multi-Profile + Node Link)
 
 const DEFAULT_GATEWAY = "https://api.saare.es/v1/chat/completions";
+const DEFAULT_TRUST_ANCHOR = "https://vault.saare.es";
+const DEFAULT_ENGINE = "v1.5-DETOX-RAM-ISO42001-RFC8785-MAHALANOBIS";
+
+const TRUSTED_CONSOLE_ORIGINS = [
+  "https://console.saare.es",
+  "https://app.saare.es",
+  "http://localhost:5173",
+  "http://localhost:4173",
+  "http://localhost:3000",
+  "http://127.0.0.1:5173"
+];
+
+function sanitizeTenant(id = "") {
+  return String(id || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "_")
+    .slice(0, 32);
+}
+
+function normalizeGatewayUrl(rawUrl = "") {
+  const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return DEFAULT_GATEWAY;
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProtocol);
+    if (
+      parsed.protocol !== "https:" &&
+      parsed.hostname !== "localhost" &&
+      parsed.hostname !== "127.0.0.1"
+    ) {
+      return DEFAULT_GATEWAY;
+    }
+    return parsed.toString().replace(/\/+$/, "");
+  } catch {
+    return DEFAULT_GATEWAY;
+  }
+}
 
 async function resolveEffectiveConfig() {
   let managed = {};
@@ -16,37 +54,82 @@ async function resolveEffectiveConfig() {
       "FailClosed",
       "EnableExAnteEnforcement"
     ]);
-  } catch (e) {
+  } catch {
     // Entorno sin políticas GPO administradas
   }
 
   let local = {};
   try {
-    const stored = await chrome.storage.local.get("saareConfig");
-    local = stored?.saareConfig || {};
-  } catch (e) {}
+    const stored = await chrome.storage.local.get(["saareL7NodeConfig", "saareConfig"]);
+    const nodeCfg =
+      stored?.saareL7NodeConfig && typeof stored.saareL7NodeConfig === "object"
+        ? stored.saareL7NodeConfig
+        : {};
+    const baseCfg =
+      stored?.saareConfig && typeof stored.saareConfig === "object"
+        ? stored.saareConfig
+        : {};
+    local = { ...baseCfg, ...nodeCfg };
+  } catch {
+    // Ignorar errores de acceso a chrome.storage.local
+  }
+
+  const resolvedTenant =
+    sanitizeTenant(managed.TenantId || local.tenantId) || "DEMO_ENTERPRISE";
+  const resolvedBrowserProfile = String(
+    managed.BrowserProfile || local.browserProfile || "Chrome_Perfil_Cliente_01"
+  ).trim();
+  const resolvedClientProfile = String(
+    managed.ClientProfile || local.clientProfile || "Perfil_Auditoria_L7"
+  ).trim();
+  const resolvedApiKey = String(managed.LicenseKey || local.apiKey || "").trim();
+  const resolvedGateway = normalizeGatewayUrl(
+    managed.ProxyGateway || local.gatewayUrl || local.apiUrl || DEFAULT_GATEWAY
+  );
+  const resolvedUserEmail = String(
+    local.userEmail || managed.OperatorEmail || "operador_l7@saare.local"
+  )
+    .trim()
+    .toLowerCase();
+  const resolvedTrustAnchor = String(
+    managed.TrustAnchor || local.trustAnchor || DEFAULT_TRUST_ANCHOR
+  ).trim();
+
+  const resolvedFailClosed =
+    managed.FailClosed !== undefined
+      ? Boolean(managed.FailClosed)
+      : local.failClosed !== undefined
+        ? Boolean(local.failClosed)
+        : true;
+
+  const resolvedEnableEnforcement =
+    managed.EnableExAnteEnforcement !== undefined
+      ? Boolean(managed.EnableExAnteEnforcement)
+      : local.enableEnforcement !== undefined
+        ? Boolean(local.enableEnforcement)
+        : true;
 
   return {
-    tenantId: (managed.TenantId || local.tenantId || "DEMO_ENTERPRISE").trim(),
-    browserProfile: (managed.BrowserProfile || local.browserProfile || "Chrome_Perfil_Cliente_01").trim(),
-    clientProfile: (managed.ClientProfile || local.clientProfile || "Perfil_Auditoria_L7").trim(),
-    apiKey: (managed.LicenseKey || local.apiKey || "").trim(),
-    gateway: (managed.ProxyGateway || local.apiUrl || DEFAULT_GATEWAY).trim().replace(/\/+$/, ""),
-    userEmail: (local.userEmail || managed.OperatorEmail || "operador_l7@saare.local").trim().toLowerCase(),
-    trustAnchor: (managed.TrustAnchor || "https://vault.saare.es").trim(),
-    failClosed: managed.FailClosed !== undefined
-      ? Boolean(managed.FailClosed)
-      : (local.failClosed !== undefined ? Boolean(local.failClosed) : true),
-    enableEnforcement: managed.EnableExAnteEnforcement !== undefined
-      ? Boolean(managed.EnableExAnteEnforcement)
-      : true
+    tenantId: resolvedTenant,
+    browserProfile: resolvedBrowserProfile,
+    clientProfile: resolvedClientProfile,
+    apiKey: resolvedApiKey,
+    gateway: resolvedGateway,
+    userEmail: resolvedUserEmail,
+    trustAnchor: resolvedTrustAnchor,
+    failClosed: resolvedFailClosed,
+    enableEnforcement: resolvedEnableEnforcement,
+    synced: Boolean(local.synced),
+    syncedAt: local.syncedAt || ""
   };
 }
 
 function buildInspectionBody(rawPrompt, attachmentContent, attachmentName, config, originHost, userAction) {
   const cleanAttachment = typeof attachmentContent === "string" ? attachmentContent.trim() : "";
   const combinedContent = cleanAttachment
-    ? (rawPrompt ? `${rawPrompt}\n\n${cleanAttachment}` : cleanAttachment)
+    ? rawPrompt
+      ? `${rawPrompt}\n\n${cleanAttachment}`
+      : cleanAttachment
     : rawPrompt;
 
   return JSON.stringify({
@@ -64,13 +147,169 @@ function buildInspectionBody(rawPrompt, attachmentContent, attachmentName, confi
   });
 }
 
+async function linkNodeFromConsole(payload = {}, sender = null) {
+  const current = await resolveEffectiveConfig();
+  const nextTenant = sanitizeTenant(payload.tenantId || payload.tenant) || current.tenantId;
+  const nextBrowserProfile = String(
+    payload.browserProfile || current.browserProfile || "Chrome_Perfil_Cliente_01"
+  ).trim();
+  const nextClientProfile = String(
+    payload.clientProfile || current.clientProfile || "Perfil_Auditoria_L7"
+  ).trim();
+  const nextApiKey =
+    payload.apiKey !== undefined
+      ? String(payload.apiKey || "").trim()
+      : String(current.apiKey || "").trim();
+  const nextApiUrl = normalizeGatewayUrl(
+    payload.gatewayUrl || payload.apiUrl || payload.gateway || current.gateway || DEFAULT_GATEWAY
+  );
+  const nextUserEmail = String(
+    payload.userEmail || payload.email || current.userEmail || "operador_l7@saare.local"
+  )
+    .trim()
+    .toLowerCase();
+  const nextFailClosed =
+    payload.failClosed !== undefined ? Boolean(payload.failClosed) : current.failClosed;
+  const nextSynced = payload.synced !== undefined ? Boolean(payload.synced) : Boolean(current.synced);
+  const nextSyncedAt = payload.syncedAt || current.syncedAt || "";
+
+  const saareConfig = {
+    apiUrl: nextApiUrl,
+    gatewayUrl: nextApiUrl,
+    tenantId: nextTenant,
+    browserProfile: nextBrowserProfile,
+    clientProfile: nextClientProfile,
+    apiKey: nextApiKey,
+    userEmail: nextUserEmail,
+    trustAnchor: current.trustAnchor,
+    failClosed: nextFailClosed,
+    enableEnforcement: current.enableEnforcement,
+    linkedFromConsole: true,
+    linkedAt: payload.linkedAt || new Date().toISOString(),
+    synced: nextSynced,
+    syncedAt: nextSyncedAt
+  };
+
+  await chrome.storage.local.set({
+    saareConfig,
+    saareL7NodeConfig: saareConfig
+  });
+
+  let sourceHost = "console.saare.es";
+  try {
+    if (sender?.tab?.url) {
+      sourceHost = new URL(sender.tab.url).hostname;
+    } else if (sender?.origin) {
+      sourceHost = new URL(sender.origin).hostname;
+    }
+  } catch {
+    // Mantener host por defecto
+  }
+
+  await chrome.storage.local.set({
+    lastDetoxStatus: {
+      engine: DEFAULT_ENGINE,
+      status: nextSynced ? "SYNCED" : "LINKED",
+      decision: "ALLOW",
+      verdict: nextSynced ? "NODO_SINCRONIZADO" : "NODO_VINCULADO",
+      rulesTriggered: [],
+      findings: [],
+      browserProfile: nextBrowserProfile,
+      clientProfile: nextClientProfile,
+      profile_context: {
+        browserProfile: nextBrowserProfile,
+        clientProfile: nextClientProfile
+      },
+      alarm: {
+        triggered: false,
+        tenant: nextTenant,
+        severity: "INFO",
+        iso42001_controls: [],
+        rulesTriggered: [],
+        findings: [],
+        requiresUserDecision: false,
+        allowedActions: ["ALLOW"]
+      },
+      timestamp: new Date().toISOString(),
+      targetHost: sourceHost
+    }
+  });
+
+  return saareConfig;
+}
+
+function isAllowedExternalSender(sender) {
+  const rawUrl = sender?.url || sender?.tab?.url || sender?.origin || "";
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (TRUSTED_CONSOLE_ORIGINS.includes(parsed.origin)) return true;
+    return parsed.protocol === "https:" && /(?:^|\.)saare\.es$/i.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg?.action === "INSPECT_PROMPT_EX_ANTE" || msg?.action === "EVALUATE_EX_ANTE") {
+  if (!msg || typeof msg !== "object") return false;
+
+  if (msg.action === "GET_NODE_CONFIG") {
+    (async () => {
+      try {
+        const config = await resolveEffectiveConfig();
+        const stored = await chrome.storage.local.get("lastDetoxStatus");
+        sendResponse({
+          success: true,
+          config,
+          lastDetoxStatus: stored?.lastDetoxStatus || null
+        });
+      } catch (err) {
+        sendResponse({
+          success: false,
+          error: err?.message || "No se pudo leer la configuración del nodo L7."
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (
+    msg.action === "LINK_NODE_L7" ||
+    msg.action === "SAARE_LINK_NODE_L7" ||
+    msg.type === "SAARE_NODE_CONFIG_SYNCED"
+  ) {
+    (async () => {
+      try {
+        const saved = await linkNodeFromConsole(msg.payload || msg, sender);
+        sendResponse({
+          success: true,
+          config: saved,
+          message: `Nodo L7 vinculado (${saved.tenantId} · ${saved.browserProfile})`
+        });
+      } catch (err) {
+        sendResponse({
+          success: false,
+          error: err?.message || "Error al vincular el nodo L7."
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.action === "INSPECT_PROMPT_EX_ANTE" || msg.action === "EVALUATE_EX_ANTE") {
     const rawPrompt = msg.payload || msg.prompt || "";
     const attachmentContent = msg.attachment_content || "";
     const attachmentName = msg.attachment_name || "";
     const userAction = msg.userAction || "DEFAULT_POLICY";
-    const originHost = msg.origin || (sender?.tab?.url ? new URL(sender.tab.url).hostname : "browser-l7");
+
+    let originHost = msg.origin || "browser-l7";
+    if (!msg.origin && sender?.tab?.url) {
+      try {
+        originHost = new URL(sender.tab.url).hostname;
+      } catch {
+        originHost = "browser-l7";
+      }
+    }
 
     (async () => {
       const config = await resolveEffectiveConfig();
@@ -86,7 +325,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             browserProfile: config.browserProfile,
             clientProfile: config.clientProfile,
             alarm: { triggered: false, severity: "INFO", allowedActions: ["ALLOW"] },
-            detox: { status: "DISABLED", rulesTriggered: [], engine: "v1.4-DETOX-RAM-ISO42001-FULL" }
+            detox: { status: "DISABLED", rulesTriggered: [], engine: DEFAULT_ENGINE }
           }
         });
         return;
@@ -103,20 +342,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         };
 
         if (config.apiKey) {
-          headers["Authorization"] = `Bearer ${config.apiKey}`;
+          headers.Authorization = `Bearer ${config.apiKey}`;
           headers["x-saare-api-key"] = config.apiKey;
         }
 
         const res = await fetch(config.gateway, {
           method: "POST",
           headers,
-          body: buildInspectionBody(rawPrompt, attachmentContent, attachmentName, config, originHost, userAction)
+          body: buildInspectionBody(
+            rawPrompt,
+            attachmentContent,
+            attachmentName,
+            config,
+            originHost,
+            userAction
+          )
         });
 
         let data = {};
         try {
           data = await res.json();
-        } catch (parseErr) {
+        } catch {
           throw new Error(`Respuesta no JSON del Control Plane (HTTP ${res.status})`);
         }
 
@@ -131,7 +377,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           status: res.ok ? "CLEAN" : "ERROR",
           rulesTriggered: [],
           findings: [],
-          engine: "v1.4-DETOX-RAM-ISO42001-FULL"
+          engine: DEFAULT_ENGINE
         };
 
         const alarmInfo = data.alarm || {
@@ -162,7 +408,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               targetHost: originHost
             }
           });
-        } catch (storageErr) {}
+        } catch {
+          // Ignorar errores de escritura en storage
+        }
 
         const normalizedVerdict = {
           ...data,
@@ -180,7 +428,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           failClosed: config.failClosed,
           verdict: normalizedVerdict
         });
-
       } catch (err) {
         console.error("[S.A.A.R.E. L7 Service Worker Error]:", err);
 
@@ -188,7 +435,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const verdict = config.failClosed ? "FAIL_CLOSED_BLOCKED" : "FAIL_OPEN_ALLOWED";
 
         const errorDetox = {
-          engine: "v1.4-DETOX-RAM-ISO42001-FULL",
+          engine: DEFAULT_ENGINE,
           status: "ERROR_UNREACHABLE",
           rulesTriggered: ["AIMS_FAIL_CLOSED_TRIGGERED"],
           findings: [
@@ -225,7 +472,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               targetHost: originHost
             }
           });
-        } catch (e) {}
+        } catch {
+          // Ignorar errores de escritura en storage
+        }
 
         sendResponse({
           success: true,
@@ -239,7 +488,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sanitizedPrompt: rawPrompt,
             alarm: errorAlarm,
             detox: errorDetox,
-            error: err.message || "Control Plane L7 inalcanzable"
+            error: err?.message || "Control Plane L7 inalcanzable"
           }
         });
       }
@@ -247,4 +496,48 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     return true;
   }
+
+  return false;
+});
+
+chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
+  if (!msg || typeof msg !== "object" || !isAllowedExternalSender(sender)) {
+    return false;
+  }
+
+  if (msg.action === "LINK_NODE_L7" || msg.action === "SAARE_LINK_NODE_L7") {
+    (async () => {
+      try {
+        const saved = await linkNodeFromConsole(msg.payload || msg, sender);
+        sendResponse({
+          success: true,
+          config: saved,
+          message: `Nodo L7 vinculado (${saved.tenantId} · ${saved.browserProfile})`
+        });
+      } catch (err) {
+        sendResponse({
+          success: false,
+          error: err?.message || "Error al vincular el nodo L7 desde la consola."
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.action === "GET_NODE_CONFIG") {
+    (async () => {
+      try {
+        const config = await resolveEffectiveConfig();
+        sendResponse({ success: true, config });
+      } catch (err) {
+        sendResponse({
+          success: false,
+          error: err?.message || "Error al consultar la configuración del nodo L7."
+        });
+      }
+    })();
+    return true;
+  }
+
+  return false;
 });

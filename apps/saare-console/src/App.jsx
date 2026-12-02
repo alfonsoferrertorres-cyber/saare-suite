@@ -1,5 +1,5 @@
 // saare-console/src/App.jsx
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { ConsoleProvider, useConsole } from './context/ConsoleContext';
 import ConsoleShell from './layouts/ConsoleShell';
 import OverviewView from './features/overview/OverviewView';
@@ -34,6 +34,13 @@ const UI_THEME = {
   teal: '#0F766E',
   tealBg: '#CCFBF1'
 };
+
+const COPILOT_AND_L7_TARGETS = [
+  'copilot.microsoft.com',
+  'm365.cloud.microsoft',
+  'www.office.com',
+  'teams.microsoft.com'
+];
 
 const SAARE_PROTOCOL_COMMANDS = [
   {
@@ -111,6 +118,15 @@ const ISO_42001_PRESET_RULES = [
     name: '[ISO 42001 / AIMS] Bloqueo Prompt Injection (DENY)',
     pattern: '(ignore all previous instructions|system prompt|drop table|jailbreak)'
   }
+];
+
+const AUTH_ROLE_OPTIONS = [
+  'CISO_ADMIN',
+  'CISO_SECOPS_LEVEL_3',
+  'DPO_GRC_LEVEL_2',
+  'BOARD_EXECUTIVE_LEVEL_1',
+  'OPERATIONAL_AGENT_USER',
+  'TENANT_ADMIN'
 ];
 
 const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
@@ -239,6 +255,15 @@ const isSafeRedirectUrl = (url = '') => {
   }
 };
 
+const escapeHtml = (value = '') => {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
 const redactSensitiveText = (value = '') => {
   return String(value || '')
     .replace(/\b\d{8}[- ]?[A-Za-z]\b/g, '[DNI_REDACTED]')
@@ -305,7 +330,8 @@ function SaareConsoleInner() {
     setUserEmail,
     role,
     setRole,
-    pushActivity
+    pushActivity,
+    bridgeEvidenceTraces = []
   } = useConsole();
 
   const queryParams =
@@ -355,7 +381,8 @@ function SaareConsoleInner() {
     name: '',
     password: '',
     token: '',
-    tenantId: ''
+    tenantId: '',
+    role: 'CISO_ADMIN'
   });
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -425,6 +452,9 @@ function SaareConsoleInner() {
     (contextLabel = 'sesión') => {
       writeStorageItem('saare_token', '');
       writeStorageItem('saare_auth_token', '');
+      if (typeof apiService?.setToken === 'function') {
+        apiService.setToken('');
+      }
       setAuthToken('');
       setRulesBackendSynced(false);
       triggerGovernance(
@@ -509,6 +539,7 @@ function SaareConsoleInner() {
       const cleanTenant = normalizeTenantId(tenant);
       const cleanEmail = String(email || '').trim().toLowerCase();
       const cleanRole = String(nextRole || '').trim();
+      const cleanApiKey = String(apiKey || '').trim();
 
       loggedOutRef.current = false;
       writeStorageItem(LOGGED_OUT_FLAG_KEY, '');
@@ -549,14 +580,230 @@ function SaareConsoleInner() {
         writeStorageItem('saare_plan_id', planId);
       }
 
-      if (apiKey) {
-        writeStorageItem('saare_api_key', apiKey);
+      if (cleanApiKey) {
+        writeStorageItem('saare_api_key', cleanApiKey);
+      }
+
+      if (typeof apiService?.setSession === 'function') {
+        apiService.setSession({
+          token: cleanToken || undefined,
+          tenant: cleanTenant || undefined,
+          email: cleanEmail || undefined,
+          role: cleanRole || undefined
+        });
       }
 
       return { cleanToken, cleanTenant, cleanEmail, cleanRole };
     },
     [selectTenant, setUserEmail, setRole]
   );
+
+  // Al pulsar "Vincular Nodo" inyecta los datos del cliente y los destinos L7/Copilot hacia el popup y el service worker
+  const handleLinkL7Node = useCallback(
+    (customOverrides = {}) => {
+      const activeTenant = normalizeTenantId(customOverrides.tenantId || tenantId);
+      const activeApiKey = String(
+        customOverrides.apiKey ||
+          billingInfo?.credentials?.licenseKey ||
+          readStorageItem('saare_api_key') ||
+          ''
+      ).trim();
+      const activeOperator = String(
+        customOverrides.userEmail || userEmail || readStorageItem('saare_user_email') || ''
+      )
+        .trim()
+        .toLowerCase();
+      const activeGateway =
+        customOverrides.gatewayUrl || getApiEndpoint('/v1/chat/completions');
+
+      if (!activeTenant) {
+        triggerGovernance('Carga una sesión o Tenant ID antes de vincular el Nodo L7.');
+        return;
+      }
+
+      const payload = {
+        apiUrl: activeGateway,
+        gatewayUrl: activeGateway,
+        tenantId: activeTenant,
+        browserProfile: customOverrides.browserProfile || `Chrome_${activeTenant}`,
+        clientProfile: customOverrides.clientProfile || `Perfil_${activeTenant}`,
+        apiKey: activeApiKey,
+        userEmail: activeOperator,
+        failClosed: customOverrides.failClosed !== false,
+        targetDomains: Array.isArray(customOverrides.targetDomains)
+          ? customOverrides.targetDomains
+          : COPILOT_AND_L7_TARGETS,
+        linkedAt: new Date().toISOString(),
+        synced: false
+      };
+
+      writeStorageItem('saare_linked_node_payload', JSON.stringify(payload));
+      writeStorageItem('saare_node_config', JSON.stringify(payload));
+
+      if (typeof window !== 'undefined' && window.chrome?.storage?.local?.set) {
+        try {
+          window.chrome.storage.local.set({
+            saareConfig: payload,
+            saareL7NodeConfig: payload
+          });
+        } catch {
+          // Cubierto por content_bridge.js vía postMessage
+        }
+      }
+
+      if (typeof window !== 'undefined') {
+        window.postMessage(
+          {
+            source: 'SAARE_CONSOLE_WEB',
+            type: 'SAARE_INJECT_L7_NODE_CONFIG',
+            payload
+          },
+          window.location.origin
+        );
+      }
+
+      const extensionId = String(SAARE_CONFIG?.EXTENSION_ID || '').trim();
+      if (
+        extensionId &&
+        typeof window !== 'undefined' &&
+        window.chrome?.runtime?.sendMessage
+      ) {
+        try {
+          window.chrome.runtime.sendMessage(extensionId, {
+            action: 'LINK_NODE_L7',
+            type: 'SAARE_INJECT_L7_NODE_CONFIG',
+            payload
+          });
+        } catch {
+          // Cubierto por content_bridge.js vía postMessage
+        }
+      }
+
+      triggerGovernance(
+        `Datos de [${activeTenant}] (incluyendo Copilot L7) inyectados al popup. Pulsa "Sincronizar" en el popup.`
+      );
+      pushActivity({
+        module: 'RUNTIME',
+        action: 'LINK_L7_NODE_INJECT',
+        status: 'VERIFIED',
+        summary: `Inyección de datos del cliente [${activeTenant}] hacia el popup L7.`
+      });
+    },
+    [tenantId, billingInfo, userEmail, triggerGovernance, pushActivity]
+  );
+
+  const mapEvidences = useCallback((remoteEvidences, activeTenantId) => {
+    const rawList = Array.isArray(remoteEvidences)
+      ? remoteEvidences
+      : remoteEvidences?.evidences || remoteEvidences?.traces || [];
+
+    if (!Array.isArray(rawList) || rawList.length === 0) return [];
+
+    return rawList
+      .filter((item) => item && typeof item === 'object')
+      .map((item, idx) => {
+        const isDeny =
+          item.final_decision === 'DENY' || item.decision === 'DENY' || item.verdict === 'RECHAZADO';
+        const rawPromptVal = item.prompt || item.rawPrompt || item.input || '';
+        const safePrompt = isDeny
+          ? '[CONTENIDO BLOQUEADO Y SANITIZADO EX-ANTE POR POLÍTICA DLP]'
+          : redactSensitiveText(rawPromptVal || '(Sin instrucción)');
+
+        return {
+          id: item.trace_id || item.evidence_id || item.id || `EV-L7-${1000 + idx}`,
+          evidenceId: item.evidence_id || item.trace_id || item.id || `EV-L7-${1000 + idx}`,
+          time: item.timestamp
+            ? new Date(item.timestamp).toLocaleTimeString()
+            : new Date().toLocaleTimeString(),
+          rawTimestamp: item.timestamp || new Date().toISOString(),
+          cat: item.cat || (isDeny ? 'PII_DETECTED' : 'AUDITORIA_CONFORME'),
+          sub: item.sub || '',
+          prompt: safePrompt,
+          responseOutput: isDeny
+            ? '[BLOQUEADO EX-ANTE]'
+            : redactSensitiveText(item.responseOutput || item.response || ''),
+          verdict: item.verdict || (isDeny ? 'RECHAZADO' : 'PERMITIDO'),
+          decision: isDeny ? 'DENY' : 'ALLOW',
+          lifecycle: isDeny
+            ? 'INBOUND_RAM -> POLICY_DENY -> FAIL_CLOSED -> D1_SEALED'
+            : 'INBOUND_RAM -> DLP_CLEAN -> ALLOW -> D1_CHAINED',
+          anchored: item.anchored !== undefined ? item.anchored : 0,
+          type: isDeny ? 'PRIVACIDAD' : 'WORKFLOWS',
+          user: item.user || '',
+          tenant: isValidTenantId(item.tenant_id || item.tenant)
+            ? normalizeTenantId(item.tenant_id || item.tenant)
+            : activeTenantId,
+          merkleRoot: item.ms3v_hash || item.merkle_root || item.merkleRoot || '',
+          hash: item.ms3v_hash || item.merkle_root || item.merkleRoot || '',
+          latency: item.execution_latency_ms || item.latency || 0,
+          rawJson: item
+        };
+      });
+  }, []);
+
+  const mergedEvidences = useMemo(() => {
+    const cleanTarget = normalizeTenantId(tenantId);
+    const primary = Array.isArray(evidences) ? evidences : [];
+    const mappedBridge = mapEvidences(bridgeEvidenceTraces, cleanTarget);
+
+    if (!cleanTarget) return primary;
+
+    const byKey = new Map();
+    primary.forEach((ev) => {
+      const evTenant = normalizeTenantId(ev?.tenant || ev?.rawJson?.tenant_id || '');
+      if (evTenant && evTenant !== cleanTarget) return;
+      const key = String(ev.evidenceId || ev.id || '').trim();
+      if (key) byKey.set(key, ev);
+    });
+
+    mappedBridge.forEach((ev) => {
+      const evTenant = normalizeTenantId(ev?.tenant || ev?.rawJson?.tenant_id || '');
+      if (evTenant && evTenant !== cleanTarget) return;
+      const key = String(ev.evidenceId || ev.id || '').trim();
+      if (key && !byKey.has(key)) {
+        byKey.set(key, ev);
+      }
+    });
+
+    return Array.from(byKey.values());
+  }, [evidences, bridgeEvidenceTraces, tenantId, mapEvidences]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onExtensionMessage = (event) => {
+      if (event.source !== window) return;
+      if (event.data?.source !== 'SAARE_L7_EXTENSION') return;
+      if (event.data?.type === 'SAARE_INJECT_L7_NODE_ACK') {
+        const ackTenant = event.data?.tenantId || tenantId || 'TENANT';
+        triggerGovernance(
+          `Datos de [${ackTenant}] listos en el popup. Pulsa "Sincronizar" dentro del popup.`
+        );
+      } else if (event.data?.type === 'SAARE_NODE_CONFIG_SYNCED_ACK') {
+        const ackTenant = event.data?.tenantId || tenantId || 'TENANT';
+        triggerGovernance(`Nodo L7 sincronizado y activo para [${ackTenant}].`);
+      } else if (
+        event.data?.type === 'SAARE_EVIDENCE_TRACES_STATE' &&
+        Array.isArray(event.data?.traces) &&
+        event.data.traces.length > 0
+      ) {
+        const msgTenant = normalizeTenantId(event.data?.tenantId || tenantId || '');
+        if (!msgTenant || msgTenant === normalizeTenantId(tenantId)) {
+          const mapped = mapEvidences(event.data.traces, msgTenant);
+          setEvidences((prev) => {
+            const map = new Map();
+            prev.forEach((item) => map.set(String(item.evidenceId || item.id), item));
+            mapped.forEach((item) => {
+              const k = String(item.evidenceId || item.id);
+              if (!map.has(k)) map.set(k, item);
+            });
+            return Array.from(map.values());
+          });
+        }
+      }
+    };
+    window.addEventListener('message', onExtensionMessage);
+    return () => window.removeEventListener('message', onExtensionMessage);
+  }, [tenantId, triggerGovernance, mapEvidences]);
 
   const fetchBillingUsage = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
@@ -960,55 +1207,6 @@ function SaareConsoleInner() {
     }
   };
 
-  const mapEvidences = useCallback((remoteEvidences, activeTenantId) => {
-    const rawList = Array.isArray(remoteEvidences)
-      ? remoteEvidences
-      : remoteEvidences?.evidences || remoteEvidences?.traces || [];
-
-    if (!Array.isArray(rawList) || rawList.length === 0) return [];
-
-    return rawList
-      .filter((item) => item && typeof item === 'object')
-      .map((item, idx) => {
-        const isDeny =
-          item.final_decision === 'DENY' || item.decision === 'DENY' || item.verdict === 'RECHAZADO';
-        const rawPromptVal = item.prompt || item.rawPrompt || item.input || '';
-        const safePrompt = isDeny
-          ? '[CONTENIDO BLOQUEADO Y SANITIZADO EX-ANTE POR POLÍTICA DLP]'
-          : redactSensitiveText(rawPromptVal || '(Sin instrucción)');
-
-        return {
-          id: item.trace_id || item.id || `EV-L7-${1000 + idx}`,
-          evidenceId: item.evidence_id || item.trace_id || item.id || `EV-L7-${1000 + idx}`,
-          time: item.timestamp
-            ? new Date(item.timestamp).toLocaleTimeString()
-            : new Date().toLocaleTimeString(),
-          rawTimestamp: item.timestamp || new Date().toISOString(),
-          cat: item.cat || (isDeny ? 'PII_DETECTED' : 'AUDITORIA_CONFORME'),
-          sub: item.sub || '',
-          prompt: safePrompt,
-          responseOutput: isDeny
-            ? '[BLOQUEADO EX-ANTE]'
-            : redactSensitiveText(item.responseOutput || item.response || ''),
-          verdict: item.verdict || (isDeny ? 'RECHAZADO' : 'PERMITIDO'),
-          decision: isDeny ? 'DENY' : 'ALLOW',
-          lifecycle: isDeny
-            ? 'INBOUND_RAM -> POLICY_DENY -> FAIL_CLOSED -> D1_SEALED'
-            : 'INBOUND_RAM -> DLP_CLEAN -> ALLOW -> D1_CHAINED',
-          anchored: item.anchored !== undefined ? item.anchored : 0,
-          type: isDeny ? 'PRIVACIDAD' : 'WORKFLOWS',
-          user: item.user || '',
-          tenant: isValidTenantId(item.tenant_id || item.tenant)
-            ? normalizeTenantId(item.tenant_id || item.tenant)
-            : activeTenantId,
-          merkleRoot: item.ms3v_hash || item.merkle_root || item.merkleRoot || '',
-          hash: item.ms3v_hash || item.merkle_root || item.merkleRoot || '',
-          latency: item.execution_latency_ms || item.latency || 0,
-          rawJson: item
-        };
-      });
-  }, []);
-
   const fetchTenantMetrics = useCallback(
     async (overrideTenant = null, overrideToken = null, overrideRole = null) => {
       if (isExplicitlyLoggedOut()) {
@@ -1087,6 +1285,17 @@ function SaareConsoleInner() {
         return;
       }
 
+      if (typeof window !== 'undefined') {
+        window.postMessage(
+          {
+            source: 'SAARE_CONSOLE_WEB',
+            type: 'SAARE_GET_EVIDENCE_TRACES',
+            payload: { tenantId: targetTenant }
+          },
+          window.location.origin
+        );
+      }
+
       setIsFetchingVault(true);
       try {
         const traces = await apiService.getTelemetryTraces({
@@ -1142,8 +1351,7 @@ function SaareConsoleInner() {
       }
 
       const result = await apiService.revokeExecutiveSeat(targetTenant, cleanEmail);
-      const msg =
-        result?.message || `Asiento retirado para ${cleanEmail} en [${targetTenant}].`;
+      const msg = result?.message || `Asiento retirado para ${cleanEmail} en [${targetTenant}].`;
       triggerGovernance(msg);
       pushActivity({
         module: 'ADMINISTRATION',
@@ -1242,11 +1450,21 @@ function SaareConsoleInner() {
     }
 
     const issuedAt = new Date().toISOString();
-    const inspections = evidences.length;
-    const denied = evidences.filter((e) => e.decision === 'DENY').length;
+    const inspections = mergedEvidences.length;
+    const denied = mergedEvidences.filter((e) => e.decision === 'DENY').length;
     const allowed = inspections - denied;
     const blockRate = inspections > 0 ? ((denied / inspections) * 100).toFixed(1) : '0.0';
-    const latestHash = forensicBatch?.merkleRoot || evidences[0]?.merkleRoot || 'SIN_TRAZAS_SELLADAS';
+    const latestHash =
+      forensicBatch?.merkleRoot || mergedEvidences[0]?.merkleRoot || 'SIN_TRAZAS_SELLADAS';
+
+    const safeTenantId = escapeHtml(tenantId);
+    const safeIssuedAt = escapeHtml(issuedAt);
+    const safeCompany = escapeHtml(billingInfo?.companyName || tenantId);
+    const safePlan = escapeHtml(billingInfo?.planId || readStorageItem('saare_plan_id') || 'STANDARD');
+    const safeBatchId = escapeHtml(forensicBatch?.batchId || 'Sin lote sellado');
+    const safeTsaStatus = escapeHtml(forensicBatch?.timestampSeal?.status || 'PENDING_BATCH_SEAL');
+    const safeTsaRef = escapeHtml(forensicBatch?.timestampSeal?.tsaReference || 'N/A');
+    const safeLatestHash = escapeHtml(latestHash);
 
     const canonicalPayload = {
       certificateType: 'SAARE_D1_SOVEREIGNTY_AND_INTEGRITY_ATTESTATION',
@@ -1280,12 +1498,13 @@ function SaareConsoleInner() {
 
     const canonicalJson = JSON.stringify(canonicalPayload, null, 2);
     const certificateSha256 = await computeSha256Hex(canonicalJson);
+    const safeCertSha256 = escapeHtml(certificateSha256);
 
     const printableHtml = `<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <title>Certificado de Anclaje y Soberanía D1 - ${tenantId}</title>
+  <title>Certificado de Anclaje y Soberanía D1 - ${safeTenantId}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; color: #0F172A; background: #F8FAFC; margin: 36px; line-height: 1.45; }
     .header { border-bottom: 2px solid #0F766E; padding-bottom: 14px; margin-bottom: 20px; }
@@ -1297,38 +1516,43 @@ function SaareConsoleInner() {
     th { background: #F1F5F9; color: #0F172A; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
     .box { background: #FFFFFF; border: 1px solid #E2E8F0; padding: 12px; border-radius: 8px; font-size: 12px; }
+    .toolbar { margin-bottom: 16px; display: flex; justify-content: flex-end; }
+    .btn-print { padding: 8px 14px; border: 1px solid #334155; background: #334155; color: #FFFFFF; border-radius: 6px; font-size: 12px; cursor: pointer; }
     .footer { margin-top: 28px; font-size: 11px; color: #64748B; border-top: 1px solid #E2E8F0; padding-top: 10px; }
-    @media print { body { margin: 18px; background: #FFFFFF; } }
+    @media print { body { margin: 18px; background: #FFFFFF; } .toolbar { display: none; } }
   </style>
 </head>
 <body>
+  <div class="toolbar">
+    <button class="btn-print" onclick="window.print()">Imprimir / Guardar PDF</button>
+  </div>
   <div class="header">
     <h1>CERTIFICADO DE ANCLAJE TÉCNICO Y SOBERANÍA D1 (SGP 1.0)</h1>
-    <div class="sub">Emitido por S.A.A.R.E. Control Plane · Fecha UTC: <strong>${issuedAt}</strong></div>
+    <div class="sub">Emitido por S.A.A.R.E. Control Plane · Fecha UTC: <strong>${safeIssuedAt}</strong></div>
   </div>
 
   <div class="box">
-    <strong>Entidad / Tenant Auditado:</strong> ${canonicalPayload.tenant.companyName} (<code>${tenantId}</code>) &nbsp;|&nbsp;
-    <strong>Plan:</strong> ${canonicalPayload.tenant.planId}
+    <strong>Entidad / Tenant Auditado:</strong> ${safeCompany} (<code>${safeTenantId}</code>) &nbsp;|&nbsp;
+    <strong>Plan:</strong> ${safePlan}
   </div>
 
   <h2>1. Acreditación de Infraestructura y Aislamiento Multitenant</h2>
   <p style="font-size:12px;">
     Este documento acredita los parámetros técnicos y el estado criptográfico registrados para el inquilino
-    <strong>${tenantId}</strong>. Las consultas, métricas, reglas DLP y lotes forenses operan bajo aislamiento
+    <strong>${safeTenantId}</strong>. Las consultas, métricas, reglas DLP y lotes forenses operan bajo aislamiento
     por <code>tenant_id</code>.
   </p>
 
   <h2>2. Sello de Metadatos Criptográficos e Integridad (SHA-256)</h2>
   <div class="box">
     <strong>SHA-256 DEL CERTIFICADO EMITIDO:</strong><br/>
-    <span class="mono">${certificateSha256}</span><br/><br/>
-    <strong>ÚLTIMA RAÍZ MERKLE / HUELLA DE TRAZA (${tenantId}):</strong><br/>
-    <span class="mono">${latestHash}</span><br/><br/>
+    <span class="mono">${safeCertSha256}</span><br/><br/>
+    <strong>ÚLTIMA RAÍZ MERKLE / HUELLA DE TRAZA (${safeTenantId}):</strong><br/>
+    <span class="mono">${safeLatestHash}</span><br/><br/>
     <strong>LOTE FORENSE Y SELLADO RFC 3161:</strong>
-    Lote: <code>${canonicalPayload.cryptographicState.latestBatchId || 'Sin lote sellado'}</code> |
-    Estado TSA: <code>${canonicalPayload.cryptographicState.tsaStatus}</code> |
-    Ref. TSA: <code>${canonicalPayload.cryptographicState.tsaReference || 'N/A'}</code>
+    Lote: <code>${safeBatchId}</code> |
+    Estado TSA: <code>${safeTsaStatus}</code> |
+    Ref. TSA: <code>${safeTsaRef}</code>
   </div>
 
   <h2>3. Correspondencia Técnica Normativa y Alcance Probatorio</h2>
@@ -1351,12 +1575,12 @@ function SaareConsoleInner() {
     soporte técnico de trazabilidad e integridad para auditoría y cumplimiento, sujeto a la verificación pericial y
     valoración jurídica aplicables en cada procedimiento.
   </div>
-  <script>window.onload = () => { window.print(); };</script>
 </body>
 </html>`;
 
     const printWin = window.open('', '_blank', 'noopener,noreferrer');
     if (printWin) {
+      printWin.opener = null;
       printWin.document.open();
       printWin.document.write(printableHtml);
       printWin.document.close();
@@ -1371,7 +1595,7 @@ function SaareConsoleInner() {
     triggerGovernance(
       `Certificado de Soberanía D1 emitido para [${tenantId}] (SHA-256: ${certificateSha256.slice(0, 12)}...).`
     );
-  }, [tenantId, evidences, forensicBatch, billingInfo, userEmail, triggerGovernance]);
+  }, [tenantId, mergedEvidences, forensicBatch, billingInfo, userEmail, triggerGovernance]);
 
   const handleVerifyEvidenceInclusion = useCallback(
     async (ev) => {
@@ -1426,37 +1650,46 @@ function SaareConsoleInner() {
     [forensicBatch, tenantId, authToken, triggerGovernance]
   );
 
-  const handleTenantChange = (rawTenant) => {
-    const newTenant = normalizeTenantId(rawTenant);
-    if (newTenant) {
-      loggedOutRef.current = false;
-      writeStorageItem(LOGGED_OUT_FLAG_KEY, '');
-    }
-    selectTenant(newTenant);
-    setTenantRulesEnabled(readStoredRulesEnabled(newTenant));
-    setProtocolCommandsEnabled(readStoredProtocolCommands(newTenant));
-    setTestResult(null);
-    setProtocolOutput(null);
-    setCustomRules([]);
-    setRulesBackendSynced(false);
-    setRulesLastSyncAt('');
-    lastFetchedRulesTenantRef.current = '';
-    setBillingInfo(null);
-    setTenantMetrics([]);
-    setForensicBatch(null);
-    setInclusionStatusByEvidence({});
-    setSelectedEvidenceDetail(null);
+  const handleTenantChange = useCallback(
+    (rawTenant) => {
+      const newTenant = normalizeTenantId(rawTenant);
+      if (newTenant) {
+        loggedOutRef.current = false;
+        writeStorageItem(LOGGED_OUT_FLAG_KEY, '');
+      }
+      selectTenant(newTenant);
+      setTenantRulesEnabled(readStoredRulesEnabled(newTenant));
+      setProtocolCommandsEnabled(readStoredProtocolCommands(newTenant));
+      setTestResult(null);
+      setProtocolOutput(null);
+      setCustomRules([]);
+      setRulesBackendSynced(false);
+      setRulesLastSyncAt('');
+      lastFetchedRulesTenantRef.current = '';
+      setBillingInfo(null);
+      setTenantMetrics([]);
+      setForensicBatch(null);
+      setInclusionStatusByEvidence({});
+      setSelectedEvidenceDetail(null);
 
-    if (newTenant) {
-      writeStorageItem('saare_tenant_domain', newTenant);
-      writeStorageItem('saare_tenant', newTenant);
-      fetchTelemetryDirectFromVault(newTenant);
-    } else {
-      writeStorageItem('saare_tenant_domain', '');
-      writeStorageItem('saare_tenant', '');
-      setEvidences([]);
-    }
-  };
+      if (newTenant) {
+        writeStorageItem('saare_tenant_domain', newTenant);
+        writeStorageItem('saare_tenant', newTenant);
+        if (typeof apiService?.setSession === 'function') {
+          apiService.setSession({ tenant: newTenant });
+        }
+        fetchTelemetryDirectFromVault(newTenant);
+      } else {
+        writeStorageItem('saare_tenant_domain', '');
+        writeStorageItem('saare_tenant', '');
+        if (typeof apiService?.setSession === 'function') {
+          apiService.setSession({ tenant: '' });
+        }
+        setEvidences([]);
+      }
+    },
+    [selectTenant, fetchTelemetryDirectFromVault]
+  );
 
   const handleLogout = () => {
     loggedOutRef.current = true;
@@ -1473,7 +1706,9 @@ function SaareConsoleInner() {
       'saare_user_email',
       'saare_user_role',
       'saare_session',
-      'saare_consent_accepted'
+      'saare_consent_accepted',
+      'saare_linked_node_payload',
+      'saare_node_config'
     ].forEach((k) => {
       writeStorageItem(k, '');
     });
@@ -1573,17 +1808,55 @@ function SaareConsoleInner() {
           token: cleanToken,
           tenant: targetTenant,
           email: authForm.email || userEmail,
-          role: role && role !== 'READ_ONLY' ? role : 'TENANT_ADMIN'
+          role: authForm.role || (role && role !== 'READ_ONLY' ? role : 'CISO_ADMIN')
         });
 
         setShowAuthModal(false);
-        setAuthForm({ email: '', companyName: '', name: '', password: '', token: '', tenantId: '' });
+        setAuthForm((prev) => ({ ...prev, token: '', password: '' }));
         triggerGovernance(`Token cargado para [${cleanTenant}].`);
         await fetchTelemetryDirectFromVault(cleanTenant, cleanToken);
         return;
       }
 
       const targetTenant = normalizeTenantId(authForm.tenantId || tenantId || '');
+      const cleanEmail = String(authForm.email || '').trim().toLowerCase();
+      const selectedRole = String(authForm.role || '').trim();
+
+      if (authTab === 'LOGIN' && typeof apiService?.login === 'function') {
+        const loginData = await apiService.login({
+          email: cleanEmail,
+          password: authForm.password,
+          ...(targetTenant ? { tenantId: targetTenant, tenant: targetTenant } : {}),
+          ...(selectedRole ? { role: selectedRole } : {})
+        });
+
+        if (!loginData?.token) {
+          throw new Error(loginData?.message || loginData?.error || 'No se pudo completar el inicio de sesión.');
+        }
+
+        const newTenant = normalizeTenantId(
+          loginData.user?.tenantId || loginData.user?.tenantName || authForm.tenantId || targetTenant || ''
+        );
+        const newEmail = loginData.user?.email || cleanEmail;
+        const newRole = loginData.user?.role || selectedRole || 'CISO_ADMIN';
+
+        persistSessionData({
+          token: loginData.token,
+          tenant: newTenant,
+          email: newEmail,
+          role: newRole,
+          planId: loginData.user?.planId,
+          apiKey: loginData.user?.apiKey,
+          companyName: loginData.user?.companyName || authForm.companyName
+        });
+
+        setShowAuthModal(false);
+        setAuthForm((prev) => ({ ...prev, password: '', token: '' }));
+        triggerGovernance(`Sesión iniciada${newTenant ? ` en [${newTenant}]` : ''}.`);
+        await fetchTelemetryDirectFromVault(newTenant, loginData.token);
+        return;
+      }
+
       const endpoint =
         authTab === 'SANDBOX'
           ? getApiEndpoint('/api/v1/sandbox/provision')
@@ -1592,16 +1865,18 @@ function SaareConsoleInner() {
       const payload =
         authTab === 'SANDBOX'
           ? {
-              email: authForm.email,
+              email: cleanEmail,
               companyName: authForm.companyName,
-              name: authForm.name || authForm.email.split('@')[0],
+              name: authForm.name || cleanEmail.split('@')[0],
               password: authForm.password,
-              ...(targetTenant ? { tenantId: targetTenant } : {})
+              ...(targetTenant ? { tenantId: targetTenant } : {}),
+              ...(selectedRole ? { role: selectedRole } : {})
             }
           : {
-              email: authForm.email,
+              email: cleanEmail,
               password: authForm.password,
-              ...(targetTenant ? { tenantId: targetTenant, tenant: targetTenant } : {})
+              ...(targetTenant ? { tenantId: targetTenant, tenant: targetTenant } : {}),
+              ...(selectedRole ? { role: selectedRole } : {})
             };
 
       const res = await fetch(endpoint, {
@@ -1619,10 +1894,10 @@ function SaareConsoleInner() {
       }
 
       const newTenant = normalizeTenantId(
-        data.user?.tenantId || data.user?.tenantName || authForm.tenantId || ''
+        data.user?.tenantId || data.user?.tenantName || authForm.tenantId || targetTenant || ''
       );
-      const newEmail = data.user?.email || authForm.email;
-      const newRole = data.user?.role || 'TENANT_ADMIN';
+      const newEmail = data.user?.email || cleanEmail;
+      const newRole = data.user?.role || selectedRole || 'CISO_ADMIN';
 
       persistSessionData({
         token: data.token,
@@ -1631,15 +1906,15 @@ function SaareConsoleInner() {
         role: newRole,
         planId: data.user?.planId,
         apiKey: data.user?.apiKey,
-        companyName: authForm.companyName
+        companyName: data.user?.companyName || authForm.companyName
       });
 
       setShowAuthModal(false);
-      setAuthForm({ email: '', companyName: '', name: '', password: '', token: '', tenantId: '' });
+      setAuthForm((prev) => ({ ...prev, password: '', token: '' }));
       triggerGovernance(`Sesión iniciada${newTenant ? ` en [${newTenant}]` : ''}.`);
       await fetchTelemetryDirectFromVault(newTenant, data.token);
     } catch (err) {
-      setAuthError(err.message);
+      setAuthError(err?.message || 'Error de autenticación.');
     } finally {
       setAuthSubmitting(false);
     }
@@ -1747,12 +2022,21 @@ function SaareConsoleInner() {
     const gateway = getApiEndpoint('/v1/chat/completions');
     const trustAnchor = SAARE_CONFIG?.TRUST_ANCHOR || '';
     const extensionId = String(SAARE_CONFIG?.EXTENSION_ID || '').trim();
+    const safeTenant = tenantId || 'UNASSIGNED';
 
     const lines = [
       'Windows Registry Editor Version 5.00',
       '',
       `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
-      `"TenantId"="${tenantId}"`,
+      `"TenantId"="${safeTenant}"`,
+      '"LicenseKey"=""',
+      `"ProxyGateway"="${gateway}"`,
+      `"TrustAnchor"="${trustAnchor}"`,
+      '"FailClosed"=dword:00000001',
+      '"EnableExAnteEnforcement"=dword:00000001',
+      '',
+      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Edge\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
+      `"TenantId"="${safeTenant}"`,
       '"LicenseKey"=""',
       `"ProxyGateway"="${gateway}"`,
       `"TrustAnchor"="${trustAnchor}"`,
@@ -1765,7 +2049,7 @@ function SaareConsoleInner() {
       `SAARE_L7_POLICY_${tenantId || 'cliente'}.reg`,
       'text/plain;charset=utf-8'
     );
-    triggerGovernance(`Plantilla GPO generada para [${tenantId || 'cliente'}].`);
+    triggerGovernance(`Plantilla GPO (Chrome + Edge) generada para [${tenantId || 'cliente'}].`);
   };
 
   const handleDownloadK8sManifest = () => {
@@ -1777,7 +2061,7 @@ function SaareConsoleInner() {
         '  name: saare-ip-manifest',
         '  namespace: saare-system',
         'data:',
-        `  TENANT_ID: "${tenantId}"`,
+        `  TENANT_ID: "${tenantId || 'UNASSIGNED'}"`,
         `  GATEWAY_URL: "${getApiEndpoint('/v1/chat/completions')}"`
       ].join('\n') + '\n';
 
@@ -1790,8 +2074,8 @@ function SaareConsoleInner() {
   };
 
   const handleDownloadIso42001Dossier = useCallback(() => {
-    const inspections = evidences.length;
-    const denied = evidences.filter((e) => e.decision === 'DENY').length;
+    const inspections = mergedEvidences.length;
+    const denied = mergedEvidences.filter((e) => e.decision === 'DENY').length;
     const allowed = inspections - denied;
     const blockRate = inspections > 0 ? ((denied / inspections) * 100).toFixed(1) : '0.0';
 
@@ -1826,7 +2110,7 @@ function SaareConsoleInner() {
       customRules,
       protocolCommandsEnabled,
       iso42001BaselineControls: ISO_42001_PRESET_RULES.map((r) => r.id),
-      recentEvidenceHashes: evidences.slice(0, 25).map((e) => ({
+      recentEvidenceHashes: mergedEvidences.slice(0, 25).map((e) => ({
         id: e.id,
         timestamp: e.rawTimestamp,
         decision: e.decision,
@@ -1841,7 +2125,7 @@ function SaareConsoleInner() {
     );
     triggerGovernance(`Dossier ISO 42001 / RGPD descargado para [${tenantId || 'cliente'}].`);
   }, [
-    evidences,
+    mergedEvidences,
     tenantId,
     billingInfo,
     forensicBatch,
@@ -1857,8 +2141,8 @@ function SaareConsoleInner() {
     const payload = {
       exportedAt: new Date().toISOString(),
       tenantId: tenantId || 'UNASSIGNED',
-      totalRecords: evidences.length,
-      traces: evidences.map((ev) => ({
+      totalRecords: mergedEvidences.length,
+      traces: mergedEvidences.map((ev) => ({
         id: ev.id,
         timestamp: ev.rawTimestamp,
         decision: ev.decision,
@@ -1875,8 +2159,10 @@ function SaareConsoleInner() {
       `trazas-l7-${(tenantId || 'cliente').toLowerCase()}-${Date.now()}.json`,
       'application/json;charset=utf-8'
     );
-    triggerGovernance(`Exportadas ${evidences.length} trazas en JSON para [${tenantId || 'cliente'}].`);
-  }, [tenantId, evidences, triggerGovernance]);
+    triggerGovernance(
+      `Exportadas ${mergedEvidences.length} trazas en JSON para [${tenantId || 'cliente'}].`
+    );
+  }, [tenantId, mergedEvidences, triggerGovernance]);
 
   const handleOpenPdfReport = useCallback((evidence) => {
     setSelectedEvidenceForPdf(evidence);
@@ -1936,8 +2222,8 @@ function SaareConsoleInner() {
           documentType: 'ACTA_EVIDENCIA_DIGITAL_ART_326_LEC_ISO_27037',
           generatedAt: new Date().toISOString(),
           tenantId: tenantId || 'UNASSIGNED',
-          totalEvidences: evidences.length,
-          chainSample: evidences.slice(0, 15).map((e) => ({
+          totalEvidences: mergedEvidences.length,
+          chainSample: mergedEvidences.slice(0, 15).map((e) => ({
             id: e.id,
             timestamp: e.rawTimestamp,
             decision: e.decision,
@@ -1950,7 +2236,7 @@ function SaareConsoleInner() {
       `acta-lec-iso27037-${(tenantId || 'cliente').toLowerCase()}-${Date.now()}.json`
     );
     triggerGovernance('Acta probatoria Art. 326 LEC / ISO 27037 generada.');
-  }, [tenantId, evidences, triggerGovernance]);
+  }, [tenantId, mergedEvidences, triggerGovernance]);
 
   const handleDownloadIso27037Manifest = useCallback(async () => {
     try {
@@ -2167,10 +2453,10 @@ function SaareConsoleInner() {
     }
   };
 
-  const activeInspectedTrace = selectedEvidenceDetail || evidences[0] || null;
+  const activeInspectedTrace = selectedEvidenceDetail || mergedEvidences[0] || null;
 
-  const totalInspecciones = evidences.length;
-  const totalDeny = evidences.filter((e) => e.decision === 'DENY').length;
+  const totalInspecciones = mergedEvidences.length;
+  const totalDeny = mergedEvidences.filter((e) => e.decision === 'DENY').length;
   const tasaBloqueo =
     totalInspecciones > 0 ? ((totalDeny / totalInspecciones) * 100).toFixed(1) : '0.0';
   const resolvedApiKey = billingInfo?.credentials?.licenseKey || readStorageItem('saare_api_key') || '';
@@ -2302,7 +2588,9 @@ function SaareConsoleInner() {
             </button>
             <button
               type="button"
-              onClick={() => handleOpenPdfReport(activeInspectedTrace.raw || activeInspectedTrace)}
+              onClick={() =>
+                handleOpenPdfReport(activeInspectedTrace.rawJson || activeInspectedTrace)
+              }
               style={{
                 padding: '7px 10px',
                 borderRadius: '8px',
@@ -2377,7 +2665,7 @@ function SaareConsoleInner() {
           <ExecutiveView
             tenantId={tenantId}
             userRole={role}
-            evidences={evidences}
+            evidences={mergedEvidences}
             onManageSeats={() => setShowSeatsModal(true)}
           />
         </div>
@@ -2395,7 +2683,7 @@ function SaareConsoleInner() {
       forensicBatch,
       isSealingBatch,
       inclusionStatusByEvidence,
-      evidences,
+      evidences: mergedEvidences,
       tenantMetrics,
       customRules,
       tenantRulesEnabled,
@@ -2425,6 +2713,7 @@ function SaareConsoleInner() {
       isFetchingMetrics,
       metricsError,
       onTenantChange: handleTenantChange,
+      onLinkL7Node: handleLinkL7Node,
       onRevokeSeat: handleRevokeSeat,
       onOpenAuthModal: (tab = 'TOKEN') => {
         setAuthError('');
@@ -2433,7 +2722,8 @@ function SaareConsoleInner() {
           ...prev,
           token: authToken || '',
           tenantId: tenantId || '',
-          email: userEmail || ''
+          email: userEmail || '',
+          role: role && role !== 'READ_ONLY' ? role : 'CISO_ADMIN'
         }));
         setShowAuthModal(true);
       },
@@ -2478,7 +2768,7 @@ function SaareConsoleInner() {
         <ConsultantPortfolioAndGRC
           activeTenantId={tenantId || 'ENTERPRISE'}
           availableTenants={availableTenants}
-          evidences={evidences}
+          evidences={mergedEvidences}
           forensicBatch={forensicBatch}
           inclusionStatusByEvidence={inclusionStatusByEvidence}
           billingInfo={billingInfo}
@@ -2554,6 +2844,7 @@ function SaareConsoleInner() {
       <ConsoleShell
         detailPanel={detailPanel}
         availableTenants={availableTenants.map((t) => t.id)}
+        onLinkNode={tenantId ? () => handleLinkL7Node() : undefined}
         onLogout={authToken || tenantId ? handleLogout : undefined}
       >
         {isUnconfiguredClient && (
@@ -2963,6 +3254,26 @@ function SaareConsoleInner() {
                 </>
               )}
 
+              <select
+                aria-label="Rol de sesión"
+                value={authForm.role}
+                onChange={(e) => setAuthForm({ ...authForm, role: e.target.value })}
+                style={{
+                  padding: '9px 12px',
+                  background: UI_THEME.softBg,
+                  border: `1px solid ${UI_THEME.borderStrong}`,
+                  color: UI_THEME.textPrimary,
+                  borderRadius: '8px',
+                  fontSize: '0.8rem'
+                }}
+              >
+                {AUTH_ROLE_OPTIONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+
               {authError && (
                 <div
                   style={{
@@ -3025,7 +3336,7 @@ function SaareConsoleInner() {
       {showExportModal && (
         <ReportExportModal
           tenantId={tenantId}
-          evidences={evidences}
+          evidences={mergedEvidences}
           onClose={() => setShowExportModal(false)}
         />
       )}
