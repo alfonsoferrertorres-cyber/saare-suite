@@ -256,7 +256,6 @@ function isSafeRegexPattern(pattern = "") {
   if (typeof pattern !== "string") return false;
   const trimmed = pattern.trim();
   if (!trimmed || trimmed.length > 160) return false;
-  // Evitar cuantificadores anidados y grupos repetidos con cuantificadores (riesgo ReDoS)
   if (/(\+|\*|\{\d+,?\d*\})\s*(\+|\*|\{\d+,?\d*\})/.test(trimmed)) return false;
   if (/\([^)]*(\+|\*|\{\d+,?\d*\})[^)]*\)\s*(\+|\*|\{\d+,?\d*\})/.test(trimmed)) return false;
   if (/\([^)]*\|[^)]*(\+|\*|\{\d+,?\d*\})/.test(trimmed)) return false;
@@ -292,6 +291,13 @@ function sanitizeProfileTag(rawValue, fallback = "DEFAULT_PROFILE") {
   if (!rawValue || typeof rawValue !== "string") return fallback;
   const cleaned = rawValue.trim().replace(/[^\w.@:-]+/g, "_").slice(0, 80);
   return cleaned || fallback;
+}
+
+function formatDigest(hash) {
+  if (!hash || typeof hash !== "string") return null;
+  const clean = hash.trim();
+  if (!clean) return null;
+  return clean.startsWith("sha256:") ? clean : `sha256:${clean}`;
 }
 
 function canonicalizeRfc8785(val) {
@@ -816,6 +822,73 @@ function buildSgp1ProofContract({ nodeId, verdict, structuralDelta, ms3vHash, pr
   };
 }
 
+function buildSaareVerdictSgp1({
+  verdictId,
+  timestampUtc,
+  tenant,
+  profileContext,
+  targetProvider,
+  resolvedModel,
+  rawPromptHash,
+  rulesTriggered,
+  isBlocked,
+  finalDecision,
+  finalVerdict,
+  runId,
+  traceIntegrityHash,
+  canonicalJcsSha256,
+  sgp1ProofContract,
+  effectiveEnv
+}) {
+  const verdictDecision = isBlocked || finalDecision === "DENY" ? "BLOCK" : "ALLOW";
+  const reasonCode = isBlocked
+    ? rulesTriggered?.[0] || "L7_POLICY_VIOLATION"
+    : rulesTriggered?.length > 0
+      ? "SANITIZED_UNDER_ACTIVE_POLICY"
+      : "PERMITTED_COMPLIANT_PAYLOAD";
+
+  const ed25519Sig = sgp1ProofContract?.proof_chain?.ed25519_sig || null;
+  const fallbackDigest = formatDigest(traceIntegrityHash);
+  const providerSlug = String(targetProvider || "GEMINI").toLowerCase();
+  const modelId = `${providerSlug}/${resolvedModel || "default"}`;
+
+  return {
+    $schema: "https://saare.es/schemas/sgp-v1.0.json",
+    verdict_header: {
+      verdict_id: verdictId,
+      validity_state: "VALID",
+      supersedes_verdict_id: null,
+      timestamp_utc: timestampUtc,
+      canonical_verdict: finalVerdict
+    },
+    execution_boundary: {
+      system_id: profileContext?.nodeId || "NODE-L7-AUTH-01",
+      actor_id: profileContext?.profileEmail || "operator_anonymous",
+      action_intent: "governed_model_inference",
+      target_resource: `provider://${modelId}`,
+      model_id: modelId,
+      jurisdiction: effectiveEnv?.JURISDICTION || "EU-ES",
+      payload_digest: formatDigest(rawPromptHash)
+    },
+    adjudication: {
+      policy_id: `POL-${tenant}-L7`,
+      policy_version: effectiveEnv?.POLICY_VERSION || "1.0.0",
+      risk_classification: isBlocked ? "HIGH" : rulesTriggered?.length > 0 ? "MEDIUM" : "LOW",
+      decision: verdictDecision,
+      enforcement_action: isBlocked ? "BLOCK_AT_L7_BOUNDARY" : "ALLOW_GOVERNED_FLOW",
+      reason_code: reasonCode
+    },
+    evidence_anchor: {
+      evidence_id: runId,
+      signing_algorithm: ed25519Sig ? "Ed25519" : "SHA-256",
+      signature_digest: ed25519Sig || fallbackDigest,
+      rfc3161_tsa_digest: formatDigest(canonicalJcsSha256),
+      safe_creative_record: effectiveEnv?.SAFE_CREATIVE_RECORD || null,
+      aesia_entry_reference: effectiveEnv?.AESIA_ENTRY_REFERENCE || null
+    }
+  };
+}
+
 function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
   const cleanExplicit = typeof explicitCode === "string" ? explicitCode.trim().toUpperCase() : "";
   const upper = typeof promptText === "string" ? promptText.toUpperCase() : "";
@@ -1041,7 +1114,6 @@ async function ensureD1TablesExist(db) {
 
   d1InitPromise = (async () => {
     try {
-      // Ejecutar creación de tablas en paralelo para minimizar latencia en arranque frío
       await Promise.all(
         D1_TABLE_SCHEMAS.map((table) =>
           db.prepare(table.sql).run().catch((err) => {
@@ -2106,7 +2178,6 @@ async function handleChatCompletions({
     ? { ...env, EXPEDIENTE_ID: String(payloadBody.dossierRef).trim().slice(0, 80) }
     : env;
 
-  // Paralelizar lecturas previas para reducir latencia en el camino crítico
   const [rulesEnabled, protocolCommandsMap, prevHash, customRulesRows] = await Promise.all([
     getTenantRulesEnabled(env, tenant),
     getTenantProtocolCommands(env, tenant),
@@ -2141,6 +2212,7 @@ async function handleChatCompletions({
 
   const targetProvider = (payloadBody.provider || request.headers.get("x-saare-provider") || "GEMINI").toUpperCase();
   const providerMeta = LLM_AGNOSTIC_PROVIDERS[targetProvider] || LLM_AGNOSTIC_PROVIDERS.GEMINI;
+  const resolvedModel = payloadBody.model || "gpt-4o";
   const user = profileContext.resolvedSubject;
   const userChoice = payloadBody.userAction || "DEFAULT_POLICY";
 
@@ -2353,7 +2425,7 @@ async function handleChatCompletions({
 
   const rawOutput = isBlocked
     ? "[BLOQUEO EX-ANTE L7] Petición y archivos interceptados y neutralizados en RAM antes de contactar con el proveedor LLM."
-    : await invokeAgnosticLlmProvider(targetProvider, promptForLlm, payloadBody.model, effectiveEnv);
+    : await invokeAgnosticLlmProvider(targetProvider, promptForLlm, resolvedModel, effectiveEnv);
 
   const outputSanitized = sanitizePiiAndCustomRules(rawOutput, tenantCustomRules, rulesEnabled);
   const llmOutputContent = outputSanitized.sanitizedText;
@@ -2367,6 +2439,7 @@ async function handleChatCompletions({
   const verdictId = payloadBody.verdictId || `VRD-${year}-${runId.replace("EV-L7-", "")}`;
   const traceId = `tr_llm_${Date.now()}_${crypto.randomUUID().substring(0, 8)}`;
   const latencyMs = parseFloat((performance.now() - startTime).toFixed(2));
+  const latencyUs = Math.max(1, Math.round(latencyMs * 1000));
 
   const traceIntegrityHash = await computeTraceIntegrityHash({
     traceId,
@@ -2453,7 +2526,6 @@ async function handleChatCompletions({
     console.error("[chat/completions] Error registrando evidencia:", vErr?.message || vErr);
   }
 
-  // Incrementar cuota en segundo plano para no bloquear el retorno de la respuesta
   const usageOp = incrementTenantUsage(env?.DB, tenant, 1);
   if (ctx && typeof ctx.waitUntil === "function") {
     ctx.waitUntil(usageOp);
@@ -2471,6 +2543,74 @@ async function handleChatCompletions({
     canonicalJcsHash: canonicalJcsSha256
   });
 
+  const saareVerdict = buildSaareVerdictSgp1({
+    verdictId,
+    timestampUtc: eventTimestamp,
+    tenant,
+    profileContext,
+    targetProvider,
+    resolvedModel,
+    rawPromptHash,
+    rulesTriggered,
+    isBlocked,
+    finalDecision,
+    finalVerdict,
+    runId,
+    traceIntegrityHash,
+    canonicalJcsSha256,
+    sgp1ProofContract,
+    effectiveEnv
+  });
+
+  const isoControls = [...new Set((detoxResult.findings || []).map((f) => f.iso42001_control).filter(Boolean))];
+  const alarmSeverity = strictHighRisk ? "CRITICAL" : (standardPiiRisk ? "HIGH" : "INFO");
+
+  if (isBlocked) {
+    const blockReason = rulesTriggered?.[0] || "L7_POLICY_VIOLATION";
+    return jsonResponse({
+      success: false,
+      error: "Access Denied by S.A.A.R.E. Agentic Shield",
+      reason: "Request blocked by deterministic L7 governance policy",
+      block_reason: blockReason,
+      reference_hash: traceIntegrityHash || canonicalJcsSha256,
+      latency_us: latencyUs,
+      tenant,
+      profile_context: profileContext,
+      evidence_id: runId,
+      trace_id: traceId,
+      canonical_jcs_sha256: canonicalJcsSha256,
+      chainHash: traceIntegrityHash,
+      prevHash,
+      decision: finalDecision,
+      verdict: finalVerdict,
+      sanitizedPrompt: sanitizedText,
+      alarm: {
+        triggered: alarmTriggered,
+        tenant,
+        profile_context: profileContext,
+        severity: alarmSeverity,
+        iso42001_controls: isoControls,
+        rulesTriggered,
+        findings: detoxResult.findings || [],
+        requiresUserDecision: standardPiiRisk,
+        allowedActions: standardPiiRisk ? ["BLOCK", "SANITIZE_AND_SEND"] : ["BLOCK"]
+      },
+      sgp1: sgp7Dims,
+      proof_block: sgp1ProofContract,
+      saare_verdict: saareVerdict,
+      compliance: complianceAssessment,
+      proofBundle
+    }, 403, corsHeaders, {
+      "X-SAARE-Engine-Status": "INTERCEPTED_L7",
+      "X-SAARE-Block-Reason": blockReason,
+      "X-SAARE-Latency-US": String(latencyUs),
+      "X-SAARE-Latency-Ms": latencyMs.toString(),
+      "X-SAARE-Verdict": finalDecision,
+      "X-SAARE-Tenant": tenant,
+      "X-SAARE-MS3V-Hash": traceIntegrityHash
+    });
+  }
+
   const xSaarePermitHeader = btoa(JSON.stringify({
     protocol: "SGP-1.0",
     node_id: sgp1ProofContract.node_id,
@@ -2481,9 +2621,6 @@ async function handleChatCompletions({
     browser_profile: profileContext.browserProfile,
     client_profile: profileContext.clientProfile
   }));
-
-  const isoControls = [...new Set((detoxResult.findings || []).map((f) => f.iso42001_control).filter(Boolean))];
-  const alarmSeverity = strictHighRisk ? "CRITICAL" : (standardPiiRisk ? "HIGH" : "INFO");
 
   return jsonResponse({
     success: true,
@@ -2511,10 +2648,8 @@ async function handleChatCompletions({
       iso42001_controls: isoControls,
       rulesTriggered,
       findings: detoxResult.findings || [],
-      requiresUserDecision: isBlocked && standardPiiRisk,
-      allowedActions: isBlocked
-        ? (standardPiiRisk ? ["BLOCK", "SANITIZE_AND_SEND"] : ["BLOCK"])
-        : ["ALLOW"]
+      requiresUserDecision: false,
+      allowedActions: ["ALLOW"]
     },
     detox: {
       engine: semanticDetox.version,
@@ -2526,6 +2661,7 @@ async function handleChatCompletions({
     },
     sgp1: sgp7Dims,
     proof_block: sgp1ProofContract,
+    saare_verdict: saareVerdict,
     compliance: complianceAssessment,
     enforcement: {
       verdict: finalDecision,
@@ -2543,7 +2679,7 @@ async function handleChatCompletions({
     },
     inference: {
       provider: targetProvider,
-      model: payloadBody.model || "gpt-4o",
+      model: resolvedModel,
       responseContent: llmOutputContent
     },
     proofBundle,

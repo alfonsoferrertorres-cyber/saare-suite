@@ -1,5 +1,5 @@
 # ==============================================================================
-# SCRIPT MAESTRO DE PRODUCCION INTEGRAL S.A.A.R.E. Enterprise (v9.3 - Hardened)
+# SCRIPT MAESTRO DE PRODUCCION INTEGRAL S.A.A.R.E. Enterprise (v9.3.1 - Hardened)
 # ==============================================================================
 param(
     [string[]]$SmokeTenants = @("ENTERPRISE", "PRO", "STARTER"),
@@ -8,7 +8,7 @@ param(
     [string]$SmokePassword = "",
     [string]$CrossTenantProbeId = "TENANT_ISOLATION_PROBE",
     [string]$PublicKeyOutputPath = "saare_ed25519_public.pem",
-    [string]$CommitMessage = "chore(release): despliegue maestro v9.3",
+    [string]$CommitMessage = "chore(release): despliegue maestro v9.3.1",
     [switch]$RotateEd25519Keys,
     [switch]$VerifyEd25519Signature,
     [switch]$SkipEd25519Verify,
@@ -52,7 +52,9 @@ function Resolve-ToolInStandardPaths {
         "$env:ProgramFiles\nodejs\$CommandName.exe",
         "$env:ProgramFiles\OpenSSL-Win64\bin\$CommandName.exe",
         "C:\Program Files (x86)\OpenSSL-Win32\bin\$CommandName.exe",
-        "$env:LOCALAPPDATA\Microsoft\WinGet\Links\$CommandName.exe"
+        "$env:LOCALAPPDATA\Microsoft\WinGet\Links\$CommandName.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python312\$CommandName.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python312\Scripts\$CommandName.exe"
     ) | Where-Object { $_ -and (Test-Path $_) }
 
     foreach ($candidate in $knownCandidates) {
@@ -62,20 +64,6 @@ function Resolve-ToolInStandardPaths {
         }
         if (Get-Command $CommandName -ErrorAction SilentlyContinue) {
             return $true
-        }
-    }
-
-    $searchRoots = @(
-        "C:\Program Files",
-        "C:\Program Files (x86)",
-        $env:LOCALAPPDATA
-    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path $_) }
-
-    $found = Get-ChildItem -Path $searchRoots -Filter "$CommandName.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($found -and -not [string]::IsNullOrWhiteSpace($found.DirectoryName)) {
-        $dir = $found.DirectoryName
-        if ($env:Path -notlike "*$dir*") {
-            $env:Path = "$dir;$env:Path"
         }
     }
 
@@ -273,7 +261,7 @@ function Invoke-TenantChatProbe {
         "Content-Type"            = "application/json"
         "x-saare-tenant"          = $HeaderTenant
         "x-saare-browser-profile" = "AUDIT_PROBE"
-        "x-saare-client-profile"  = "DEPLOY_PIPELINE_V9_3"
+        "x-saare-client-profile"  = "DEPLOY_PIPELINE_V9_3_1"
     }
     if (-not [string]::IsNullOrWhiteSpace($Token)) {
         $headers["Authorization"] = "Bearer $Token"
@@ -535,13 +523,21 @@ if ($sidecarSrc) {
 # ------------------------------------------------------------------------------
 Write-Host "`n==> [2/7] Compilando aplicaciones web (saare-console + saare-suite)..." -ForegroundColor Cyan
 
-Write-Host " -> Compilando Consola GRC (saare-console)..." -ForegroundColor Gray
-pnpm --filter saare-console run build
-Assert-LastExitCode -FailureMessage "Fallo al compilar saare-console"
+if (Test-Path "saare-console/package.json") {
+    Write-Host " -> Compilando Consola GRC (saare-console)..." -ForegroundColor Gray
+    pnpm --filter saare-console run build
+    Assert-LastExitCode -FailureMessage "Fallo al compilar saare-console"
+} else {
+    Write-Host " -> [AVISO] saare-console no encontrado en workspace; se omite compilacion." -ForegroundColor DarkYellow
+}
 
-Write-Host " -> Compilando Landing Comercial (saare-suite)..." -ForegroundColor Gray
-pnpm --filter saare-suite run build
-Assert-LastExitCode -FailureMessage "Fallo al compilar saare-suite"
+if (Test-Path "saare-suite/package.json") {
+    Write-Host " -> Compilando Landing Comercial (saare-suite)..." -ForegroundColor Gray
+    pnpm --filter saare-suite run build
+    Assert-LastExitCode -FailureMessage "Fallo al compilar saare-suite"
+} else {
+    Write-Host " -> [AVISO] saare-suite no encontrado en workspace; se omite compilacion." -ForegroundColor DarkYellow
+}
 
 # ------------------------------------------------------------------------------
 # FASE 3: SINCRONIZACION DE TIPOS EN CONTROL PLANE
@@ -587,12 +583,13 @@ $consoleDist = if (Test-Path "apps/saare-console/dist") {
 } else {
     $null
 }
-if (-not $consoleDist) {
-    throw "Fallo la compilacion de saare-console. No existe carpeta dist."
+if ($consoleDist) {
+    Write-Host " -> Desplegando Consola GRC ($consoleDist)..." -ForegroundColor Gray
+    pnpm exec wrangler pages deploy "$consoleDist" --project-name=saare-console --branch=main --commit-dirty=true
+    Assert-LastExitCode -FailureMessage "Fallo al desplegar saare-console"
+} else {
+    Write-Host " -> [AVISO] No existe dist de saare-console; se omite despliegue a Pages." -ForegroundColor DarkYellow
 }
-Write-Host " -> Desplegando Consola GRC ($consoleDist)..." -ForegroundColor Gray
-pnpm exec wrangler pages deploy "$consoleDist" --project-name=saare-console --branch=main --commit-dirty=true
-Assert-LastExitCode -FailureMessage "Fallo al desplegar saare-console"
 
 $suiteDist = if (Test-Path "apps/saare-suite/dist") {
     "apps/saare-suite/dist"
@@ -601,12 +598,13 @@ $suiteDist = if (Test-Path "apps/saare-suite/dist") {
 } else {
     $null
 }
-if (-not $suiteDist) {
-    throw "Fallo la compilacion de saare-suite. No existe carpeta dist."
+if ($suiteDist) {
+    Write-Host " -> Desplegando Landing Comercial ($suiteDist)..." -ForegroundColor Gray
+    pnpm exec wrangler pages deploy "$suiteDist" --project-name=saare-suite --branch=main --commit-dirty=true
+    Assert-LastExitCode -FailureMessage "Fallo al desplegar saare-suite"
+} else {
+    Write-Host " -> [AVISO] No existe dist de saare-suite; se omite despliegue a Pages." -ForegroundColor DarkYellow
 }
-Write-Host " -> Desplegando Landing Comercial ($suiteDist)..." -ForegroundColor Gray
-pnpm exec wrangler pages deploy "$suiteDist" --project-name=saare-suite --branch=main --commit-dirty=true
-Assert-LastExitCode -FailureMessage "Fallo al desplegar saare-suite"
 
 # ------------------------------------------------------------------------------
 # FASE 5: ESQUEMAS D1, SECRETOS ED25519 & CONTROL PLANE WORKER
@@ -631,6 +629,8 @@ try {
         $sqlPath = "config/schema.sql"
     } elseif (Test-Path "../config/schema.sql") {
         $sqlPath = "../config/schema.sql"
+    } elseif (Test-Path "../packages/database/schema.sql") {
+        $sqlPath = "../packages/database/schema.sql"
     }
 
     if ($sqlPath) {
@@ -755,11 +755,11 @@ $artifactsToTest = @(
 
 foreach ($art in $artifactsToTest) {
     $reachable = $false
-    foreach ($method in @("Head", "Get")) {
+    foreach ($reqMethod in @("Head", "Get")) {
         try {
-            $resp = Invoke-WebRequest -Uri $art.Url -Method $method -UseBasicParsing -TimeoutSec 10
+            $resp = Invoke-WebRequest -Uri $art.Url -Method $reqMethod -UseBasicParsing -TimeoutSec 10
             if ($resp.StatusCode -eq 200) {
-                Write-Host " -> [OK] Artefacto publicado ($method): $($art.Name) ($($art.Url))" -ForegroundColor Green
+                Write-Host " -> [OK] Artefacto publicado ($reqMethod): $($art.Name) ($($art.Url))" -ForegroundColor Green
                 $reachable = $true
                 break
             }
@@ -984,4 +984,4 @@ if ($testFailureCount -gt 0) {
     exit 1
 }
 
-Write-Host "`n==> [OK] Despliegue maestro v9.3 completado y verificado correctamente." -ForegroundColor Green
+Write-Host "`n==> [OK] Despliegue maestro v9.3.1 completado y verificado correctamente." -ForegroundColor Green

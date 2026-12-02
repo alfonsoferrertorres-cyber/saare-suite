@@ -78,6 +78,13 @@ export function canonicalizeRfc8785(val) {
   );
 }
 
+function formatDigest(hash) {
+  if (!hash || typeof hash !== "string") return null;
+  const clean = hash.trim();
+  if (!clean) return null;
+  return clean.startsWith("sha256:") ? clean : `sha256:${clean}`;
+}
+
 function sanitizeEmail(email) {
   return typeof email === "string" ? email.trim().toLowerCase() : "";
 }
@@ -576,6 +583,75 @@ function buildSgp1ProofContract({
   };
 }
 
+function buildSaareVerdictSgp1({
+  verdictId,
+  timestampUtc,
+  tenant,
+  profileContext,
+  targetProvider,
+  resolvedModel,
+  rawPromptHash,
+  rulesTriggered,
+  isBlocked,
+  finalDecision,
+  finalVerdict,
+  riskTaxonomyTags,
+  runId,
+  traceIntegrityHash,
+  canonicalJcsSha256,
+  sgp1ProofContract,
+  effectiveEnv
+}) {
+  const verdictDecision = isBlocked || finalDecision === "DENY" ? "BLOCK" : "ALLOW";
+  const reasonCode = isBlocked
+    ? rulesTriggered?.[0] || "L7_POLICY_VIOLATION"
+    : rulesTriggered?.length > 0
+      ? "SANITIZED_UNDER_ACTIVE_POLICY"
+      : "PERMITTED_COMPLIANT_PAYLOAD";
+
+  const ed25519Sig = sgp1ProofContract?.proof_chain?.ed25519_sig || null;
+  const fallbackDigest = formatDigest(traceIntegrityHash);
+  const providerSlug = String(targetProvider || "GEMINI").toLowerCase();
+  const modelId = `${providerSlug}/${resolvedModel || "default"}`;
+
+  return {
+    $schema: "https://saare.es/schemas/sgp-v1.0.json",
+    verdict_header: {
+      verdict_id: verdictId,
+      validity_state: "VALID",
+      supersedes_verdict_id: null,
+      timestamp_utc: timestampUtc,
+      canonical_verdict: finalVerdict
+    },
+    execution_boundary: {
+      system_id: profileContext?.nodeId || "NODE-L7-AUTH-01",
+      actor_id: profileContext?.profileEmail || "operator_anonymous",
+      action_intent: "governed_model_inference",
+      target_resource: `provider://${modelId}`,
+      model_id: modelId,
+      jurisdiction: effectiveEnv?.JURISDICTION || "EU-ES",
+      payload_digest: formatDigest(rawPromptHash)
+    },
+    adjudication: {
+      policy_id: `POL-${tenant}-L7`,
+      policy_version: effectiveEnv?.POLICY_VERSION || "1.0.0",
+      risk_classification: isBlocked ? "HIGH" : rulesTriggered?.length > 0 ? "MEDIUM" : "LOW",
+      risk_taxonomy_tags: riskTaxonomyTags || [],
+      decision: verdictDecision,
+      enforcement_action: isBlocked ? "BLOCK_AT_L7_BOUNDARY" : "ALLOW_GOVERNED_FLOW",
+      reason_code: reasonCode
+    },
+    evidence_anchor: {
+      evidence_id: runId,
+      signing_algorithm: ed25519Sig ? "Ed25519" : "SHA-256",
+      signature_digest: ed25519Sig || fallbackDigest,
+      rfc3161_tsa_digest: formatDigest(canonicalJcsSha256),
+      safe_creative_record: effectiveEnv?.SAFE_CREATIVE_RECORD || null,
+      aesia_entry_reference: effectiveEnv?.AESIA_ENTRY_REFERENCE || null
+    }
+  };
+}
+
 function buildUnifiedBlockResponse({
   isAstInjection,
   finalDecision,
@@ -586,6 +662,7 @@ function buildUnifiedBlockResponse({
   canonicalJcsSha256,
   rulesTriggered,
   sgp1ProofContract,
+  saareVerdict,
   evidenceId,
   traceId,
   jsonResponse,
@@ -614,7 +691,8 @@ function buildUnifiedBlockResponse({
       trace_id: traceId,
       canonical_jcs_sha256: canonicalJcsSha256,
       chainHash: traceIntegrityHash,
-      proof_block: sgp1ProofContract
+      proof_block: sgp1ProofContract,
+      saare_verdict: saareVerdict
     },
     403,
     corsHeaders,
@@ -1297,6 +1375,26 @@ export async function runChatGovernancePipeline({
       canonicalJcsHash: canonicalJcsSha256
     });
 
+    const saareVerdict = buildSaareVerdictSgp1({
+      verdictId,
+      timestampUtc: eventTimestamp,
+      tenant,
+      profileContext,
+      targetProvider,
+      resolvedModel,
+      rawPromptHash,
+      rulesTriggered,
+      isBlocked,
+      finalDecision,
+      finalVerdict,
+      riskTaxonomyTags,
+      runId,
+      traceIntegrityHash,
+      canonicalJcsSha256,
+      sgp1ProofContract,
+      effectiveEnv
+    });
+
     if (isBlocked) {
       return buildUnifiedBlockResponse({
         isAstInjection: astCheck.astInjectionDetected,
@@ -1308,6 +1406,7 @@ export async function runChatGovernancePipeline({
         canonicalJcsSha256,
         rulesTriggered,
         sgp1ProofContract,
+        saareVerdict,
         evidenceId: runId,
         traceId,
         jsonResponse,
@@ -1333,6 +1432,7 @@ export async function runChatGovernancePipeline({
         sanitizedOutput: llmOutputContent,
         sgp1: sgp7Dims,
         proof_block: sgp1ProofContract,
+        saare_verdict: saareVerdict,
         compliance: complianceAssessment,
         orchestration: orchestrationResult
           ? { verdict: orchestrationResult.verdict, hash: orchestrationResult.entryHash }
