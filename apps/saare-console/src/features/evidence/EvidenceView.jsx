@@ -4,31 +4,8 @@ import { useConsole, normalizeConsoleTenantId } from '../../context/ConsoleConte
 import { sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS } from '../../domain/contracts';
 import { SAARE_CONFIG } from '../../config/saareState';
-
-const UI_THEME = {
-  cardBg: '#FFFFFF',
-  softBg: '#F8FAFC',
-  mutedBarBg: '#E2E8F0',
-  border: '#E2E8F0',
-  borderStrong: '#CBD5E1',
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#64748B',
-  primaryBtnBg: '#334155',
-  primaryBtnText: '#FFFFFF',
-  secondaryBtnBg: '#FFFFFF',
-  secondaryBtnText: '#1E293B',
-  teal: '#0F766E',
-  tealBg: '#CCFBF1',
-  green: '#15803D',
-  greenBg: '#DCFCE7',
-  blue: '#1D4ED8',
-  blueBg: '#DBEAFE',
-  amber: '#B45309',
-  amberBg: '#FEF3C7',
-  red: '#B91C1C',
-  redBg: '#FEE2E2'
-};
+import StatusPill from '../../components/StatusPill';
+import { UI_THEME } from '../../config/uiTheme';
 
 function cleanTenantValue(val) {
   const raw = String(val || '').trim();
@@ -112,39 +89,7 @@ function normalizeBridgeTraceItem(item, fallbackTenant = '') {
   };
 }
 
-function StatusPill({ text, tone = 'neutral' }) {
-  const paletteMap = {
-    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' },
-    teal: { bg: UI_THEME.tealBg, color: UI_THEME.teal, border: '#99F6E4' },
-    blue: { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' },
-    warning: { bg: UI_THEME.amberBg, color: UI_THEME.amber, border: '#FCD34D' },
-    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' },
-    neutral: { bg: '#F1F5F9', color: '#334155', border: '#CBD5E1' }
-  };
-  const colors = paletteMap[tone] || paletteMap.neutral;
-
-  return (
-    <span
-      className="saare-mono"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        padding: '3px 9px',
-        borderRadius: '999px',
-        fontSize: '0.68rem',
-        fontWeight: '700',
-        background: colors.bg,
-        color: colors.color,
-        border: `1px solid ${colors.border}`,
-        whiteSpace: 'nowrap'
-      }}
-    >
-      {text}
-    </span>
-  );
-}
-
-function ProgressBar({ value = 0, color = '#0F766E' }) {
+function ProgressBar({ value = 0, color = UI_THEME.teal }) {
   const safeValue = Math.max(0, Math.min(100, Number(value) || 0));
   return (
     <div
@@ -522,7 +467,9 @@ export default function EvidenceView({
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Evidencias registradas</span>
-            <StatusPill text={`${scopedEvidences.length} TOTAL`} tone="teal" />
+            <StatusPill tone="teal" mono size="xs" style={{ fontWeight: '700' }}>
+              {scopedEvidences.length} TOTAL
+            </StatusPill>
           </div>
           <strong
             className="saare-mono"
@@ -545,7 +492,7 @@ export default function EvidenceView({
           </span>
           <ProgressBar
             value={scopedEvidences.length > 0 ? Math.round((allowedCount / scopedEvidences.length) * 100) : 0}
-            color="#0F766E"
+            color={UI_THEME.teal}
           />
         </div>
 
@@ -553,9 +500,13 @@ export default function EvidenceView({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Verificaciones de integridad</span>
             <StatusPill
-              text={`${verificationPct}%`}
-              tone={verificationPct === 100 && scopedEvidences.length > 0 ? 'success' : 'blue'}
-            />
+              tone={verificationPct === 100 && scopedEvidences.length > 0 ? 'green' : 'blue'}
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
+            >
+              {verificationPct}%
+            </StatusPill>
           </div>
           <strong
             className="saare-mono"
@@ -572,13 +523,20 @@ export default function EvidenceView({
               ? 'Sin verificaciones ejecutadas aún'
               : 'Pruebas verificadas en sesión'}
           </span>
-          <ProgressBar value={verificationPct} color="#2563EB" />
+          <ProgressBar value={verificationPct} color={UI_THEME.blue} />
         </div>
 
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Lote Merkle y TSA</span>
-            <StatusPill text={hasBatch ? 'SELLADO' : 'SIN LOTE'} tone={hasBatch ? 'success' : 'warning'} />
+            <StatusPill
+              tone={hasBatch ? 'green' : 'amber'}
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
+            >
+              {hasBatch ? 'SELLADO' : 'SIN LOTE'}
+            </StatusPill>
           </div>
           <strong
             className="saare-mono"
@@ -600,16 +558,20 @@ export default function EvidenceView({
               ? `Raíz: ${scopedBatch.merkleRoot}`
               : 'Sin lote consolidado aún (pendiente de sellado)'}
           </span>
-          <ProgressBar value={hasBatch ? 100 : 20} color="#16A34A" />
+          <ProgressBar value={hasBatch ? 100 : 20} color={UI_THEME.green} />
         </div>
 
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Sellado temporal TSA</span>
             <StatusPill
-              text={scopedBatch?.timestampSeal?.status || scopedBatch?.assuranceLevel || 'PENDIENTE'}
-              tone={scopedBatch?.timestampSeal?.status ? 'success' : 'neutral'}
-            />
+              tone={scopedBatch?.timestampSeal?.status ? 'green' : 'neutral'}
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
+            >
+              {scopedBatch?.timestampSeal?.status || scopedBatch?.assuranceLevel || 'PENDIENTE'}
+            </StatusPill>
           </div>
           <strong style={{ fontSize: '0.92rem', color: UI_THEME.textPrimary }}>
             RFC 3161 · {cleanTenant || 'Sin asignar'}
@@ -617,7 +579,7 @@ export default function EvidenceView({
           <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             {SAARE_CONFIG.MERKLE_ROOT_VERSION} · Cadena de custodia forense
           </span>
-          <ProgressBar value={scopedBatch?.timestampSeal?.status ? 100 : 35} color="#0284C7" />
+          <ProgressBar value={scopedBatch?.timestampSeal?.status ? 100 : 35} color={UI_THEME.blue} />
         </div>
       </section>
 
@@ -628,7 +590,7 @@ export default function EvidenceView({
             padding: '9px 14px',
             borderRadius: '10px',
             background: UI_THEME.tealBg,
-            border: '1px solid #99F6E4',
+            border: `1px solid ${UI_THEME.tealBorder}`,
             color: UI_THEME.teal,
             fontSize: '0.74rem',
             fontWeight: '600'
@@ -645,7 +607,7 @@ export default function EvidenceView({
             padding: '10px 14px',
             borderRadius: '10px',
             background: UI_THEME.blueBg,
-            border: '1px solid #93C5FD',
+            border: `1px solid ${UI_THEME.blueBorder}`,
             fontSize: '0.74rem',
             color: UI_THEME.blue,
             lineHeight: 1.45
@@ -835,7 +797,14 @@ export default function EvidenceView({
                       </td>
 
                       <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>
-                        <StatusPill text={decision || 'ALLOW'} tone={isDeny ? 'danger' : 'success'} />
+                        <StatusPill
+                          tone={isDeny ? 'red' : 'green'}
+                          mono
+                          size="xs"
+                          style={{ fontWeight: '700' }}
+                        >
+                          {decision || 'ALLOW'}
+                        </StatusPill>
                       </td>
 
                       <td
@@ -863,9 +832,13 @@ export default function EvidenceView({
 
                       <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>
                         <StatusPill
-                          text={inclusionState || 'NO_VERIFICADA'}
-                          tone={isVerified ? 'success' : 'neutral'}
-                        />
+                          tone={isVerified ? 'green' : 'neutral'}
+                          mono
+                          size="xs"
+                          style={{ fontWeight: '700' }}
+                        >
+                          {inclusionState || 'NO_VERIFICADA'}
+                        </StatusPill>
                       </td>
 
                       <td

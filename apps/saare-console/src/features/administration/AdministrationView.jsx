@@ -3,31 +3,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
 import { apiService, saareFetch, sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS, EXECUTION_STATUS } from '../../domain/contracts';
-
-const UI_THEME = {
-  cardBg: '#FFFFFF',
-  softBg: '#F8FAFC',
-  mutedBarBg: '#E2E8F0',
-  border: '#E2E8F0',
-  borderStrong: '#CBD5E1',
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#64748B',
-  primaryBtnBg: '#334155',
-  primaryBtnText: '#FFFFFF',
-  secondaryBtnBg: '#FFFFFF',
-  secondaryBtnText: '#1E293B',
-  teal: '#0F766E',
-  tealBg: '#CCFBF1',
-  green: '#15803D',
-  greenBg: '#DCFCE7',
-  blue: '#1D4ED8',
-  blueBg: '#DBEAFE',
-  amber: '#B45309',
-  amberBg: '#FEF3C7',
-  red: '#B91C1C',
-  redBg: '#FEE2E2'
-};
+import StatusPill from '../../components/StatusPill';
+import { UI_THEME } from '../../config/uiTheme';
 
 const SEATS_STORAGE_PREFIX = 'saare_tenant_seats_v1_';
 
@@ -93,38 +70,6 @@ function maskCredentialRef(rawRef = '') {
   if (!clean) return 'No disponible';
   if (clean.length <= 8) return `${clean.slice(0, 2)}***`;
   return `${clean.slice(0, 6)}...${clean.slice(-4)}`;
-}
-
-function StatusPill({ text, tone = 'neutral' }) {
-  const paletteMap = {
-    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' },
-    teal: { bg: UI_THEME.tealBg, color: UI_THEME.teal, border: '#99F6E4' },
-    blue: { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' },
-    warning: { bg: UI_THEME.amberBg, color: UI_THEME.amber, border: '#FCD34D' },
-    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' },
-    neutral: { bg: '#F1F5F9', color: '#334155', border: '#CBD5E1' }
-  };
-  const colors = paletteMap[tone] || paletteMap.neutral;
-
-  return (
-    <span
-      className="saare-mono"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        padding: '3px 9px',
-        borderRadius: '999px',
-        fontSize: '0.68rem',
-        fontWeight: '700',
-        background: colors.bg,
-        color: colors.color,
-        border: `1px solid ${colors.border}`,
-        whiteSpace: 'nowrap'
-      }}
-    >
-      {text}
-    </span>
-  );
 }
 
 export default function AdministrationView({
@@ -851,7 +796,11 @@ export default function AdministrationView({
   const bannerBg =
     statusTone === 'error' ? UI_THEME.redBg : statusTone === 'success' ? UI_THEME.greenBg : UI_THEME.blueBg;
   const bannerBorder =
-    statusTone === 'error' ? '#FCA5A5' : statusTone === 'success' ? '#86EFAC' : '#93C5FD';
+    statusTone === 'error'
+      ? UI_THEME.redBorder
+      : statusTone === 'success'
+        ? UI_THEME.greenBorder
+        : UI_THEME.blueBorder;
 
   const cardStyle = {
     background: UI_THEME.cardBg,
@@ -917,10 +866,9 @@ export default function AdministrationView({
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Tenant activo</span>
-            <StatusPill
-              text={activeTenant ? 'AISLADO' : 'VACÍO'}
-              tone={activeTenant ? 'teal' : 'neutral'}
-            />
+            <StatusPill tone={activeTenant ? 'teal' : 'neutral'} mono size="xs" style={{ fontWeight: '700' }}>
+              {activeTenant ? 'AISLADO' : 'VACÍO'}
+            </StatusPill>
           </div>
           <strong
             className="saare-mono"
@@ -936,7 +884,9 @@ export default function AdministrationView({
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Usuario y rol</span>
-            <StatusPill text={role} tone="blue" />
+            <StatusPill tone="blue" mono size="xs" style={{ fontWeight: '700' }}>
+              {role}
+            </StatusPill>
           </div>
           <strong
             style={{ fontSize: '0.95rem', color: UI_THEME.textPrimary, wordBreak: 'break-word' }}
@@ -955,9 +905,13 @@ export default function AdministrationView({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Credencial de sesión</span>
             <StatusPill
-              text={effectiveTokenPresent ? 'PRESENTE' : 'AUSENTE'}
-              tone={effectiveTokenPresent ? 'success' : 'warning'}
-            />
+              tone={effectiveTokenPresent ? 'green' : 'amber'}
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
+            >
+              {effectiveTokenPresent ? 'PRESENTE' : 'AUSENTE'}
+            </StatusPill>
           </div>
           <strong
             className="saare-mono"
@@ -1072,9 +1026,13 @@ export default function AdministrationView({
             </span>
           </div>
           <StatusPill
-            text={effectiveTokenPresent ? 'SESIÓN ACTIVA' : 'SIN SESIÓN'}
-            tone={effectiveTokenPresent ? 'success' : 'warning'}
-          />
+            tone={effectiveTokenPresent ? 'green' : 'amber'}
+            mono
+            size="xs"
+            style={{ fontWeight: '700' }}
+          >
+            {effectiveTokenPresent ? 'SESIÓN ACTIVA' : 'SIN SESIÓN'}
+          </StatusPill>
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -1208,7 +1166,9 @@ export default function AdministrationView({
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <StatusPill text={seat.status || 'ACTIVO'} tone="success" />
+                    <StatusPill tone="green" mono size="xs" style={{ fontWeight: '700' }}>
+                      {seat.status || 'ACTIVO'}
+                    </StatusPill>
                     {!seat.isOwner && (
                       <button
                         type="button"
@@ -1216,7 +1176,7 @@ export default function AdministrationView({
                         style={{
                           padding: '5px 10px',
                           borderRadius: '7px',
-                          border: '1px solid #FCA5A5',
+                          border: `1px solid ${UI_THEME.redBorder}`,
                           background: UI_THEME.redBg,
                           color: UI_THEME.red,
                           fontSize: '0.7rem',
@@ -1351,7 +1311,7 @@ export default function AdministrationView({
                   padding: '10px 12px',
                   borderRadius: '8px',
                   background: UI_THEME.amberBg,
-                  border: '1px solid #FCD34D',
+                  border: `1px solid ${UI_THEME.amberBorder}`,
                   color: UI_THEME.amber,
                   fontSize: '0.73rem'
                 }}
@@ -1433,9 +1393,13 @@ export default function AdministrationView({
             </span>
           </div>
           <StatusPill
-            text={effectiveTokenPresent ? 'TOKEN ACTIVO' : 'SIN TOKEN'}
             tone={effectiveTokenPresent ? 'teal' : 'neutral'}
-          />
+            mono
+            size="xs"
+            style={{ fontWeight: '700' }}
+          >
+            {effectiveTokenPresent ? 'TOKEN ACTIVO' : 'SIN TOKEN'}
+          </StatusPill>
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -1521,7 +1485,9 @@ export default function AdministrationView({
               Agentes L7, directivas de entorno y manifiestos técnicos para {tenantLabel}
             </span>
           </div>
-          <StatusPill text="ACTIVOS L7" tone="blue" />
+          <StatusPill tone="blue" mono size="xs" style={{ fontWeight: '700' }}>
+            ACTIVOS L7
+          </StatusPill>
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

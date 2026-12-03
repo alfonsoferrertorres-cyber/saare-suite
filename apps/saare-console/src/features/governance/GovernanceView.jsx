@@ -4,13 +4,15 @@ import {
   GRC_MASTER_MATRIX,
   evaluateControlReadiness
 } from '../../config/grcMasterMatrix';
+import StatusPill from '../../components/StatusPill';
+import { UI_THEME } from '../../config/uiTheme';
 
 const ENFORCEMENT_BADGE = {
-  EX_ANTE_POLICY: { label: 'EX-ANTE POLICY', bg: '#DBEAFE', color: '#1D4ED8', border: '#93C5FD' },
-  DENY_EX_ANTE: { label: 'DENY EX-ANTE', bg: '#FEE2E2', color: '#B91C1C', border: '#FCA5A5' },
-  FAIL_CLOSED: { label: 'FAIL-CLOSED', bg: '#FEF3C7', color: '#B45309', border: '#FCD34D' },
-  AUDIT_LOG: { label: 'AUDIT LOG', bg: '#CCFBF1', color: '#0F766E', border: '#99F6E4' },
-  CRYPTO_SEAL: { label: 'CRYPTO SEAL', bg: '#DCFCE7', color: '#15803D', border: '#86EFAC' }
+  EX_ANTE_POLICY: { label: 'EX-ANTE POLICY', tone: 'blue' },
+  DENY_EX_ANTE: { label: 'DENY EX-ANTE', tone: 'red' },
+  FAIL_CLOSED: { label: 'FAIL-CLOSED', tone: 'amber' },
+  AUDIT_LOG: { label: 'AUDIT LOG', tone: 'teal' },
+  CRYPTO_SEAL: { label: 'CRYPTO SEAL', tone: 'green' }
 };
 
 export function GrcMasterMatrixSection({
@@ -104,12 +106,14 @@ export function GrcMasterMatrixSection({
     );
   };
 
+  const isExportBlocked = requiresMerkle && !hasMerkleSeal;
+
   return (
     <section
       aria-label="Matriz Maestra GRC y Justificación de Subvenciones"
       style={{
-        background: '#FFFFFF',
-        border: '1px solid #E2E8F0',
+        background: UI_THEME.cardBg,
+        border: `1px solid ${UI_THEME.border}`,
         borderRadius: '12px',
         padding: '18px',
         display: 'flex',
@@ -129,27 +133,21 @@ export function GrcMasterMatrixSection({
       >
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '700', color: '#0F172A' }}>
+            <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
               {GRC_MASTER_MATRIX.standard} · v{GRC_MASTER_MATRIX.governanceVersion}
             </h3>
-            <span
-              className="saare-mono"
-              style={{
-                fontSize: '0.68rem',
-                fontWeight: '700',
-                padding: '2px 8px',
-                borderRadius: '999px',
-                background: hasMerkleSeal ? '#DCFCE7' : '#FEF3C7',
-                color: hasMerkleSeal ? '#15803D' : '#B45309',
-                border: `1px solid ${hasMerkleSeal ? '#86EFAC' : '#FCD34D'}`
-              }}
+            <StatusPill
+              tone={hasMerkleSeal ? 'green' : 'amber'}
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
             >
               {hasMerkleSeal
                 ? `LOTE MERKLE SELLADO: ${merkleBatch.batchId}`
                 : 'LOTE MERKLE REQUERIDO PARA DOSSIER'}
-            </span>
+            </StatusPill>
           </div>
-          <p style={{ margin: '4px 0 0', fontSize: '0.75rem', color: '#475569' }}>
+          <p style={{ margin: '4px 0 0', fontSize: '0.75rem', color: UI_THEME.textSecondary }}>
             Trazabilidad normativa multi-marco, evidencias exigibles y notas justificativas para auditoría y ayudas.
           </p>
         </div>
@@ -162,9 +160,9 @@ export function GrcMasterMatrixSection({
               style={{
                 padding: '7px 12px',
                 borderRadius: '8px',
-                background: '#FFFFFF',
-                color: '#0F172A',
-                border: '1px solid #CBD5E1',
+                background: UI_THEME.secondaryBtnBg,
+                color: UI_THEME.textPrimary,
+                border: `1px solid ${UI_THEME.borderStrong}`,
                 fontSize: '0.74rem',
                 fontWeight: '600',
                 cursor: 'pointer'
@@ -177,21 +175,21 @@ export function GrcMasterMatrixSection({
           <button
             type="button"
             onClick={handleGrantDossierExport}
-            disabled={requiresMerkle && !hasMerkleSeal}
+            disabled={isExportBlocked}
             title={
-              requiresMerkle && !hasMerkleSeal
+              isExportBlocked
                 ? 'Se requiere un lote Merkle sellado antes de exportar el dossier'
                 : 'Exportar dossier técnico con matriz GRC y lote Merkle'
             }
             style={{
               padding: '7px 14px',
               borderRadius: '8px',
-              background: requiresMerkle && !hasMerkleSeal ? '#E2E8F0' : '#334155',
-              color: requiresMerkle && !hasMerkleSeal ? '#64748B' : '#FFFFFF',
+              background: isExportBlocked ? UI_THEME.mutedBarBg : UI_THEME.primaryBtnBg,
+              color: isExportBlocked ? UI_THEME.textMuted : UI_THEME.primaryBtnText,
               border: '1px solid transparent',
               fontSize: '0.74rem',
               fontWeight: '600',
-              cursor: requiresMerkle && !hasMerkleSeal ? 'not-allowed' : 'pointer'
+              cursor: isExportBlocked ? 'not-allowed' : 'pointer'
             }}
           >
             Exportar dossier de subvención
@@ -205,9 +203,9 @@ export function GrcMasterMatrixSection({
           style={{
             padding: '8px 12px',
             borderRadius: '8px',
-            background: hasMerkleSeal ? '#DCFCE7' : '#FEF3C7',
-            border: `1px solid ${hasMerkleSeal ? '#86EFAC' : '#FCD34D'}`,
-            color: hasMerkleSeal ? '#15803D' : '#B45309',
+            background: hasMerkleSeal ? UI_THEME.greenBg : UI_THEME.amberBg,
+            border: `1px solid ${hasMerkleSeal ? UI_THEME.greenBorder : UI_THEME.amberBorder}`,
+            color: hasMerkleSeal ? UI_THEME.green : UI_THEME.amber,
             fontSize: '0.74rem',
             fontWeight: '600'
           }}
@@ -226,34 +224,37 @@ export function GrcMasterMatrixSection({
             borderRadius: '999px',
             fontSize: '0.7rem',
             fontWeight: '600',
-            border: '1px solid #CBD5E1',
-            background: selectedFramework === 'ALL' ? '#0F172A' : '#F8FAFC',
-            color: selectedFramework === 'ALL' ? '#FFFFFF' : '#334155',
+            border: `1px solid ${UI_THEME.borderStrong}`,
+            background: selectedFramework === 'ALL' ? UI_THEME.textPrimary : UI_THEME.softBg,
+            color: selectedFramework === 'ALL' ? UI_THEME.primaryBtnText : UI_THEME.secondaryBtnText,
             cursor: 'pointer'
           }}
         >
           Todos los marcos ({GRC_MASTER_MATRIX.controls.length})
         </button>
 
-        {GRC_MASTER_MATRIX.legalGovernance.frameworks.map((fw) => (
-          <button
-            key={fw}
-            type="button"
-            onClick={() => setSelectedFramework(fw)}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '999px',
-              fontSize: '0.7rem',
-              fontWeight: '600',
-              border: '1px solid #CBD5E1',
-              background: selectedFramework === fw ? '#0F172A' : '#F8FAFC',
-              color: selectedFramework === fw ? '#FFFFFF' : '#334155',
-              cursor: 'pointer'
-            }}
-          >
-            {fw}
-          </button>
-        ))}
+        {GRC_MASTER_MATRIX.legalGovernance.frameworks.map((fw) => {
+          const active = selectedFramework === fw;
+          return (
+            <button
+              key={fw}
+              type="button"
+              onClick={() => setSelectedFramework(fw)}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '999px',
+                fontSize: '0.7rem',
+                fontWeight: '600',
+                border: `1px solid ${UI_THEME.borderStrong}`,
+                background: active ? UI_THEME.textPrimary : UI_THEME.softBg,
+                color: active ? UI_THEME.primaryBtnText : UI_THEME.secondaryBtnText,
+                cursor: 'pointer'
+              }}
+            >
+              {fw}
+            </button>
+          );
+        })}
       </div>
 
       {/* Lista de controles SAARE-GRC-01..05 */}
@@ -261,9 +262,7 @@ export function GrcMasterMatrixSection({
         {filteredControls.map((ctrl) => {
           const badge = ENFORCEMENT_BADGE[ctrl.enforcementMode] || {
             label: ctrl.enforcementMode,
-            bg: '#F1F5F9',
-            color: '#334155',
-            border: '#CBD5E1'
+            tone: 'neutral'
           };
           const isVerified = ctrl.status === 'VERIFICADO';
 
@@ -271,10 +270,10 @@ export function GrcMasterMatrixSection({
             <article
               key={ctrl.controlId}
               style={{
-                border: '1px solid #E2E8F0',
+                border: `1px solid ${UI_THEME.border}`,
                 borderRadius: '10px',
                 padding: '14px',
-                background: '#F8FAFC',
+                background: UI_THEME.softBg,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '8px'
@@ -290,43 +289,26 @@ export function GrcMasterMatrixSection({
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <strong className="saare-mono" style={{ fontSize: '0.8rem', color: '#0F172A' }}>
+                  <strong className="saare-mono" style={{ fontSize: '0.8rem', color: UI_THEME.textPrimary }}>
                     {ctrl.controlId}
                   </strong>
-                  <span style={{ fontSize: '0.82rem', fontWeight: '700', color: '#0F172A' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
                     {ctrl.domain}
                   </span>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                  <span
-                    className="saare-mono"
-                    style={{
-                      fontSize: '0.66rem',
-                      fontWeight: '700',
-                      padding: '2px 8px',
-                      borderRadius: '999px',
-                      background: badge.bg,
-                      color: badge.color,
-                      border: `1px solid ${badge.border}`
-                    }}
-                  >
+                  <StatusPill tone={badge.tone} mono size="xs" style={{ fontWeight: '700' }}>
                     {badge.label}
-                  </span>
-                  <span
-                    className="saare-mono"
-                    style={{
-                      fontSize: '0.66rem',
-                      fontWeight: '700',
-                      padding: '2px 8px',
-                      borderRadius: '999px',
-                      background: isVerified ? '#DCFCE7' : '#FEF3C7',
-                      color: isVerified ? '#15803D' : '#B45309',
-                      border: `1px solid ${isVerified ? '#86EFAC' : '#FCD34D'}`
-                    }}
+                  </StatusPill>
+                  <StatusPill
+                    tone={isVerified ? 'green' : 'amber'}
+                    mono
+                    size="xs"
+                    style={{ fontWeight: '700' }}
                   >
                     {ctrl.status}
-                  </span>
+                  </StatusPill>
                 </div>
               </div>
 
@@ -341,9 +323,9 @@ export function GrcMasterMatrixSection({
                       style={{
                         padding: '2px 7px',
                         borderRadius: '6px',
-                        background: '#FFFFFF',
-                        border: '1px solid #CBD5E1',
-                        color: '#334155'
+                        background: UI_THEME.cardBg,
+                        border: `1px solid ${UI_THEME.borderStrong}`,
+                        color: UI_THEME.secondaryBtnText
                       }}
                     >
                       {frameworkKey}: {refs.join(', ')}
@@ -352,7 +334,7 @@ export function GrcMasterMatrixSection({
               </div>
 
               {/* Evidencias requeridas */}
-              <div style={{ fontSize: '0.73rem', color: '#334155' }}>
+              <div style={{ fontSize: '0.73rem', color: UI_THEME.secondaryBtnText }}>
                 <strong>Evidencias exigibles:</strong>{' '}
                 {ctrl.requiredEvidence.join(' · ')}
               </div>
@@ -361,9 +343,9 @@ export function GrcMasterMatrixSection({
               <div
                 style={{
                   fontSize: '0.73rem',
-                  color: '#0F172A',
-                  background: '#FFFFFF',
-                  borderLeft: '3px solid #0F766E',
+                  color: UI_THEME.textPrimary,
+                  background: UI_THEME.cardBg,
+                  borderLeft: `3px solid ${UI_THEME.teal}`,
                   padding: '8px 10px',
                   borderRadius: '6px'
                 }}

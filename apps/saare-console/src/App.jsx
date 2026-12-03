@@ -15,25 +15,10 @@ import SeatsManagementModal from './components/SeatsManagementModal';
 import ReportExportModal from './components/ReportExportModal';
 import FriaWizardModal from './components/FriaReportModal';
 import SoaIso42001CompilerButton from './components/SoaIso42001CompilerButton';
+import StatusPill from './components/StatusPill';
+import { UI_THEME } from './config/uiTheme';
 import { SAARE_CONFIG } from './config/saareState';
 import apiService from './services/apiService';
-
-const UI_THEME = {
-  cardBg: '#FFFFFF',
-  softBg: '#F8FAFC',
-  mutedBg: '#E2E8F0',
-  border: '#E2E8F0',
-  borderStrong: '#CBD5E1',
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#64748B',
-  primaryBtnBg: '#334155',
-  primaryBtnText: '#FFFFFF',
-  secondaryBtnBg: '#FFFFFF',
-  secondaryBtnText: '#1E293B',
-  teal: '#0F766E',
-  tealBg: '#CCFBF1'
-};
 
 const COPILOT_AND_L7_TARGETS = [
   'copilot.microsoft.com',
@@ -1582,20 +1567,20 @@ function SaareConsoleInner() {
   <meta charset="utf-8" />
   <title>Certificado de Anclaje y Soberanía D1 - ${safeTenantId}</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; color: #0F172A; background: #F8FAFC; margin: 36px; line-height: 1.45; }
-    .header { border-bottom: 2px solid #0F766E; padding-bottom: 14px; margin-bottom: 20px; }
-    h1 { font-size: 20px; margin: 0 0 6px 0; color: #0F172A; }
-    .sub { font-size: 12px; color: #475569; }
-    h2 { font-size: 13px; text-transform: uppercase; color: #0F172A; border-bottom: 1px solid #CBD5E1; padding-bottom: 4px; margin-top: 22px; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; background: #FFFFFF; }
-    th, td { border: 1px solid #E2E8F0; padding: 8px; text-align: left; }
-    th { background: #F1F5F9; color: #0F172A; }
+    body { font-family: system-ui, -apple-system, sans-serif; color: ${UI_THEME.textPrimary}; background: ${UI_THEME.softBg}; margin: 36px; line-height: 1.45; }
+    .header { border-bottom: 2px solid ${UI_THEME.teal}; padding-bottom: 14px; margin-bottom: 20px; }
+    h1 { font-size: 20px; margin: 0 0 6px 0; color: ${UI_THEME.textPrimary}; }
+    .sub { font-size: 12px; color: ${UI_THEME.textSecondary}; }
+    h2 { font-size: 13px; text-transform: uppercase; color: ${UI_THEME.textPrimary}; border-bottom: 1px solid ${UI_THEME.borderStrong}; padding-bottom: 4px; margin-top: 22px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; background: ${UI_THEME.cardBg}; }
+    th, td { border: 1px solid ${UI_THEME.border}; padding: 8px; text-align: left; }
+    th { background: ${UI_THEME.codeBg}; color: ${UI_THEME.textPrimary}; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
-    .box { background: #FFFFFF; border: 1px solid #E2E8F0; padding: 12px; border-radius: 8px; font-size: 12px; }
+    .box { background: ${UI_THEME.cardBg}; border: 1px solid ${UI_THEME.border}; padding: 12px; border-radius: 8px; font-size: 12px; }
     .toolbar { margin-bottom: 16px; display: flex; justify-content: flex-end; }
-    .btn-print { padding: 8px 14px; border: 1px solid #334155; background: #334155; color: #FFFFFF; border-radius: 6px; font-size: 12px; cursor: pointer; }
-    .footer { margin-top: 28px; font-size: 11px; color: #64748B; border-top: 1px solid #E2E8F0; padding-top: 10px; }
-    @media print { body { margin: 18px; background: #FFFFFF; } .toolbar { display: none; } }
+    .btn-print { padding: 8px 14px; border: 1px solid ${UI_THEME.primaryBtnBg}; background: ${UI_THEME.primaryBtnBg}; color: ${UI_THEME.primaryBtnText}; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    .footer { margin-top: 28px; font-size: 11px; color: ${UI_THEME.textMuted}; border-top: 1px solid ${UI_THEME.border}; padding-top: 10px; }
+    @media print { body { margin: 18px; background: ${UI_THEME.cardBg}; } .toolbar { display: none; } }
   </style>
 </head>
 <body>
@@ -3060,8 +3045,8 @@ function SaareConsoleInner() {
             style={{
               marginBottom: '14px',
               padding: '11px 16px',
-              background: '#F0FDFA',
-              border: '1px solid #99F6E4',
+              background: UI_THEME.tealSoftBg,
+              border: `1px solid ${UI_THEME.tealBorder}`,
               borderRadius: '10px',
               display: 'flex',
               justifyContent: 'space-between',
@@ -3069,7 +3054,7 @@ function SaareConsoleInner() {
               flexWrap: 'wrap',
               gap: '10px',
               fontSize: '0.75rem',
-              color: '#0F766E'
+              color: UI_THEME.teal
             }}
           >
             <span>
@@ -3082,9 +3067,9 @@ function SaareConsoleInner() {
               style={{
                 padding: '6px 11px',
                 borderRadius: '7px',
-                border: '1px solid #0F766E',
-                background: '#FFFFFF',
-                color: '#0F766E',
+                border: `1px solid ${UI_THEME.teal}`,
+                background: UI_THEME.cardBg,
+                color: UI_THEME.teal,
                 fontWeight: '700',
                 fontSize: '0.72rem',
                 cursor: 'pointer'
@@ -3116,20 +3101,9 @@ function SaareConsoleInner() {
                 <span style={{ fontWeight: '700', color: UI_THEME.textPrimary, fontSize: '0.88rem' }}>
                   Entorno multitenant pendiente de sesión
                 </span>
-                <span
-                  className="saare-mono"
-                  style={{
-                    padding: '2px 8px',
-                    borderRadius: '999px',
-                    fontSize: '0.68rem',
-                    fontWeight: '700',
-                    background: UI_THEME.tealBg,
-                    color: UI_THEME.teal,
-                    border: '1px solid #99F6E4'
-                  }}
-                >
+                <StatusPill tone="teal" mono size="xs" style={{ fontWeight: '700' }}>
                   SANDBOX GRATUITO
-                </span>
+                </StatusPill>
               </div>
               <div style={{ color: UI_THEME.textSecondary, fontSize: '0.76rem' }}>
                 Crea tu entorno Sandbox aislado en segundos o inicia sesión para operar sobre tu bóveda D1.
@@ -3241,7 +3215,7 @@ function SaareConsoleInner() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(15, 23, 42, 0.4)',
+            background: UI_THEME.overlayBg,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -3318,7 +3292,7 @@ function SaareConsoleInner() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(15, 23, 42, 0.4)',
+            background: UI_THEME.overlayBg,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -3589,10 +3563,10 @@ function SaareConsoleInner() {
                 <div
                   style={{
                     padding: '9px 12px',
-                    background: '#F0FDFA',
-                    border: '1px solid #99F6E4',
+                    background: UI_THEME.tealSoftBg,
+                    border: `1px solid ${UI_THEME.tealBorder}`,
                     borderRadius: '8px',
-                    color: '#0F766E',
+                    color: UI_THEME.teal,
                     fontSize: '0.76rem',
                     fontWeight: '600'
                   }}
@@ -3605,10 +3579,10 @@ function SaareConsoleInner() {
                 <div
                   style={{
                     padding: '9px 12px',
-                    background: '#FEF2F2',
-                    border: '1px solid #FECACA',
+                    background: UI_THEME.redSoftBg,
+                    border: `1px solid ${UI_THEME.redBorder}`,
                     borderRadius: '8px',
-                    color: '#B91C1C',
+                    color: UI_THEME.red,
                     fontSize: '0.76rem',
                     fontWeight: '600'
                   }}

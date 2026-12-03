@@ -3,31 +3,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
 import { apiService, sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS, EXECUTION_STATUS } from '../../domain/contracts';
-
-const UI_THEME = {
-  cardBg: '#FFFFFF',
-  softBg: '#F8FAFC',
-  mutedBarBg: '#E2E8F0',
-  border: '#E2E8F0',
-  borderStrong: '#CBD5E1',
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#64748B',
-  primaryBtnBg: '#334155',
-  primaryBtnText: '#FFFFFF',
-  secondaryBtnBg: '#FFFFFF',
-  secondaryBtnText: '#1E293B',
-  teal: '#0F766E',
-  tealBg: '#CCFBF1',
-  green: '#15803D',
-  greenBg: '#DCFCE7',
-  blue: '#1D4ED8',
-  blueBg: '#DBEAFE',
-  amber: '#B45309',
-  amberBg: '#FEF3C7',
-  red: '#B91C1C',
-  redBg: '#FEE2E2'
-};
+import StatusPill from '../../components/StatusPill';
+import { UI_THEME } from '../../config/uiTheme';
 
 function extractItemTenant(item) {
   return sanitizeTenantCode(
@@ -50,39 +27,7 @@ function computeTraceCounts(list = []) {
   return { total, allowed, denied, pendingConsolidation };
 }
 
-function StatusPill({ text, tone = 'neutral' }) {
-  const paletteMap = {
-    success: { bg: UI_THEME.greenBg, color: UI_THEME.green, border: '#86EFAC' },
-    teal: { bg: UI_THEME.tealBg, color: UI_THEME.teal, border: '#99F6E4' },
-    blue: { bg: UI_THEME.blueBg, color: UI_THEME.blue, border: '#93C5FD' },
-    warning: { bg: UI_THEME.amberBg, color: UI_THEME.amber, border: '#FCD34D' },
-    danger: { bg: UI_THEME.redBg, color: UI_THEME.red, border: '#FCA5A5' },
-    neutral: { bg: '#F1F5F9', color: '#334155', border: '#CBD5E1' }
-  };
-  const colors = paletteMap[tone] || paletteMap.neutral;
-
-  return (
-    <span
-      className="saare-mono"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        padding: '3px 10px',
-        borderRadius: '999px',
-        fontSize: '0.68rem',
-        fontWeight: '700',
-        background: colors.bg,
-        color: colors.color,
-        border: `1px solid ${colors.border}`,
-        whiteSpace: 'nowrap'
-      }}
-    >
-      {text}
-    </span>
-  );
-}
-
-function ProgressBar({ value = 0, color = '#0F766E' }) {
+function ProgressBar({ value = 0, color = UI_THEME.teal }) {
   const safeValue = Math.max(0, Math.min(100, Number(value) || 0));
   return (
     <div
@@ -493,7 +438,7 @@ export default function OverviewView({
     borderRadius: '8px',
     background: disabled ? UI_THEME.mutedBarBg : UI_THEME.redBg,
     color: disabled ? UI_THEME.textMuted : UI_THEME.red,
-    border: `1px solid ${disabled ? UI_THEME.border : '#FCA5A5'}`,
+    border: `1px solid ${disabled ? UI_THEME.border : UI_THEME.redBorder}`,
     fontSize: '0.75rem',
     fontWeight: '700',
     cursor: disabled ? 'not-allowed' : 'pointer',
@@ -535,13 +480,16 @@ export default function OverviewView({
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <span style={labelStyle}>Estado Operativo y PEP</span>
             <StatusPill
-              text={nodeStatus?.status || 'NO_DISPONIBLE'}
-              tone={isRuntimeOk ? 'success' : 'danger'}
-            />
-            <StatusPill
-              text={`PEP: ${nodeStatus?.mode || 'FAIL-CLOSED'}`}
-              tone="blue"
-            />
+              tone={isRuntimeOk ? 'green' : 'red'}
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
+            >
+              {nodeStatus?.status || 'NO_DISPONIBLE'}
+            </StatusPill>
+            <StatusPill tone="blue" mono size="xs" style={{ fontWeight: '700' }}>
+              {`PEP: ${nodeStatus?.mode || 'FAIL-CLOSED'}`}
+            </StatusPill>
           </div>
 
           <div
@@ -644,7 +592,9 @@ export default function OverviewView({
               <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
                 Asientos del Tenant: {cleanTenant}
               </h3>
-              <StatusPill text={`${seatsList.length} ASIGNADOS`} tone="blue" />
+              <StatusPill tone="blue" mono size="xs" style={{ fontWeight: '700' }}>
+                {`${seatsList.length} ASIGNADOS`}
+              </StatusPill>
             </div>
 
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -746,7 +696,7 @@ export default function OverviewView({
                 padding: '9px 12px',
                 borderRadius: '8px',
                 background: seatFeedback.type === 'success' ? UI_THEME.greenBg : UI_THEME.redBg,
-                border: `1px solid ${seatFeedback.type === 'success' ? '#86EFAC' : '#FCA5A5'}`,
+                border: `1px solid ${seatFeedback.type === 'success' ? UI_THEME.greenBorder : UI_THEME.redBorder}`,
                 color: seatFeedback.type === 'success' ? UI_THEME.green : UI_THEME.red,
                 fontSize: '0.74rem',
                 fontWeight: '600'
@@ -769,7 +719,9 @@ export default function OverviewView({
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Inspecciones L7</span>
-            <StatusPill text={`${allowedPercent}% PERMITIDAS`} tone="teal" />
+            <StatusPill tone="teal" mono size="xs" style={{ fontWeight: '700' }}>
+              {`${allowedPercent}% PERMITIDAS`}
+            </StatusPill>
           </div>
           <strong
             className="saare-mono"
@@ -780,16 +732,20 @@ export default function OverviewView({
           <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             Permitidas: {kpis.allowedActions} · Denegadas: {kpis.deniedActions} ({blockRate}%)
           </span>
-          <ProgressBar value={allowedPercent} color="#0F766E" />
+          <ProgressBar value={allowedPercent} color={UI_THEME.teal} />
         </div>
 
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Runtime</span>
             <StatusPill
-              text={isRuntimeOk ? 'EN LÍNEA' : 'REVISAR'}
-              tone={isRuntimeOk ? 'success' : 'danger'}
-            />
+              tone={isRuntimeOk ? 'green' : 'red'}
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
+            >
+              {isRuntimeOk ? 'EN LÍNEA' : 'REVISAR'}
+            </StatusPill>
           </div>
           <strong
             className="saare-mono"
@@ -803,16 +759,23 @@ export default function OverviewView({
           <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             Nodo: {nodeStatus?.nodeId || '—'}
           </span>
-          <ProgressBar value={isRuntimeOk ? 100 : 20} color={isRuntimeOk ? '#16A34A' : '#DC2626'} />
+          <ProgressBar
+            value={isRuntimeOk ? 100 : 20}
+            color={isRuntimeOk ? UI_THEME.green : UI_THEME.red}
+          />
         </div>
 
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Evidencias pendientes</span>
             <StatusPill
-              text={kpis.pendingConsolidation === 0 ? 'AL DÍA' : 'PENDIENTES'}
-              tone={kpis.pendingConsolidation === 0 ? 'success' : 'warning'}
-            />
+              tone={kpis.pendingConsolidation === 0 ? 'green' : 'amber'}
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
+            >
+              {kpis.pendingConsolidation === 0 ? 'AL DÍA' : 'PENDIENTES'}
+            </StatusPill>
           </div>
           <strong
             className="saare-mono"
@@ -825,7 +788,7 @@ export default function OverviewView({
           </span>
           <ProgressBar
             value={kpis.pendingConsolidation === 0 ? 100 : 45}
-            color={kpis.pendingConsolidation === 0 ? '#16A34A' : '#2563EB'}
+            color={kpis.pendingConsolidation === 0 ? UI_THEME.green : UI_THEME.blue}
           />
         </div>
 
@@ -833,15 +796,19 @@ export default function OverviewView({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Última verificación</span>
             <StatusPill
-              text={verificationLabel}
               tone={
                 verificationStatus === EXECUTION_STATUS.VERIFIED
-                  ? 'success'
+                  ? 'green'
                   : verificationStatus === EXECUTION_STATUS.FAILED
-                    ? 'danger'
+                    ? 'red'
                     : 'neutral'
               }
-            />
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
+            >
+              {verificationLabel}
+            </StatusPill>
           </div>
           <strong
             className="saare-mono"
@@ -878,7 +845,7 @@ export default function OverviewView({
                   ? 30
                   : 15
             }
-            color="#2563EB"
+            color={UI_THEME.blue}
           />
         </div>
       </section>
@@ -943,9 +910,13 @@ export default function OverviewView({
                     </span>
                   </div>
                   <StatusPill
-                    text={`${ev.status}${ev.traceId ? ` · ${ev.traceId}` : ''}`}
-                    tone={failed ? 'danger' : 'success'}
-                  />
+                    tone={failed ? 'red' : 'green'}
+                    mono
+                    size="xs"
+                    style={{ fontWeight: '700' }}
+                  >
+                    {`${ev.status}${ev.traceId ? ` · ${ev.traceId}` : ''}`}
+                  </StatusPill>
                 </div>
               );
             })}

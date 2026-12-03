@@ -57,6 +57,15 @@ const MAX_PDF_BYTES = 8 * 1024 * 1024;
 const MAX_EXTRACTED_PDF_CHARS = 60000;
 const ALLOWED_RULE_ACTIONS = new Set(["BLOCK", "SANITIZE", "ALLOW", "LOG"]);
 
+const ADMIN_WRITE_ROLES = new Set([
+  "CISO_ADMIN",
+  "TENANT_ADMIN",
+  "TENANT_API_KEY",
+  "PLATFORM_ADMIN",
+  "SUPERADMIN",
+  "DPO_GRC_LEVEL_2"
+]);
+
 const POLICY_ALIAS_TO_INTERNAL_CODE = Object.freeze({
   "POL-INIT-00": "INICIAR_CUMPLIMIENTO_EXANTE_SAARE",
   "CTL-HALT-99": "KILL-SWITCH",
@@ -318,6 +327,10 @@ function resolveMasterPassword(env) {
   return isNonProductionEnv(env) ? "saare_dev_only_2026" : "";
 }
 
+function hasWritePermission(role = "") {
+  return ADMIN_WRITE_ROLES.has(String(role || "").trim().toUpperCase());
+}
+
 function normalizeRuleAction(rawAction) {
   const upper = String(rawAction || "BLOCK").trim().toUpperCase();
   return ALLOWED_RULE_ACTIONS.has(upper) ? upper : null;
@@ -458,6 +471,10 @@ function jsonResponse(payload, status = 200, corsHeaders = {}, extraHeaders = {}
 
 function unauthorizedResponse(corsHeaders, message = "Autenticación requerida.") {
   return jsonResponse({ error: "UNAUTHORIZED", message }, 401, corsHeaders);
+}
+
+function forbiddenRoleResponse(corsHeaders, message = "Permisos insuficientes para realizar esta operación.") {
+  return jsonResponse({ error: "FORBIDDEN", message }, 403, corsHeaders);
 }
 
 function tenantRequiredResponse(corsHeaders, message = null) {
@@ -1882,19 +1899,22 @@ class CPaaSAdapterManager {
 
 async function handleGetForensicsManifest(env, corsHeaders, tenantId = "") {
   const cleanTenant = normalizeTenantCode(tenantId || "");
-  const tenantKvKey = cleanTenant ? `MANIFEST:ISO27037:2026-10-20:${cleanTenant}` : "";
-  const globalKvKey = "MANIFEST:ISO27037:2026-10-20";
+  if (!cleanTenant) {
+    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant válido para consultar el manifiesto forense.");
+  }
+
+  const tenantKvKey = `MANIFEST:ISO27037:2026-10-20:${cleanTenant}`;
   let rawJson = "";
-  let source = "EMBEDDED_FALLBACK";
+  let source = "EMBEDDED_TENANT_BASELINE";
 
   try {
     const kv = getKvBinding(env);
     if (kv) {
-      const stored = (tenantKvKey ? await kv.get(tenantKvKey) : null) || await kv.get(globalKvKey);
+      const stored = await kv.get(tenantKvKey);
       if (stored) {
         JSON.parse(stored);
         rawJson = stored;
-        source = tenantKvKey ? `KV:${tenantKvKey}` : `KV:${globalKvKey}`;
+        source = `KV:${tenantKvKey}`;
       }
     }
   } catch (kvErr) {
@@ -1908,7 +1928,7 @@ async function handleGetForensicsManifest(env, corsHeaders, tenantId = "") {
       holderOrganization: env?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization,
       protectionRegime: SAARE_V8_SGP1_RULES.protectionRegime,
       legalFramework: SAARE_V8_SGP1_RULES.legalFramework,
-      tenantId: cleanTenant || null
+      tenantId: cleanTenant
     });
   }
 
@@ -1921,7 +1941,7 @@ async function handleGetForensicsManifest(env, corsHeaders, tenantId = "") {
       "Content-Type": "application/json;charset=utf-8",
       "X-SAARE-Manifest-SHA256": manifestSha256,
       "X-SAARE-Manifest-Source": source,
-      ...(cleanTenant ? { "X-SAARE-Tenant": cleanTenant } : {})
+      "X-SAARE-Tenant": cleanTenant
     }
   });
 }
@@ -2128,6 +2148,10 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
   const safeFile = /^[A-Za-z0-9._-]{1,120}\.pdf$/i.test(rawFile) ? rawFile : "";
   const cleanTenant = normalizeTenantCode(tenantId || "");
 
+  if (!cleanTenant) {
+    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant válido para descargar informes PDF.");
+  }
+
   if (!safeFile) {
     return jsonResponse({
       error: "BAD_REQUEST",
@@ -2138,9 +2162,8 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
   const kv = getKvBinding(env);
   if (kv) {
     try {
-      const tenantKey = cleanTenant ? `REPORT_PDF:${cleanTenant}:${safeFile}` : "";
-      const storedBytes = (tenantKey ? await kv.get(tenantKey, { type: "arrayBuffer" }) : null)
-        || await kv.get(`REPORT_PDF:${safeFile}`, { type: "arrayBuffer" });
+      const tenantKey = `REPORT_PDF:${cleanTenant}:${safeFile}`;
+      const storedBytes = await kv.get(tenantKey, { type: "arrayBuffer" });
       if (storedBytes && storedBytes.byteLength > 0) {
         return new Response(storedBytes, {
           status: 200,
@@ -2148,7 +2171,8 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
             ...corsHeaders,
             "Content-Type": "application/pdf",
             "Content-Disposition": `attachment; filename="${safeFile}"`,
-            "Cache-Control": "private, max-age=300"
+            "Cache-Control": "private, max-age=300",
+            "X-SAARE-Tenant": cleanTenant
           }
         });
       }
@@ -2160,9 +2184,7 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
   if (env?.REPORTS_BUCKET_URL) {
     try {
       const baseBucket = String(env.REPORTS_BUCKET_URL).trim().replace(/\/+$/, "");
-      const targetUrl = cleanTenant
-        ? `${baseBucket}/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(safeFile)}`
-        : `${baseBucket}/${encodeURIComponent(safeFile)}`;
+      const targetUrl = `${baseBucket}/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(safeFile)}`;
       const upstream = await fetchWithTimeout(targetUrl, {}, 5000);
       if (upstream.ok) {
         const pdfBody = await upstream.arrayBuffer();
@@ -2172,7 +2194,8 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
             ...corsHeaders,
             "Content-Type": "application/pdf",
             "Content-Disposition": `attachment; filename="${safeFile}"`,
-            "Cache-Control": "private, max-age=300"
+            "Cache-Control": "private, max-age=300",
+            "X-SAARE-Tenant": cleanTenant
           }
         });
       }
@@ -2183,7 +2206,7 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
 
   return jsonResponse({
     error: "NOT_FOUND",
-    message: `El documento '${safeFile}' no está disponible en el repositorio configurado.`
+    message: `El documento '${safeFile}' no está disponible para el tenant '${cleanTenant}'.`
   }, 404, corsHeaders);
 }
 
@@ -3042,12 +3065,13 @@ export default {
         ? (isMasterSession ? "CISO_ADMIN" : (identity?.role || (kvLicenseTenant ? "TENANT_API_KEY" : "TENANT_ADMIN")))
         : "OPERATOR_UNAUTHENTICATED";
 
-      const isGlobalAdmin = isAuthenticated && (isMasterSession || (activeUserRole === "CISO_ADMIN" && !boundTenant));
+      // Solo sesiones maestras explícitamente verificadas actúan como administradores globales cross-tenant
+      const isGlobalAdmin = Boolean(isAuthenticated && isMasterSession);
       const tenantResolution = resolveTargetTenant({
         isGlobalAdmin,
         boundTenant,
         requestedTenant: requestedTenantHeader,
-        fallbackTenant: configuredDefaultTenant
+        fallbackTenant: isGlobalAdmin ? configuredDefaultTenant : (boundTenant || "")
       });
 
       if (tenantResolution.conflict) {
@@ -3289,6 +3313,7 @@ export default {
 
       if ((path === "/api/v1/forensics/batch/seal" || path === "/v1/forensics/batch/seal") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
         const body = await request.json().catch(() => ({}));
         const bodyTenant = normalizeTenantCode(body.tenantId || body.tenant_id || "");
         const targetRes = resolveTargetTenant({
@@ -3334,41 +3359,47 @@ export default {
         if (env?.DB && bundle.tenantId) {
           try {
             await ensureD1TablesExist(env.DB);
-            await env.DB.prepare(`
-              INSERT INTO forensic_batches (
-                batch_id, tenant_id, merkle_root, leaf_count,
-                is_qualified_eidas, assurance_level, tsa_reference,
-                tsa_status, tsr_base64, batch_json, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT(batch_id) DO UPDATE SET
-                tenant_id = excluded.tenant_id,
-                merkle_root = excluded.merkle_root,
-                leaf_count = excluded.leaf_count,
-                is_qualified_eidas = excluded.is_qualified_eidas,
-                assurance_level = excluded.assurance_level,
-                tsa_reference = excluded.tsa_reference,
-                tsa_status = excluded.tsa_status,
-                tsr_base64 = excluded.tsr_base64,
-                batch_json = excluded.batch_json
-            `).bind(
-              bundle.batchId,
-              bundle.tenantId,
-              bundle.merkleRoot,
-              bundle.leafCount,
-              bundle.isQualifiedEidas ? 1 : 0,
-              bundle.assuranceLevel,
-              bundle.timestampSeal?.tsaReference || "",
-              bundle.timestampSeal?.status || bundle.assuranceLevel || "LOCAL_INTEGRITY",
-              bundle.timestampSeal?.tsrBase64 || "",
-              canonicalizeRfc8785(bundle),
-              bundle.createdAt
-            ).run();
+            const batchStatements = [
+              env.DB.prepare(`
+                INSERT INTO forensic_batches (
+                  batch_id, tenant_id, merkle_root, leaf_count,
+                  is_qualified_eidas, assurance_level, tsa_reference,
+                  tsa_status, tsr_base64, batch_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(batch_id) DO UPDATE SET
+                  tenant_id = excluded.tenant_id,
+                  merkle_root = excluded.merkle_root,
+                  leaf_count = excluded.leaf_count,
+                  is_qualified_eidas = excluded.is_qualified_eidas,
+                  assurance_level = excluded.assurance_level,
+                  tsa_reference = excluded.tsa_reference,
+                  tsa_status = excluded.tsa_status,
+                  tsr_base64 = excluded.tsr_base64,
+                  batch_json = excluded.batch_json
+              `).bind(
+                bundle.batchId,
+                bundle.tenantId,
+                bundle.merkleRoot,
+                bundle.leafCount,
+                bundle.isQualifiedEidas ? 1 : 0,
+                bundle.assuranceLevel,
+                bundle.timestampSeal?.tsaReference || "",
+                bundle.timestampSeal?.status || bundle.assuranceLevel || "LOCAL_INTEGRITY",
+                bundle.timestampSeal?.tsrBase64 || "",
+                canonicalizeRfc8785(bundle),
+                bundle.createdAt
+              )
+            ];
 
             if (bundle.merkleRoot && bundle.leafCount > 0) {
-              await env.DB.prepare(
-                "INSERT OR IGNORE INTO merkle_anchors (id, tenant_id, merkle_root, batch_size, created_at) VALUES (?, ?, ?, ?, ?)"
-              ).bind(bundle.batchId, bundle.tenantId, bundle.merkleRoot, bundle.leafCount, bundle.createdAt).run();
+              batchStatements.push(
+                env.DB.prepare(
+                  "INSERT OR IGNORE INTO merkle_anchors (id, tenant_id, merkle_root, batch_size, created_at) VALUES (?, ?, ?, ?, ?)"
+                ).bind(bundle.batchId, bundle.tenantId, bundle.merkleRoot, bundle.leafCount, bundle.createdAt)
+              );
             }
+
+            await env.DB.batch(batchStatements);
           } catch (dbBatchErr) {
             console.error("[forensics/batch/seal] Error persistiendo lote en D1:", dbBatchErr?.message || dbBatchErr);
           }
@@ -3417,6 +3448,7 @@ export default {
           return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
         }
         const targetTenant = targetRes.tenantId;
+        if (!targetTenant) return tenantRequiredResponse(corsHeaders);
 
         const traceId = String(body.traceId || body.trace_id || "").trim();
         const verdictId = String(body.verdictId || body.verdict_id || "").trim();
@@ -3465,6 +3497,7 @@ export default {
 
       if ((path === "/api/v1/deploy/gpo-policy" || path === "/v1/deploy/gpo-policy" || path === "/deploy/gpo-policy") && (method === "GET" || method === "POST")) {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
         const targetRes = resolveTargetTenant({
           isGlobalAdmin,
           boundTenant,
@@ -3587,6 +3620,7 @@ export default {
 
       if ((path === "/api/v1/soa/iso42001" || path === "/v1/soa/iso42001" || path === "/soa/iso42001") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
         const body = await request.json().catch(() => ({}));
         const targetRes = resolveTargetTenant({
           isGlobalAdmin,
@@ -3703,6 +3737,7 @@ export default {
 
       if ((path === "/api/v1/billing/portal" || path === "/v1/billing/portal" || path === "/billing/portal") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
         if (!env?.STRIPE_SECRET_KEY) {
           return jsonResponse({ error: "BILLING_NOT_CONFIGURED", message: "STRIPE_SECRET_KEY no configurada." }, 503, corsHeaders);
         }
@@ -4006,6 +4041,7 @@ export default {
 
       if ((path === "/cpaas/send" || path === "/api/v1/cpaas/send" || path === "/v1/cpaas/send") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
         const body = await request.json().catch(() => ({}));
         if (!body.to || !body.body) {
           return jsonResponse({ error: "BAD_REQUEST", message: "Los campos 'to' y 'body' son obligatorios." }, 400, corsHeaders);
@@ -4173,6 +4209,7 @@ export default {
 
       if ((path === "/executive/seats/assign" || path === "/api/v1/executive/seats/assign" || path === "/v1/executive/seats/assign") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
         if (!scopedTenantId) return tenantRequiredResponse(corsHeaders);
 
         const body = await request.json().catch(() => ({}));
@@ -4244,6 +4281,7 @@ export default {
 
       if ((path === "/custom-rules" || path === "/api/v1/custom-rules" || path === "/v1/custom-rules") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
         if (!scopedTenantId) return tenantRequiredResponse(corsHeaders);
 
         const body = await request.json().catch(() => ({}));
@@ -4307,31 +4345,34 @@ export default {
           if (env?.DB) {
             try {
               await ensureD1TablesExist(env.DB);
-              await env.DB.prepare("DELETE FROM custom_rules WHERE tenant_id = ?").bind(scopedTenantId).run();
-              for (const r of validRules) {
-                await env.DB.prepare(`
-                  INSERT INTO custom_rules
-                    (id, tenant_id, name, pattern, action, priority, enabled, description, created_at, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-                  ON CONFLICT(tenant_id, id) DO UPDATE SET
-                    name = excluded.name,
-                    pattern = excluded.pattern,
-                    action = excluded.action,
-                    priority = excluded.priority,
-                    enabled = excluded.enabled,
-                    description = excluded.description,
-                    updated_at = datetime('now')
-                `).bind(
-                  r.id,
-                  scopedTenantId,
-                  r.name,
-                  r.pattern,
-                  r.action,
-                  r.priority,
-                  r.enabled,
-                  r.description
-                ).run();
-              }
+              const statements = [
+                env.DB.prepare("DELETE FROM custom_rules WHERE tenant_id = ?").bind(scopedTenantId),
+                ...validRules.map((r) =>
+                  env.DB.prepare(`
+                    INSERT INTO custom_rules
+                      (id, tenant_id, name, pattern, action, priority, enabled, description, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                    ON CONFLICT(tenant_id, id) DO UPDATE SET
+                      name = excluded.name,
+                      pattern = excluded.pattern,
+                      action = excluded.action,
+                      priority = excluded.priority,
+                      enabled = excluded.enabled,
+                      description = excluded.description,
+                      updated_at = datetime('now')
+                  `).bind(
+                    r.id,
+                    scopedTenantId,
+                    r.name,
+                    r.pattern,
+                    r.action,
+                    r.priority,
+                    r.enabled,
+                    r.description
+                  )
+                )
+              ];
+              await env.DB.batch(statements);
             } catch (err) {
               console.error("[custom-rules POST write] Error guardando reglas:", err?.message || err);
             }
@@ -4363,6 +4404,7 @@ export default {
 
       if ((path === "/subsidies/export-package" || path === "/v1/subsidies/export-package" || path === "/api/v1/subsidies/export-package") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
         if (!scopedTenantId) return tenantRequiredResponse(corsHeaders);
 
         const body = await request.json().catch(() => ({}));
@@ -4383,6 +4425,7 @@ export default {
 
       if ((path === "/integrations/siem" || path === "/api/v1/integrations/siem") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
         if (!scopedTenantId) return tenantRequiredResponse(corsHeaders);
 
         const body = await request.json().catch(() => ({}));
@@ -4409,13 +4452,15 @@ export default {
         if (env?.DB && hash) {
           try {
             await ensureD1TablesExist(env.DB);
-            foundAnchor = scopedTenantId && !isGlobalAdmin
+            foundAnchor = isGlobalAdmin
               ? await env.DB.prepare(
-                  "SELECT id, tenant_id, merkle_root, batch_size, created_at FROM merkle_anchors WHERE tenant_id = ? AND (merkle_root = ? OR id = ?) LIMIT 1"
-                ).bind(scopedTenantId, hash, hash).first()
-              : await env.DB.prepare(
                   "SELECT id, tenant_id, merkle_root, batch_size, created_at FROM merkle_anchors WHERE merkle_root = ? OR id = ? LIMIT 1"
-                ).bind(hash, hash).first();
+                ).bind(hash, hash).first()
+              : (scopedTenantId
+                  ? await env.DB.prepare(
+                      "SELECT id, tenant_id, merkle_root, batch_size, created_at FROM merkle_anchors WHERE tenant_id = ? AND (merkle_root = ? OR id = ?) LIMIT 1"
+                    ).bind(scopedTenantId, hash, hash).first()
+                  : null);
           } catch (vDbErr) {
             console.error("[verify] Error consultando merkle_anchors:", vDbErr?.message || vDbErr);
           }
@@ -4571,7 +4616,7 @@ export default {
         const userRole = isMasterLogin ? "CISO_ADMIN" : (userRecord.role || "DPO_GRC_LEVEL_2");
         const requestedLoginTenant = normalizeTenantCode(body.tenant || body.tenantId || "");
         const userBoundTenant = normalizeTenantCode(userRecord.company || "");
-        const canSwitchTenant = isMasterLogin || userRole === "CISO_ADMIN";
+        const canSwitchTenant = isMasterLogin;
 
         if (!canSwitchTenant && userBoundTenant && requestedLoginTenant && requestedLoginTenant !== userBoundTenant) {
           return jsonResponse({
