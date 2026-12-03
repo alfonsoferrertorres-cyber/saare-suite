@@ -113,6 +113,8 @@ const normalizeTenantId = (id = '') => {
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
     .slice(0, 32);
 };
 
@@ -136,7 +138,7 @@ const writeStorageItem = (key = '', value = '') => {
       window.sessionStorage?.removeItem(key);
     }
   } catch {
-    // Ignorar restricciones de almacenamiento
+    // Ignorar restricciones de almacenamiento del navegador
   }
 };
 
@@ -189,42 +191,54 @@ const getApiEndpoint = (path = '') => {
   return `${cleanBase}${cleanPath}`;
 };
 
+const extractResponseDetail = async (res) => {
+  if (!res) return '';
+  try {
+    const contentType = res.headers?.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const body = await res.json();
+      return body?.message || body?.error || body?.detail || '';
+    }
+    const text = await res.text();
+    return String(text || '').slice(0, 140).trim();
+  } catch {
+    return '';
+  }
+};
+
 const formatRulesApiError = async (res, err, actionLabel, targetTenant) => {
   const tenantTag = targetTenant ? `[${targetTenant}]` : '[sin tenant]';
-  let serverDetail = '';
 
   if (res) {
-    try {
-      const contentType = res.headers?.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const body = await res.json();
-        serverDetail = body?.message || body?.error || body?.detail || '';
-      } else {
-        const text = await res.text();
-        serverDetail = String(text || '').slice(0, 140).trim();
-      }
-    } catch {
-      serverDetail = '';
-    }
-
+    const serverDetail = await extractResponseDetail(res);
     if (res.status === 401) {
       return `HTTP 401 (No autorizado) en ${actionLabel} para ${tenantTag}: token ausente, inválido o caducado.`;
     }
     if (res.status === 403) {
-      return `HTTP 403 (Acceso denegado) en ${actionLabel} para ${tenantTag}: el rol o tenant no tiene permisos${serverDetail ? ` (${serverDetail})` : ''}.`;
+      return `HTTP 403 (Acceso denegado) en ${actionLabel} para ${tenantTag}: el rol o tenant no tiene permisos${
+        serverDetail ? ` (${serverDetail})` : ''
+      }.`;
     }
     if (res.status === 404) {
-      return `HTTP 404 (Ruta no encontrada) en ${actionLabel} para ${tenantTag}: revisa que /api/v1/custom-rules exista en ${getApiEndpoint('/api/v1/custom-rules')}.`;
+      return `HTTP 404 (Ruta no encontrada) en ${actionLabel} para ${tenantTag}: revisa que /api/v1/custom-rules exista en ${getApiEndpoint(
+        '/api/v1/custom-rules'
+      )}.`;
     }
     if (res.status >= 500) {
-      return `HTTP ${res.status} (Error del servidor) en ${actionLabel} para ${tenantTag}${serverDetail ? `: ${serverDetail}` : '.'}`;
+      return `HTTP ${res.status} (Error del servidor) en ${actionLabel} para ${tenantTag}${
+        serverDetail ? `: ${serverDetail}` : '.'
+      }`;
     }
-    return `HTTP ${res.status} en ${actionLabel} para ${tenantTag}${serverDetail ? `: ${serverDetail}` : '.'}`;
+    return `HTTP ${res.status} en ${actionLabel} para ${tenantTag}${
+      serverDetail ? `: ${serverDetail}` : '.'
+    }`;
   }
 
   const rawMsg = String(err?.message || '').trim();
   if (!rawMsg || /failed to fetch|networkerror|load failed/i.test(rawMsg)) {
-    return `Fallo de red o CORS en ${actionLabel} para ${tenantTag} al conectar con ${getApiEndpoint('/api/v1/custom-rules')}. Verifica conexión y URL de API.`;
+    return `Fallo de red o CORS en ${actionLabel} para ${tenantTag} al conectar con ${getApiEndpoint(
+      '/api/v1/custom-rules'
+    )}. Verifica conexión y URL de API.`;
   }
   return `Error en ${actionLabel} para ${tenantTag}: ${rawMsg}`;
 };
@@ -249,18 +263,15 @@ const escapeHtml = (value = '') => {
 
 const redactSensitiveText = (value = '') => {
   return String(value || '')
-    .replace(/\b\d{8}[- ]?[A-Za-z]\b/g, '[DNI_REDACTED]')
-    .replace(/\b[XYZ]\d{7}[- ]?[A-Za-z]\b/gi, '[NIE_REDACTED]')
-    .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, '[IBAN_REDACTED]')
-    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[EMAIL_REDACTED]');
+    .replace(/\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi, '[DNI_NIE_REDACTED]')
+    .replace(/\b[A-Z]{2}\d{2}(?:[\s-]?\d{4}){2,7}[\s-]?\d{1,4}\b/gi, '[IBAN_REDACTED]')
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi, '[EMAIL_REDACTED]');
 };
 
 const isValidTenantId = (id = '') => {
   const raw = String(id || '').trim();
-  if (!raw || raw.length < 2) return false;
-  if (raw.includes('@')) return false;
-  const normalized = normalizeTenantId(raw);
-  return normalized.length >= 2;
+  if (!raw || raw.length < 2 || raw.includes('@')) return false;
+  return normalizeTenantId(raw).length >= 2;
 };
 
 const resolveResponseTenantId = (payload = {}, fallbackTenant = '', companyName = '') => {
@@ -377,21 +388,16 @@ function SaareConsoleInner() {
 
   const [emailVerified, setEmailVerified] = useState(() => {
     const raw = readStorageItem('saare_email_verified');
-    if (raw === 'false' || raw === '0') return false;
-    return true;
+    return raw !== 'false' && raw !== '0';
   });
 
   const [availableTenants, setAvailableTenants] = useState(() => {
     if (readStorageItem(LOGGED_OUT_FLAG_KEY) === '1') return [];
-    const initial = [];
     const current =
       urlTenant ||
       tenantId ||
       normalizeTenantId(readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || '');
-    if (current && isValidTenantId(current)) {
-      initial.push({ id: current, name: current });
-    }
-    return initial;
+    return current && isValidTenantId(current) ? [{ id: current, name: current }] : [];
   });
 
   const [secondaryMode, setSecondaryMode] = useState('');
@@ -471,8 +477,7 @@ function SaareConsoleInner() {
   const handledUrlModeRef = useRef(false);
 
   const isExplicitlyLoggedOut = useCallback(() => {
-    if (loggedOutRef.current) return true;
-    return readStorageItem(LOGGED_OUT_FLAG_KEY) === '1';
+    return loggedOutRef.current || readStorageItem(LOGGED_OUT_FLAG_KEY) === '1';
   }, []);
 
   const triggerGovernance = useCallback((msg) => {
@@ -513,7 +518,6 @@ function SaareConsoleInner() {
     setSecondaryMode('');
   }, [activeRoute?.id]);
 
-  // Soporta entrada directa desde Landing (?mode=register o ?mode=sandbox) sin fricción
   useEffect(() => {
     if (handledUrlModeRef.current) return;
     handledUrlModeRef.current = true;
@@ -662,7 +666,6 @@ function SaareConsoleInner() {
     [selectTenant, setUserEmail, setRole]
   );
 
-  // Al pulsar "Vincular Nodo" inyecta los datos del cliente y los destinos L7/Copilot hacia el popup y el service worker
   const handleLinkL7Node = useCallback(
     (customOverrides = {}) => {
       const activeTenant = normalizeTenantId(customOverrides.tenantId || tenantId);
@@ -812,12 +815,12 @@ function SaareConsoleInner() {
 
   const mergedEvidences = useMemo(() => {
     const cleanTarget = normalizeTenantId(tenantId);
-    const primary = Array.isArray(evidences) ? evidences : [];
-    const mappedBridge = mapEvidences(bridgeEvidenceTraces, cleanTarget);
-
     if (!cleanTarget) return [];
 
+    const primary = Array.isArray(evidences) ? evidences : [];
+    const mappedBridge = mapEvidences(bridgeEvidenceTraces, cleanTarget);
     const byKey = new Map();
+
     primary.forEach((ev) => {
       const evTenant = normalizeTenantId(ev?.tenant || ev?.rawJson?.tenant_id || '');
       if (evTenant && evTenant !== cleanTarget) return;
@@ -902,12 +905,7 @@ function SaareConsoleInner() {
           handleUnauthorizedSession('facturación');
           return;
         }
-        if (res.ok) {
-          const data = await res.json();
-          setBillingInfo(data);
-        } else {
-          setBillingInfo(null);
-        }
+        setBillingInfo(res.ok ? await res.json() : null);
       } catch {
         setBillingInfo(null);
       }
@@ -994,9 +992,7 @@ function SaareConsoleInner() {
 
   const syncProtocolCommandsConfig = useCallback(
     async (nextCommandsMap) => {
-      const storageKey = getProtocolCommandsStorageKey(tenantId);
-      writeStorageItem(storageKey, JSON.stringify(nextCommandsMap));
-
+      writeStorageItem(getProtocolCommandsStorageKey(tenantId), JSON.stringify(nextCommandsMap));
       if (!tenantId || !authToken || isExplicitlyLoggedOut()) return;
       try {
         await postCustomRulesPayload(tenantId, {
@@ -1005,7 +1001,7 @@ function SaareConsoleInner() {
           protocolCommands: nextCommandsMap
         });
       } catch {
-        // Mantiene el estado local aunque la sincronización remota falle
+        // Conserva estado local si falla la sincronización remota
       }
     },
     [tenantId, authToken, tenantRulesEnabled, customRules, isExplicitlyLoggedOut, postCustomRulesPayload]
@@ -1014,10 +1010,7 @@ function SaareConsoleInner() {
   const handleToggleProtocolCommand = useCallback(
     async (code) => {
       const nextValue = !(protocolCommandsEnabled[code] !== false);
-      const updated = {
-        ...protocolCommandsEnabled,
-        [code]: nextValue
-      };
+      const updated = { ...protocolCommandsEnabled, [code]: nextValue };
       setProtocolCommandsEnabled(updated);
       await syncProtocolCommandsConfig(updated);
       triggerGovernance(`Comando ${code} ${nextValue ? 'ACTIVADO' : 'DESACTIVADO'}.`);
@@ -1121,8 +1114,7 @@ function SaareConsoleInner() {
     setIsRulesLoading(true);
     const mergedById = new Map();
     [...customRules, ...ISO_42001_PRESET_RULES].forEach((r, i) => {
-      const key = r.id || `ISO42001-${i}`;
-      mergedById.set(key, r);
+      mergedById.set(r.id || `ISO42001-${i}`, r);
     });
     const finalRules = Array.from(mergedById.values());
     let res = null;
@@ -1287,8 +1279,7 @@ function SaareConsoleInner() {
       setIsFetchingMetrics(true);
       setMetricsError('');
       try {
-        const endpoint = getApiEndpoint('/api/v1/metrics/tenants');
-        const res = await fetch(endpoint, {
+        const res = await fetch(getApiEndpoint('/api/v1/metrics/tenants'), {
           method: 'GET',
           headers: buildTenantHeaders({
             tenant: targetTenant,
@@ -1308,8 +1299,6 @@ function SaareConsoleInner() {
 
         const json = await res.json();
         const rawRows = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
-
-        // Aislamiento multitenant estricto: solo el tenant activo salvo PLATFORM_ADMIN autenticado con JWT
         const isGlobalPlatformAdmin = activeRole === 'PLATFORM_ADMIN' && Boolean(activeTok);
         const cleanRows = rawRows
           .filter((row) => isValidTenantId(row?.tenant_id))
@@ -1480,7 +1469,14 @@ function SaareConsoleInner() {
     } finally {
       setIsSealingBatch(false);
     }
-  }, [tenantId, authToken, handleUnauthorizedSession, triggerGovernance, pushActivity, isExplicitlyLoggedOut]);
+  }, [
+    tenantId,
+    authToken,
+    handleUnauthorizedSession,
+    triggerGovernance,
+    pushActivity,
+    isExplicitlyLoggedOut
+  ]);
 
   const handleDownloadForensicBatchBundle = useCallback(() => {
     if (!forensicBatch) return;
@@ -1521,7 +1517,9 @@ function SaareConsoleInner() {
     const safeTenantId = escapeHtml(cleanTenant);
     const safeIssuedAt = escapeHtml(issuedAt);
     const safeCompany = escapeHtml(billingInfo?.companyName || cleanTenant);
-    const safePlan = escapeHtml(billingInfo?.planId || readStorageItem('saare_plan_id') || 'SANDBOX_FREE');
+    const safePlan = escapeHtml(
+      billingInfo?.planId || readStorageItem('saare_plan_id') || 'SANDBOX_FREE'
+    );
     const safeBatchId = escapeHtml(forensicBatch?.batchId || 'Sin lote sellado');
     const safeTsaStatus = escapeHtml(forensicBatch?.timestampSeal?.status || 'PENDING_BATCH_SEAL');
     const safeTsaRef = escapeHtml(forensicBatch?.timestampSeal?.tsaReference || 'N/A');
@@ -1654,7 +1652,10 @@ function SaareConsoleInner() {
     }
 
     triggerGovernance(
-      `Certificado de Soberanía D1 emitido para [${cleanTenant}] (SHA-256: ${certificateSha256.slice(0, 12)}...).`
+      `Certificado de Soberanía D1 emitido para [${cleanTenant}] (SHA-256: ${certificateSha256.slice(
+        0,
+        12
+      )}...).`
     );
   }, [tenantId, mergedEvidences, forensicBatch, billingInfo, userEmail, triggerGovernance]);
 
@@ -1841,65 +1842,47 @@ function SaareConsoleInner() {
     if (isGovernanceRoute && lastFetchedRulesTenantRef.current !== fetchKey) {
       fetchCustomRules(tenantId, authToken, { silentError: false });
     }
-  }, [activeRoute?.id, routes?.GOVERNANCE?.id, tenantId, authToken, fetchCustomRules, isExplicitlyLoggedOut]);
+  }, [
+    activeRoute?.id,
+    routes?.GOVERNANCE?.id,
+    tenantId,
+    authToken,
+    fetchCustomRules,
+    isExplicitlyLoggedOut
+  ]);
 
   const executeLoginRequest = useCallback(
     async ({ cleanEmail, password, targetTenant, selectedRole, companyName = '' }) => {
+      let data = {};
       if (typeof apiService?.login === 'function') {
-        const loginData = await apiService.login({
+        data = await apiService.login({
           email: cleanEmail,
           password,
           ...(targetTenant ? { tenantId: targetTenant, tenant: targetTenant } : {}),
           ...(selectedRole ? { role: selectedRole } : {})
         });
-
-        const resolvedToken = extractAuthTokenFromResponse(loginData);
-        if (!resolvedToken) {
-          throw new Error(
-            loginData?.message || loginData?.error || 'No se pudo completar el inicio de sesión.'
-          );
-        }
-
-        const newTenant = resolveResponseTenantId(loginData, targetTenant, companyName);
-        const newEmail = loginData.user?.email || loginData.email || cleanEmail;
-        const newRole = loginData.user?.role || loginData.role || selectedRole || DEFAULT_PLG_ROLE;
-        const verifiedFlag =
-          typeof loginData.user?.isVerified === 'boolean'
-            ? loginData.user.isVerified
-            : typeof loginData.user?.is_verified === 'number'
-              ? loginData.user.is_verified === 1
-              : true;
-
-        persistSessionData({
-          token: resolvedToken,
-          tenant: newTenant,
-          email: newEmail,
-          role: newRole,
-          planId: loginData.user?.planId || loginData.planId,
-          apiKey: loginData.user?.apiKey || loginData.apiKey,
-          companyName: loginData.user?.companyName || companyName,
-          isVerified: verifiedFlag
+      } else {
+        const res = await fetch(getApiEndpoint('/api/v1/auth/login'), {
+          method: 'POST',
+          headers: buildTenantHeaders({ tenant: targetTenant }),
+          body: JSON.stringify({
+            email: cleanEmail,
+            password,
+            ...(targetTenant ? { tenantId: targetTenant, tenant: targetTenant } : {}),
+            ...(selectedRole ? { role: selectedRole } : {})
+          })
         });
-
-        return { token: resolvedToken, tenant: newTenant };
+        data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.message || data?.error || 'No se pudo completar el inicio de sesión.');
+        }
       }
 
-      const res = await fetch(getApiEndpoint('/api/v1/auth/login'), {
-        method: 'POST',
-        headers: buildTenantHeaders({ tenant: targetTenant }),
-        body: JSON.stringify({
-          email: cleanEmail,
-          password,
-          ...(targetTenant ? { tenantId: targetTenant, tenant: targetTenant } : {}),
-          ...(selectedRole ? { role: selectedRole } : {})
-        })
-      });
-
-      const data = await res.json().catch(() => ({}));
       const resolvedToken = extractAuthTokenFromResponse(data);
-
-      if (!res.ok || !resolvedToken) {
-        throw new Error(data?.message || data?.error || 'No se pudo completar el inicio de sesión.');
+      if (!resolvedToken) {
+        throw new Error(
+          data?.message || data?.error || 'No se pudo completar el inicio de sesión.'
+        );
       }
 
       const newTenant = resolveResponseTenantId(data, targetTenant, companyName);
@@ -1928,28 +1911,21 @@ function SaareConsoleInner() {
     [persistSessionData]
   );
 
-  // Alta unificada con fallback limpio de endpoint para máxima compatibilidad en control plane
   const requestSandboxProvision = useCallback(async (payload, candidateTenant) => {
     const endpoints = ['/api/v1/sandbox/provision', '/api/v1/auth/register'];
-    let lastError = null;
-
     for (let i = 0; i < endpoints.length; i += 1) {
-      const path = endpoints[i];
-      const res = await fetch(getApiEndpoint(path), {
+      const res = await fetch(getApiEndpoint(endpoints[i]), {
         method: 'POST',
         headers: buildTenantHeaders({ tenant: candidateTenant }),
         body: JSON.stringify(payload)
       });
-
       if (res.status === 404 && i < endpoints.length - 1) {
         continue;
       }
-
       const data = await res.json().catch(() => ({}));
       return { res, data };
     }
-
-    throw lastError || new Error('No se pudo contactar con el servicio de aprovisionamiento.');
+    throw new Error('No se pudo contactar con el servicio de aprovisionamiento.');
   }, []);
 
   const handleAuthSubmit = async (e) => {
@@ -1966,7 +1942,6 @@ function SaareConsoleInner() {
         if (!cleanToken) {
           throw new Error('Introduce un Token Bearer o API Key válido.');
         }
-
         if (!targetTenant || !isValidTenantId(targetTenant)) {
           throw new Error('Indica el Tenant ID de tu organización.');
         }
@@ -2005,7 +1980,6 @@ function SaareConsoleInner() {
         return;
       }
 
-      // Alta PLG mínima (3 campos principales: correo, contraseña y empresa/tenant)
       const cleanCompany = String(authForm.companyName || '').trim();
       if (!cleanCompany || !isValidTenantId(cleanCompany)) {
         throw new Error('Indica el nombre de la empresa u organismo (mínimo 2 caracteres).');
@@ -2026,7 +2000,6 @@ function SaareConsoleInner() {
       const { res, data } = await requestSandboxProvision(sandboxPayload, candidateSandboxTenant);
       const serverMsg = String(data?.message || data?.error || '').trim();
 
-      // Si ya existe la cuenta o tenant, cambiar limpiamente a Iniciar Sesión conservando correo y tenant
       if (
         res.status === 409 ||
         /ya existe|already exists|ya registrado|duplicate|en uso/i.test(serverMsg)
@@ -2087,7 +2060,9 @@ function SaareConsoleInner() {
       setAuthNotice('');
       setAuthForm((prev) => ({ ...prev, password: '', token: '' }));
       triggerGovernance(
-        `Entorno Sandbox listo${provisionedTenant ? ` en [${provisionedTenant}]` : ''}. Ya puedes probar el Runtime.`
+        `Entorno Sandbox listo${
+          provisionedTenant ? ` en [${provisionedTenant}]` : ''
+        }. Ya puedes probar el Runtime.`
       );
       await fetchTelemetryDirectFromVault(provisionedTenant, resolvedToken);
     } catch (err) {
@@ -2109,13 +2084,16 @@ function SaareConsoleInner() {
       const res = await fetch(getApiEndpoint('/api/v1/auth/resend-verification'), {
         method: 'POST',
         headers: buildTenantHeaders({ tenant: tenantId, token: authToken }),
-        body: JSON.stringify({ email: cleanEmail, tenantId: normalizeTenantId(tenantId) || undefined })
+        body: JSON.stringify({
+          email: cleanEmail,
+          tenantId: normalizeTenantId(tenantId) || undefined
+        })
       });
-      if (res.ok) {
-        triggerGovernance(`Enlace de verificación enviado a ${cleanEmail}.`);
-      } else {
-        triggerGovernance(`Solicitud de verificación registrada para ${cleanEmail}.`);
-      }
+      triggerGovernance(
+        res.ok
+          ? `Enlace de verificación enviado a ${cleanEmail}.`
+          : `Solicitud de verificación registrada para ${cleanEmail}.`
+      );
     } catch {
       triggerGovernance(`Solicitud de verificación registrada para ${cleanEmail}.`);
     }
@@ -2221,7 +2199,9 @@ function SaareConsoleInner() {
     const lines = [
       'Windows Registry Editor Version 5.00',
       '',
-      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
+      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${
+        extensionId || 'SAARE_EXTENSION'
+      }\\policy]`,
       `"TenantId"="${safeTenant}"`,
       '"LicenseKey"=""',
       `"ProxyGateway"="${gateway}"`,
@@ -2229,7 +2209,9 @@ function SaareConsoleInner() {
       '"FailClosed"=dword:00000001',
       '"EnableExAnteEnforcement"=dword:00000001',
       '',
-      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Edge\\3rdparty\\extensions\\${extensionId || 'SAARE_EXTENSION'}\\policy]`,
+      `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Edge\\3rdparty\\extensions\\${
+        extensionId || 'SAARE_EXTENSION'
+      }\\policy]`,
       `"TenantId"="${safeTenant}"`,
       '"LicenseKey"=""',
       `"ProxyGateway"="${gateway}"`,
@@ -3106,7 +3088,8 @@ function SaareConsoleInner() {
                 </StatusPill>
               </div>
               <div style={{ color: UI_THEME.textSecondary, fontSize: '0.76rem' }}>
-                Crea tu entorno Sandbox aislado en segundos o inicia sesión para operar sobre tu bóveda D1.
+                Crea tu entorno Sandbox aislado en segundos o inicia sesión para operar sobre tu bóveda
+                D1.
               </div>
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -3240,7 +3223,14 @@ function SaareConsoleInner() {
             <strong style={{ color: UI_THEME.textPrimary, fontSize: '0.95rem' }}>
               Confirmar ejecución de {pendingDangerCommand.code}
             </strong>
-            <p style={{ margin: 0, color: UI_THEME.textSecondary, fontSize: '0.78rem', lineHeight: 1.45 }}>
+            <p
+              style={{
+                margin: 0,
+                color: UI_THEME.textSecondary,
+                fontSize: '0.78rem',
+                lineHeight: 1.45
+              }}
+            >
               Vas a ejecutar <strong>{pendingDangerCommand.label}</strong> sobre el tenant{' '}
               <strong className="saare-mono">{tenantId || 'SIN_TENANT'}</strong>. Esta acción quedará
               registrada en la actividad de sesión.
@@ -3319,7 +3309,14 @@ function SaareConsoleInner() {
                 marginBottom: '14px'
               }}
             >
-              <h3 style={{ margin: 0, color: UI_THEME.textPrimary, fontSize: '1rem', fontWeight: '700' }}>
+              <h3
+                style={{
+                  margin: 0,
+                  color: UI_THEME.textPrimary,
+                  fontSize: '1rem',
+                  fontWeight: '700'
+                }}
+              >
                 {authTab === 'SANDBOX'
                   ? 'Crear Entorno Sandbox — S.A.A.R.E.'
                   : authTab === 'LOGIN'

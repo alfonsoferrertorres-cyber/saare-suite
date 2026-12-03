@@ -20,6 +20,7 @@ const ROLE_KEYS = ['saare_user_role'];
 const EXTRA_KEYS = [
   'saare_api_key',
   'saare_plan_id',
+  'saare_email_verified',
   'saare_session',
   'saare_session_user',
   'saare_consent_accepted',
@@ -27,65 +28,6 @@ const EXTRA_KEYS = [
   'saare_node_config',
   ROUTE_MODE_KEY
 ];
-
-const RAW_TO_OPAQUE_ALIAS = {
-  'SAARE-MD-VERD': 'POL-VERD-01',
-  'SAARE-MD-LEGAL': 'POL-LEGAL-02',
-  'SAARE-MD-FOR': 'POL-FOR-03',
-  'SAARE-MD-CORP': 'POL-CORP-04',
-  'SAARE-MD-SECU': 'POL-SECU-05',
-  'SAARE-MD-IPRES': 'POL-IPRES-06',
-  'SAARE-MD-CUST': 'POL-CUST-07',
-  'SAARE-MD-COMPLIANCE': 'POL-COMP-08',
-  'SAARE-MD-DEEP': 'POL-DEEP-09',
-  'SAARE-MD-FRIA': 'POL-FRIA-10',
-  'INICIAR_CUMPLIMIENTO_EXANTE_SAARE': 'POL-INIT-00',
-  'KILL-SWITCH': 'CTL-HALT-99',
-  'SAARE_CONTROL.PY --KILL': 'CTL-HALT-99'
-};
-
-const SPANISH_NAME_BY_ALIAS = {
-  'POL-VERD-01': 'Veredicto',
-  'POL-LEGAL-02': 'Revisión jurídica',
-  'POL-FOR-03': 'Análisis forense',
-  'POL-CORP-04': 'Gobierno corporativo',
-  'POL-SECU-05': 'Seguridad',
-  'POL-IPRES-06': 'Propiedad intelectual',
-  'POL-CUST-07': 'Cadena de custodia',
-  'POL-COMP-08': 'Cumplimiento',
-  'POL-DEEP-09': 'Autenticidad',
-  'POL-FRIA-10': 'Impacto (FRIA)',
-  'POL-INIT-00': 'Iniciar control',
-  'CTL-HALT-99': 'Detener flujo'
-};
-
-function maskProtocolIdentifier(rawValue = '') {
-  const clean = String(rawValue || '').trim();
-  if (!clean) return '';
-  const upper = clean.toUpperCase();
-  if (RAW_TO_OPAQUE_ALIAS[upper]) {
-    return RAW_TO_OPAQUE_ALIAS[upper];
-  }
-  if (/^(POL|CTL)-[A-Z0-9-]+$/i.test(upper)) {
-    return upper;
-  }
-  if (/SAARE-|KILL-SWITCH|INICIAR_CUMPLIMIENTO/i.test(clean)) {
-    return `POL-${upper.replace(/[^A-Z0-9]+/g, '-').slice(0, 16) || 'GEN'}`;
-  }
-  return clean;
-}
-
-function resolveSpanishProcessLabel(codeOrAlias = '', fallbackLabel = '') {
-  const alias = maskProtocolIdentifier(codeOrAlias);
-  if (SPANISH_NAME_BY_ALIAS[alias]) {
-    return SPANISH_NAME_BY_ALIAS[alias];
-  }
-  const cleanFallback = String(fallbackLabel || '').trim();
-  if (cleanFallback && !/SAARE-|KILL-SWITCH|INICIAR_CUMPLIMIENTO/i.test(cleanFallback)) {
-    return cleanFallback;
-  }
-  return 'Revisión de proceso';
-}
 
 let onUnauthorizedCallback = null;
 
@@ -108,12 +50,15 @@ export function sanitizeTenantCode(rawTenant = '') {
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
     .slice(0, 32);
 }
 
 export function isValidTenantCode(rawTenant = '') {
-  const clean = sanitizeTenantCode(rawTenant);
-  return clean.length >= 2 && !String(rawTenant || '').includes('@');
+  const raw = String(rawTenant || '').trim();
+  if (!raw || raw.length < 2 || raw.includes('@')) return false;
+  return sanitizeTenantCode(raw).length >= 2;
 }
 
 function sanitizeTokenValue(rawToken = '') {
@@ -124,40 +69,6 @@ function sanitizeTokenValue(rawToken = '') {
     return '';
   }
   return clean;
-}
-
-function buildTenantLegalGovernance(cleanTenant = '', extraGov = null) {
-  const baseGov = SAARE_CONFIG?.GOVERNANCE || {};
-  const incoming = extraGov && typeof extraGov === 'object' ? extraGov : {};
-  return {
-    tenantId: cleanTenant || null,
-    aiIsResponsibleSubject: false,
-    hitlRequired:
-      typeof incoming.hitlRequired === 'boolean'
-        ? incoming.hitlRequired
-        : Boolean(baseGov.HITL_REQUIRED_BY_DEFAULT ?? true),
-    hitlStatus: incoming.hitlStatus || 'PENDING_HUMAN_VERIFICATION',
-    responsibilityChain:
-      Array.isArray(incoming.responsibilityChain) && incoming.responsibilityChain.length > 0
-        ? incoming.responsibilityChain
-        : baseGov.RESPONSIBILITY_CHAIN || [
-            'ABOGADO_PROFESIONAL',
-            'DESPACHO_EMPRESA',
-            'PROVEEDOR_DESARROLLADOR',
-            'CLIENTE_USUARIO'
-          ],
-    precedentsReference:
-      Array.isArray(incoming.precedentsReference) && incoming.precedentsReference.length > 0
-        ? incoming.precedentsReference
-        : baseGov.PRECEDENTS_REFERENCE || [
-            'MATA_V_AVIANCA_2023',
-            'PARK_V_KIM_2024',
-            'MOFFATT_V_AIR_CANADA_2024'
-          ],
-    governancePrinciple:
-      incoming.governancePrinciple ||
-      'La IA genera propuestas y no es sujeto responsable por sí sola; la verificación en fuente oficial, vigencia/jurisdicción y firma final corresponden al responsable humano o entidad del tenant.'
-  };
 }
 
 function readStorage(keys = []) {
@@ -586,6 +497,9 @@ export const apiService = {
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (res.status === 401) {
+        notifyUnauthorized('/api/v1/auth/login');
+      }
       const err = new Error(
         data?.message || data?.error || `Credenciales no autorizadas (HTTP ${res.status}).`
       );
@@ -593,14 +507,17 @@ export const apiService = {
       throw err;
     }
 
-    const token = sanitizeTokenValue(data?.token || data?.access_token || '');
-    const candidateTenant = data?.user?.tenantId || data?.tenantId || cleanTenant;
+    const token = sanitizeTokenValue(data?.token || data?.access_token || data?.accessToken || '');
+    const candidateTenant =
+      data?.user?.tenantId || data?.user?.tenant_id || data?.tenantId || data?.tenant || cleanTenant;
     const resolvedTenant = isValidTenantCode(candidateTenant)
       ? sanitizeTenantCode(candidateTenant)
       : '';
-    const resolvedEmail = String(data?.user?.email || cleanEmail).trim().toLowerCase();
+    const resolvedEmail = String(data?.user?.email || data?.email || cleanEmail)
+      .trim()
+      .toLowerCase();
     const preservedRole = isExplicitlyLoggedOut() ? '' : readStorage(ROLE_KEYS).trim();
-    const resolvedRole = String(data?.user?.role || explicitRole || preservedRole || '').trim();
+    const resolvedRole = String(data?.user?.role || data?.role || explicitRole || preservedRole || '').trim();
 
     writeStorage(LOGGED_OUT_FLAG_KEY, '');
     if (token) writeStorageKeys(TOKEN_KEYS, token);
@@ -856,26 +773,12 @@ export const apiService = {
       );
     }
 
-    const legalGovernance = buildTenantLegalGovernance(resolvedTenant, rawBody.legalGovernance);
-
-    const maskedCommandCode = rawBody.commandCode
-      ? maskProtocolIdentifier(rawBody.commandCode)
-      : '';
-    const maskedAliases = Array.isArray(rawBody.policyAliases)
-      ? rawBody.policyAliases.map((a) => maskProtocolIdentifier(a)).filter(Boolean)
-      : maskedCommandCode
-        ? [maskedCommandCode]
-        : [];
-
     const cleanBody = {
       ...rawBody,
-      ...(maskedCommandCode ? { commandCode: maskedCommandCode } : {}),
-      ...(maskedAliases.length > 0 ? { policyAliases: maskedAliases } : {}),
+      ...(rawBody.commandCode ? { commandCode: String(rawBody.commandCode).trim() } : {}),
       ...(rawBody.dossierRef ? { dossierRef: String(rawBody.dossierRef).trim() } : {}),
       tenant: resolvedTenant,
-      tenant_id: resolvedTenant,
-      hitlRequired: legalGovernance.hitlRequired,
-      legalGovernance
+      tenant_id: resolvedTenant
     };
 
     const profileHeaders = {
@@ -902,10 +805,8 @@ export const apiService = {
             scenario: cleanBody.scenarioId || cleanBody.scenario || 'DEFAULT',
             tenant_id: resolvedTenant,
             simulation: isSimulation,
-            ...(maskedCommandCode ? { commandCode: maskedCommandCode } : {}),
-            ...(maskedAliases.length > 0 ? { policyAliases: maskedAliases } : {}),
-            ...(cleanBody.dossierRef ? { dossierRef: cleanBody.dossierRef } : {}),
-            legalGovernance
+            ...(cleanBody.commandCode ? { commandCode: cleanBody.commandCode } : {}),
+            ...(cleanBody.dossierRef ? { dossierRef: cleanBody.dossierRef } : {})
           })
         });
 
@@ -913,13 +814,12 @@ export const apiService = {
         const isDeny =
           localData?.verdict === 'DENY' || localRes.status === 403 || !localRes.ok;
 
-        const normalized = normalizeVerdictResponse(
+        return normalizeVerdictResponse(
           {
             ...localData,
             success: !isDeny,
             route: 'LOCAL_SIDECAR_RAM',
             tenant: resolvedTenant,
-            legalGovernance,
             evidence_id: localData?.evidence_hash
               ? `EV-${String(localData.evidence_hash).slice(0, 10).toUpperCase()}`
               : '',
@@ -928,7 +828,6 @@ export const apiService = {
               verdict: isDeny ? 'DENY' : 'ALLOW',
               sanitizedInRam: true,
               piiDetected: Boolean(localData?.threat_detected),
-              hitlRequired: legalGovernance.hitlRequired,
               ms3vIntegrityHash: localData?.evidence_hash || '',
               latencyMs: localData?.latency_ms ?? 0
             },
@@ -939,20 +838,6 @@ export const apiService = {
           },
           { simulation: isSimulation, tenantId: resolvedTenant }
         );
-
-        const resolvedAlias = maskProtocolIdentifier(
-          localData?.code || maskedCommandCode || ''
-        );
-        return {
-          ...normalized,
-          ...(resolvedAlias
-            ? {
-                code: resolvedAlias,
-                alias: resolvedAlias,
-                processName: resolveSpanishProcessLabel(resolvedAlias, localData?.processName)
-              }
-            : {})
-        };
       } catch (e) {
         return normalizeVerdictResponse(
           {
@@ -984,30 +869,10 @@ export const apiService = {
 
       const data = await res?.json().catch(() => ({}));
       if (res && res.ok) {
-        const normalized = normalizeVerdictResponse(
-          {
-            ...data,
-            legalGovernance: data?.legalGovernance || legalGovernance
-          },
-          {
-            simulation: isSimulation,
-            tenantId: resolvedTenant
-          }
-        );
-
-        const resolvedAlias = maskProtocolIdentifier(
-          data?.code || maskedCommandCode || ''
-        );
-        return {
-          ...normalized,
-          ...(resolvedAlias
-            ? {
-                code: resolvedAlias,
-                alias: resolvedAlias,
-                processName: resolveSpanishProcessLabel(resolvedAlias, data?.processName)
-              }
-            : {})
-        };
+        return normalizeVerdictResponse(data, {
+          simulation: isSimulation,
+          tenantId: resolvedTenant
+        });
       }
 
       const isAuthError = res?.status === 401;
@@ -1103,8 +968,6 @@ export const apiService = {
       );
     }
 
-    const legalGovernance = buildTenantLegalGovernance(targetTenant, params.legalGovernance);
-
     try {
       const res = await saareFetch('/forensics/batch/seal', {
         method: 'POST',
@@ -1112,8 +975,7 @@ export const apiService = {
         body: JSON.stringify({
           ...params,
           tenantId: targetTenant,
-          enable2of3Custody: params.enable2of3Custody !== false,
-          legalGovernance
+          enable2of3Custody: params.enable2of3Custody !== false
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -1127,13 +989,7 @@ export const apiService = {
           targetTenant
         );
       }
-      return normalizeBatchSealResponse(
-        {
-          ...data,
-          legalGovernance: data?.legalGovernance || legalGovernance
-        },
-        targetTenant
-      );
+      return normalizeBatchSealResponse(data, targetTenant);
     } catch (e) {
       return normalizeBatchSealResponse(
         {
