@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # SCRIPT MAESTRO DE PRODUCCION INTEGRAL S.A.A.R.E. Enterprise (v9.3.1 - Hardened)
 # ==============================================================================
 param(
@@ -293,13 +293,19 @@ function Invoke-TenantChatProbe {
     } catch {
         $status = Get-HttpStatusSafe -ExceptionRecord $_
         $detail = $_.Exception.Message
+        $parsedErrorObj = $null
         if ($_.ErrorDetails -and -not [string]::IsNullOrWhiteSpace($_.ErrorDetails.Message)) {
             $detail = "$detail | $($_.ErrorDetails.Message)"
+            try {
+                $parsedErrorObj = $_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction Stop
+            } catch {
+                $parsedErrorObj = $null
+            }
         }
         return @{
             Ok         = $false
             StatusCode = $status
-            Response   = $null
+            Response   = $parsedErrorObj
             ErrorText  = $detail
         }
     }
@@ -937,7 +943,7 @@ try {
         if ([string]::IsNullOrWhiteSpace($sigTenant)) { $sigTenant = "ENTERPRISE" }
 
         $sigProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $sigTenant -BodyTenant $sigTenant -Token $effectiveToken -PromptText "Validacion forense Ed25519 [$sigTenant]."
-        $lastSmokeResponse = if ($sigProbe.Ok) { $sigProbe.Response } else { $null }
+        $lastSmokeResponse = $sigProbe.Response
 
         $pbNode = $null
         if ($null -ne $lastSmokeResponse -and $null -ne $lastSmokeResponse.proofBundle) {

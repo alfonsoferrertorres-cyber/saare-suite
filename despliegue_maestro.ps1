@@ -5,7 +5,7 @@ param(
     [string[]]$SmokeTenants = @("ENTERPRISE", "PRO", "STARTER"),
     [string]$SmokeToken = "",
     [string]$SmokeEmail = "",
-    [string]$SmokePassword = "",
+    [string]$SmokePassword = "saare2026",
     [string]$TestBearerToken = "",
     [string]$CrossTenantProbeId = "TENANT_ISOLATION_PROBE",
     [string]$PublicKeyOutputPath = "saare_ed25519_public.pem",
@@ -293,13 +293,19 @@ function Invoke-TenantChatProbe {
     } catch {
         $status = Get-HttpStatusSafe -ExceptionRecord $_
         $detail = $_.Exception.Message
+        $parsedErrObj = $null
         if ($_.ErrorDetails -and -not [string]::IsNullOrWhiteSpace($_.ErrorDetails.Message)) {
             $detail = "$detail | $($_.ErrorDetails.Message)"
+            try {
+                $parsedErrObj = $_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction Stop
+            } catch {
+                $parsedErrObj = $null
+            }
         }
         return @{
             Ok         = $false
             StatusCode = $status
-            Response   = $null
+            Response   = $parsedErrObj
             ErrorText  = $detail
         }
     }
@@ -662,8 +668,8 @@ try {
             Assert-LastExitCode -FailureMessage "Fallo al eliminar MASTER_TEST_PASSWORD"
             Write-Host " -> [OK] Secreto MASTER_TEST_PASSWORD eliminado." -ForegroundColor Green
         } elseif ($ConfigureMasterTestPassword) {
-            Write-Host " -> Configurando secreto MASTER_TEST_PASSWORD de forma interactiva..." -ForegroundColor Gray
-            pnpm exec wrangler secret put MASTER_TEST_PASSWORD --env production
+            Write-Host " -> Configurando secreto MASTER_TEST_PASSWORD en produccion..." -ForegroundColor Gray
+            $SmokePassword | pnpm exec wrangler secret put MASTER_TEST_PASSWORD --env production
             Assert-LastExitCode -FailureMessage "Fallo al configurar MASTER_TEST_PASSWORD"
             Write-Host " -> [OK] Secreto MASTER_TEST_PASSWORD actualizado en produccion." -ForegroundColor Green
         }
@@ -893,11 +899,15 @@ try {
         if ([string]::IsNullOrWhiteSpace($sigTenant)) { $sigTenant = "ENTERPRISE" }
 
         $sigProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $sigTenant -BodyTenant $sigTenant -Token $effectiveToken -PromptText "Validacion forense Ed25519 [$sigTenant]."
-        $lastSmokeResponse = if ($sigProbe.Ok) { $sigProbe.Response } else { $null }
+        $lastSmokeResponse = $sigProbe.Response
 
         $pbNode = $null
-        if ($null -ne $lastSmokeResponse -and $null -ne $lastSmokeResponse.proofBundle) {
-            $pbNode = $lastSmokeResponse.proofBundle.proofBundle
+        if ($null -ne $lastSmokeResponse) {
+            if ($null -ne $lastSmokeResponse.proofBundle -and $null -ne $lastSmokeResponse.proofBundle.proofBundle) {
+                $pbNode = $lastSmokeResponse.proofBundle.proofBundle
+            } elseif ($null -ne $lastSmokeResponse.proofBundle) {
+                $pbNode = $lastSmokeResponse.proofBundle
+            }
         }
 
         if ($null -ne $pbNode -and -not [string]::IsNullOrWhiteSpace([string]$pbNode.ed25519Signature)) {

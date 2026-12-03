@@ -1033,7 +1033,7 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
 }
 
 // ============================================================================
-// CAPA DE PERSISTENCIA D1 / KV OPTIMIZADA
+// CAPA DE PERSISTENCIA D1 / KV MULTITENANT
 // ============================================================================
 
 const D1_TABLE_SCHEMAS = [
@@ -1310,6 +1310,67 @@ async function ensureD1TablesExist(db) {
 
 function getKvBinding(env) {
   return env?.SAARE_VAULT_KV || env?.SAARE_KV_VAULT || null;
+}
+
+async function upsertTenantRecord(
+  db,
+  {
+    tenantId,
+    name,
+    planId = PLAN_IDS.PROFESSIONAL_649,
+    status = "ACTIVE",
+    quota = 1000000,
+    expiresAt = null,
+    ownerEmail = null,
+    configJson = null
+  }
+) {
+  if (!db) return;
+  const cleanTenant = normalizeTenantCode(tenantId || "");
+  if (!cleanTenant) return;
+
+  const activePlanId = sanitizePlanId(planId);
+  const planSlug = activePlanId.toLowerCase().includes("enterprise")
+    ? "enterprise"
+    : activePlanId.toLowerCase().includes("sandbox")
+      ? "sandbox"
+      : activePlanId.toLowerCase().includes("starter") || activePlanId.toLowerCase().includes("compliance")
+        ? "starter"
+        : "pro";
+
+  const cleanOwner = ownerEmail ? sanitizeEmail(ownerEmail) : null;
+  const nowIso = new Date().toISOString();
+
+  await db.prepare(`
+    INSERT INTO tenants (
+      tenant_id, id, name, plan, plan_id, status, quota, expires_at, owner_email, config_json, created_at, updated_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(tenant_id) DO UPDATE SET
+      id = COALESCE(excluded.id, tenants.id),
+      name = COALESCE(excluded.name, tenants.name),
+      plan = COALESCE(excluded.plan, tenants.plan),
+      plan_id = COALESCE(excluded.plan_id, tenants.plan_id),
+      status = COALESCE(excluded.status, tenants.status),
+      quota = COALESCE(excluded.quota, tenants.quota),
+      expires_at = COALESCE(excluded.expires_at, tenants.expires_at),
+      owner_email = COALESCE(excluded.owner_email, tenants.owner_email),
+      config_json = COALESCE(excluded.config_json, tenants.config_json),
+      updated_at = excluded.updated_at
+  `).bind(
+    cleanTenant,
+    cleanTenant,
+    String(name || cleanTenant).slice(0, 160),
+    planSlug,
+    activePlanId,
+    String(status || "ACTIVE").toUpperCase(),
+    Number(quota) || 1000000,
+    expiresAt || null,
+    cleanOwner,
+    configJson || null,
+    nowIso,
+    nowIso
+  ).run();
 }
 
 async function upsertUserRecord(
@@ -2187,6 +2248,7 @@ async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthen
         status: hasStripeCheckout ? "PENDING_PAYMENT" : "ACTIVE",
         quota,
         expiresAt: null,
+        ownerEmail: email,
         configJson: canonicalizeRfc8785({ adminEmail: email, requestedPlan: rawPlan })
       });
     } catch (dbTenantErr) {
@@ -3359,6 +3421,7 @@ export default {
                 status: "ACTIVE",
                 quota: monthlyQuota,
                 expiresAt: null,
+                ownerEmail: email,
                 configJson: sandboxConfig
               });
               await upsertUserRecord(env.DB, {
@@ -3366,6 +3429,7 @@ export default {
                 passwordHash,
                 name: fullName,
                 company: sandboxTenantId,
+                tenantId: sandboxTenantId,
                 role: "CISO_ADMIN",
                 isVerified: 1
               });
@@ -4319,61 +4383,61 @@ export default {
       }
 
       if ((path === "/executive/seats/assign" || path === "/api/v1/executive/seats/assign" || path === "/v1/executive/seats/assign") && method === "POST") {
-  if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
-  if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
-  if (!scopedTenantId) return tenantRequiredResponse(corsHeaders);
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
+        if (!scopedTenantId) return tenantRequiredResponse(corsHeaders);
 
-  const body = await request.json().catch(() => ({}));
-  const cleanAssignEmail = sanitizeEmail(body.email);
-  const assignRole = body.role || "DPO_GRC_LEVEL_2";
-  const assignName = body.name || cleanAssignEmail.split("@")[0];
-  const rawAssignPassword = String(body.password || "").trim();
-  const allowCrossTenantReassign = Boolean(isGlobalAdmin && body.forceReassign === true);
+        const body = await request.json().catch(() => ({}));
+        const cleanAssignEmail = sanitizeEmail(body.email);
+        const assignRole = body.role || "DPO_GRC_LEVEL_2";
+        const assignName = body.name || cleanAssignEmail.split("@")[0];
+        const rawAssignPassword = String(body.password || "").trim();
+        const allowCrossTenantReassign = Boolean(isGlobalAdmin && body.forceReassign === true);
 
-  if (!isValidEmail(cleanAssignEmail)) {
-    return jsonResponse({ error: "BAD_REQUEST", message: "El email del asiento es obligatorio y debe ser válido." }, 400, corsHeaders);
-  }
+        if (!isValidEmail(cleanAssignEmail)) {
+          return jsonResponse({ error: "BAD_REQUEST", message: "El email del asiento es obligatorio y debe ser válido." }, 400, corsHeaders);
+        }
 
-  if (env?.DB) {
-    try {
-      await ensureD1TablesExist(env.DB);
-      const passwordHash = rawAssignPassword.length >= 6
-        ? await hashPasswordPbkdf2(rawAssignPassword)
-        : await hashPasswordPbkdf2(crypto.randomUUID());
+        if (env?.DB) {
+          try {
+            await ensureD1TablesExist(env.DB);
+            const passwordHash = rawAssignPassword.length >= 6
+              ? await hashPasswordPbkdf2(rawAssignPassword)
+              : await hashPasswordPbkdf2(crypto.randomUUID());
 
-      await upsertUserRecord(env.DB, {
-        email: cleanAssignEmail,
-        passwordHash,
-        name: assignName,
-        company: scopedTenantId,
-        tenantId: scopedTenantId,
-        role: assignRole,
-        isVerified: 1,
-        allowCrossTenantReassign
-      });
-    } catch (err) {
-      if (err?.code === "TENANT_USER_CONFLICT" || err?.statusCode === 409) {
+            await upsertUserRecord(env.DB, {
+              email: cleanAssignEmail,
+              passwordHash,
+              name: assignName,
+              company: scopedTenantId,
+              tenantId: scopedTenantId,
+              role: assignRole,
+              isVerified: 1,
+              allowCrossTenantReassign
+            });
+          } catch (err) {
+            if (err?.code === "TENANT_USER_CONFLICT" || err?.statusCode === 409) {
+              return jsonResponse({
+                error: "TENANT_USER_CONFLICT",
+                message: err.message || "El correo ya está asignado a otro tenant.",
+                existingTenant: err.existingTenant || null,
+                targetTenant: err.targetTenant || scopedTenantId
+              }, 409, corsHeaders);
+            }
+            console.error("[executive/seats/assign] Error asignando asiento:", err?.message || err);
+            return jsonResponse({
+              error: "SEAT_ASSIGN_ERROR",
+              message: "No se pudo asignar el asiento en este momento."
+            }, 500, corsHeaders);
+          }
+        }
+
         return jsonResponse({
-          error: "TENANT_USER_CONFLICT",
-          message: err.message || "El correo ya está asignado a otro tenant.",
-          existingTenant: err.existingTenant || null,
-          targetTenant: err.targetTenant || scopedTenantId
-        }, 409, corsHeaders);
+          success: true,
+          message: `Asiento asignado a ${cleanAssignEmail}`,
+          assigned: { email: cleanAssignEmail, role: assignRole, name: assignName, tenantId: scopedTenantId }
+        }, 200, corsHeaders);
       }
-      console.error("[executive/seats/assign] Error asignando asiento:", err?.message || err);
-      return jsonResponse({
-        error: "SEAT_ASSIGN_ERROR",
-        message: "No se pudo asignar el asiento en este momento."
-      }, 500, corsHeaders);
-    }
-  }
-
-  return jsonResponse({
-    success: true,
-    message: `Asiento asignado a ${cleanAssignEmail}`,
-    assigned: { email: cleanAssignEmail, role: assignRole, name: assignName, tenantId: scopedTenantId }
-  }, 200, corsHeaders);
-}
 
       if ((path === "/custom-rules" || path === "/api/v1/custom-rules" || path === "/v1/custom-rules") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
