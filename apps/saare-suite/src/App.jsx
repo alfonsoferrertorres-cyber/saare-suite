@@ -1,6 +1,52 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import LandingPage from './LandingPage';
 import Login from './Login';
+
+const PLAN_CATALOG = {
+  SANDBOX_FREE: {
+    id: 'SANDBOX_FREE',
+    label: 'Acceso Inicial (2 Asientos)',
+    defaultRole: 'CISO_ADMIN',
+    defaultTenant: 'SANDBOX_TENANT',
+    isPaid: false
+  },
+  STARTER_199: {
+    id: 'STARTER_199',
+    label: 'Starter (199 €/mes)',
+    defaultRole: 'CISO_ADMIN',
+    defaultTenant: 'ENTERPRISE_STARTER',
+    isPaid: true
+  },
+  PROFESSIONAL_649: {
+    id: 'PROFESSIONAL_649',
+    label: 'Professional (649 €/mes)',
+    defaultRole: 'CISO_ADMIN',
+    defaultTenant: 'ENTERPRISE_PRO',
+    isPaid: true
+  },
+  ENTERPRISE_1990: {
+    id: 'ENTERPRISE_1990',
+    label: 'Enterprise (1.990 €/mes)',
+    defaultRole: 'CISO_ADMIN',
+    defaultTenant: 'ENTERPRISE_CORE',
+    isPaid: true
+  }
+};
+
+export const normalizePlanId = (plan) => {
+  const raw = String(plan || '').trim().toUpperCase();
+  if (!raw || raw === 'DISCOVER_FREE' || raw === 'SANDBOX') return 'SANDBOX_FREE';
+  if (raw === 'TRIAL_COMPLIANCE_7D' || raw === 'COMPLIANCE_249' || raw === 'STARTER') {
+    return 'STARTER_199';
+  }
+  if (raw === 'TRIAL_PRO_7D' || raw === 'PROFESSIONAL' || raw === 'PRO') {
+    return 'PROFESSIONAL_649';
+  }
+  if (raw === 'ENTERPRISE_1500' || raw === 'ENTERPRISE') {
+    return 'ENTERPRISE_1990';
+  }
+  return PLAN_CATALOG[raw] ? raw : 'SANDBOX_FREE';
+};
 
 function PrivacyPage({ onBack }) {
   return (
@@ -74,18 +120,24 @@ export default function App() {
     return (import.meta.env.VITE_CONSOLE_URL || defaultConsoleUrl).replace(/\/$/, '');
   };
 
-  const handleNavigateToConsole = (planKey = 'LOGIN', sessionOverrides = null) => {
+  const handleNavigateToConsole = useCallback((planKey = 'LOGIN', sessionOverrides = null) => {
     const consoleUrl = getConsoleBaseUrl();
+    const isLoginDirect = planKey === 'LOGIN';
+    const normalizedPlan = normalizePlanId(sessionOverrides?.plan || planKey);
+    const planMeta = PLAN_CATALOG[normalizedPlan] || PLAN_CATALOG.SANDBOX_FREE;
+
     const activeTenant =
       sessionOverrides?.tenantId ||
       sessionOverrides?.tenantName ||
       localStorage.getItem('saare_tenant_domain') ||
       localStorage.getItem('saare_tenant') ||
-      '';
+      (isLoginDirect ? '' : planMeta.defaultTenant);
+
     const activeRole =
       sessionOverrides?.role ||
       localStorage.getItem('saare_user_role') ||
-      'CISO_ADMIN';
+      planMeta.defaultRole;
+
     const activeEmail =
       sessionOverrides?.email ||
       localStorage.getItem('saare_user_email') ||
@@ -106,7 +158,7 @@ export default function App() {
       sessionStorage.setItem('saare_user_email', activeEmail);
     }
 
-    if (planKey === 'LOGIN') {
+    if (isLoginDirect) {
       const params = new URLSearchParams();
       if (activeTenant) params.set('tenant', activeTenant);
       if (activeRole) params.set('role', activeRole);
@@ -115,50 +167,26 @@ export default function App() {
       return;
     }
 
-    if (planKey === 'SANDBOX_FREE' || planKey === 'DISCOVER_FREE') {
-      localStorage.setItem('saare_user_plan', 'SANDBOX_FREE');
-      const params = new URLSearchParams({
-        mode: 'sandbox',
-        plan: 'SANDBOX_FREE',
-        source: 'saare_suite',
-        ...(activeTenant ? { tenant: activeTenant } : {}),
-        ...(activeRole ? { role: activeRole } : {})
-      });
-      window.location.href = `${consoleUrl}/?${params.toString()}`;
-      return;
-    }
+    localStorage.setItem('saare_plan_id', normalizedPlan);
+    localStorage.setItem('saare_user_plan', normalizedPlan);
+    sessionStorage.setItem('saare_plan_id', normalizedPlan);
+    sessionStorage.setItem('saare_user_plan', normalizedPlan);
 
-    const planConfigMap = {
-      STARTER_199: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_STARTER' },
-      COMPLIANCE_249: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_COMPLIANCE' },
-      PROFESSIONAL_649: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_PRO' },
-      ENTERPRISE_1990: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_CORE' },
-      ENTERPRISE_1500: { role: activeRole || 'CISO_ADMIN', tenant: activeTenant || 'ENTERPRISE_CORE' }
-    };
-
-    const targetConfig = planConfigMap[planKey] || {
-      role: activeRole || 'CISO_ADMIN',
-      tenant: activeTenant || 'ENTERPRISE_PRO'
-    };
-
-    const queryParams = new URLSearchParams({
-      plan: planKey,
-      tenant: targetConfig.tenant,
-      role: targetConfig.role,
+    const params = new URLSearchParams({
+      ...(normalizedPlan === 'SANDBOX_FREE' ? { mode: 'sandbox' } : {}),
+      plan: normalizedPlan,
+      ...(activeTenant ? { tenant: activeTenant } : {}),
+      ...(activeRole ? { role: activeRole } : {}),
       source: 'saare_suite'
     });
 
-    localStorage.setItem('saare_user_plan', planKey);
-    localStorage.setItem('saare_user_role', targetConfig.role);
-    localStorage.setItem('saare_tenant_domain', targetConfig.tenant);
+    window.location.href = `${consoleUrl}/?${params.toString()}`;
+  }, []);
 
-    window.location.href = `${consoleUrl}/?${queryParams.toString()}`;
-  };
-
-  const handleOpenLogin = (planKey = 'SANDBOX_FREE') => {
-    setSelectedPlan(planKey);
+  const handleOpenLogin = useCallback((planKey = 'SANDBOX_FREE') => {
+    setSelectedPlan(normalizePlanId(planKey));
     setCurrentView('LOGIN');
-  };
+  }, []);
 
   const handleOpenLegal = (viewName) => {
     if (['privacy', 'terms', 'cookies'].includes(viewName.toLowerCase())) {
@@ -180,20 +208,23 @@ export default function App() {
     const sessionId = params.get('session_id');
 
     if (successParam === 'true' || successParam === 'success' || sessionId) {
-      handleNavigateToConsole(planParam || 'PROFESSIONAL_649');
+      handleNavigateToConsole(normalizePlanId(planParam || 'PROFESSIONAL_649'));
     } else if (modeParam === 'sandbox') {
       handleNavigateToConsole('SANDBOX_FREE');
     } else if (planParam) {
-      setSelectedPlan(planParam);
-      handleOpenLogin(planParam);
+      const normalized = normalizePlanId(planParam);
+      setSelectedPlan(normalized);
+      handleOpenLogin(normalized);
     }
-  }, []);
+  }, [handleNavigateToConsole, handleOpenLogin]);
 
   if (currentView === 'LOGIN') {
     return (
       <Login
         initialPlan={selectedPlan}
-        onLoginSuccess={(sessionUser) => handleNavigateToConsole('LOGIN', sessionUser)}
+        onLoginSuccess={(sessionUser) =>
+          handleNavigateToConsole(sessionUser?.plan || selectedPlan || 'LOGIN', sessionUser)
+        }
         onBack={handleBackToLanding}
       />
     );

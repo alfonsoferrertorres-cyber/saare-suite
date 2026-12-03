@@ -59,6 +59,20 @@ function toSafeText(value, fallback = '') {
   return fallback;
 }
 
+function normalizeTenantCode(rawValue = '') {
+  return toSafeText(rawValue)
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .slice(0, 32);
+}
+
+function isValidTenantIdentifier(rawValue = '') {
+  const raw = toSafeText(rawValue).trim();
+  if (!raw || raw.length < 2 || raw.includes('@')) return false;
+  return normalizeTenantCode(raw).length >= 2;
+}
+
 function formatRoleLabel(role) {
   const clean = toSafeText(role).trim();
   if (!clean) return 'Sin rol';
@@ -67,7 +81,7 @@ function formatRoleLabel(role) {
 
 function normalizeTenantOption(item, index = 0) {
   if (typeof item === 'string' || typeof item === 'number') {
-    const str = String(item).trim();
+    const str = normalizeTenantCode(item);
     return {
       key: str || `tenant-${index}`,
       value: str,
@@ -75,9 +89,11 @@ function normalizeTenantOption(item, index = 0) {
     };
   }
   if (item && typeof item === 'object') {
-    const rawId = toSafeText(item.id ?? item.tenantId ?? item.tenant ?? item.code ?? '').trim();
+    const rawId = normalizeTenantCode(
+      item.id ?? item.tenantId ?? item.tenant ?? item.code ?? ''
+    );
     const rawName = toSafeText(item.name ?? item.label ?? item.title ?? rawId ?? '').trim();
-    const value = rawId || rawName;
+    const value = rawId;
     const label = rawName || rawId || `Tenant ${index + 1}`;
     return {
       key: value || `tenant-obj-${index}`,
@@ -121,38 +137,56 @@ export default function ConsoleShell({
     clearActivityLog
   } = useConsole();
 
-  const safeTenantId = toSafeText(tenantId).trim();
+  const safeTenantId = isValidTenantIdentifier(tenantId) ? normalizeTenantCode(tenantId) : '';
   const safeUserEmail = toSafeText(userEmail).trim();
   const safeRole = toSafeText(role).trim();
 
   const [manualTenantInput, setManualTenantInput] = useState(safeTenantId);
+  const [tenantInputError, setTenantInputError] = useState('');
   const [routeBusy, setRouteBusy] = useState(false);
   const [routeError, setRouteError] = useState('');
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
 
   useEffect(() => {
     setManualTenantInput(safeTenantId);
+    setTenantInputError('');
   }, [safeTenantId]);
 
   useEffect(() => {
     setLogoLoadFailed(false);
   }, [logoSrc]);
 
-  const handleApplyTenant = (e) => {
-    e.preventDefault();
-    const clean = toSafeText(manualTenantInput).trim();
-    setManualTenantInput(clean);
+  const applyTenantValue = (rawVal) => {
+    const trimmed = toSafeText(rawVal).trim();
+    if (!trimmed) {
+      setManualTenantInput('');
+      setTenantInputError('');
+      if (typeof selectTenant === 'function') {
+        selectTenant('');
+      }
+      return;
+    }
+
+    if (!isValidTenantIdentifier(trimmed)) {
+      setTenantInputError('Tenant inválido (mín. 2 caracteres, sin @).');
+      return;
+    }
+
+    const normalized = normalizeTenantCode(trimmed);
+    setManualTenantInput(normalized);
+    setTenantInputError('');
     if (typeof selectTenant === 'function') {
-      selectTenant(clean);
+      selectTenant(normalized);
     }
   };
 
+  const handleApplyTenant = (e) => {
+    e.preventDefault();
+    applyTenantValue(manualTenantInput);
+  };
+
   const handleSelectDropdownTenant = (e) => {
-    const val = toSafeText(e.target.value).trim();
-    setManualTenantInput(val);
-    if (typeof selectTenant === 'function') {
-      selectTenant(val);
-    }
+    applyTenantValue(e.target.value);
   };
 
   const handleNavigate = (route) => {
@@ -180,7 +214,9 @@ export default function ConsoleShell({
   };
 
   const normalizedTenants = Array.isArray(availableTenants)
-    ? availableTenants.map((item, idx) => normalizeTenantOption(item, idx)).filter((opt) => opt.value)
+    ? availableTenants
+        .map((item, idx) => normalizeTenantOption(item, idx))
+        .filter((opt) => opt.value && isValidTenantIdentifier(opt.value))
     : [];
 
   const safeRouteList = Array.isArray(routeList)
@@ -290,7 +326,7 @@ export default function ConsoleShell({
                 {nodeStatusLabel}
               </span>
               <span
-                title={safeRole || 'READ_ONLY'}
+                title={safeRole || 'SIN_ROL'}
                 aria-label={`Rol activo: ${formatRoleLabel(safeRole)}`}
                 style={{
                   fontSize: '0.68rem',
@@ -339,40 +375,53 @@ export default function ConsoleShell({
           ) : (
             <form
               onSubmit={handleApplyTenant}
-              style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}
+              style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}
             >
-              <input
-                type="text"
-                aria-label="Tenant activo"
-                placeholder="Tenant ID..."
-                value={manualTenantInput}
-                onChange={(e) => setManualTenantInput(e.target.value)}
-                style={{
-                  padding: '6px 10px',
-                  borderRadius: '6px',
-                  background: SHELL_PALETTE.insetBg,
-                  color: SHELL_PALETTE.textPrimary,
-                  border: `1px solid ${SHELL_PALETTE.border}`,
-                  fontSize: '0.75rem',
-                  width: '150px'
-                }}
-              />
-              <button
-                type="submit"
-                style={{
-                  padding: '6px 10px',
-                  borderRadius: '6px',
-                  background: SHELL_PALETTE.insetBg,
-                  color: SHELL_PALETTE.textPrimary,
-                  border: `1px solid ${SHELL_PALETTE.border}`,
-                  fontSize: '0.72rem',
-                  fontWeight: '700',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                Aplicar
-              </button>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  aria-label="Tenant activo"
+                  aria-invalid={Boolean(tenantInputError)}
+                  placeholder="Tenant ID..."
+                  value={manualTenantInput}
+                  onChange={(e) => {
+                    setManualTenantInput(e.target.value);
+                    if (tenantInputError) setTenantInputError('');
+                  }}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '6px',
+                    background: SHELL_PALETTE.insetBg,
+                    color: SHELL_PALETTE.textPrimary,
+                    border: `1px solid ${
+                      tenantInputError ? SHELL_PALETTE.denyBorder : SHELL_PALETTE.border
+                    }`,
+                    fontSize: '0.75rem',
+                    width: '150px'
+                  }}
+                />
+                <button
+                  type="submit"
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '6px',
+                    background: SHELL_PALETTE.insetBg,
+                    color: SHELL_PALETTE.textPrimary,
+                    border: `1px solid ${SHELL_PALETTE.border}`,
+                    fontSize: '0.72rem',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  Aplicar
+                </button>
+              </div>
+              {tenantInputError && (
+                <span style={{ fontSize: '0.66rem', color: SHELL_PALETTE.denyText }}>
+                  {tenantInputError}
+                </span>
+              )}
             </form>
           )}
 
@@ -677,7 +726,7 @@ export default function ConsoleShell({
                 {sessionSummary?.isConfigured ? 'Vinculada' : 'Sin configurar'}
               </span>
             </div>
-            <div title={safeRole || 'READ_ONLY'}>
+            <div title={safeRole || 'SIN_ROL'}>
               <strong style={{ color: SHELL_PALETTE.textPrimary }}>Rol:</strong>{' '}
               {formatRoleLabel(safeRole)}
             </div>

@@ -57,7 +57,6 @@ const MAX_PDF_BYTES = 8 * 1024 * 1024;
 const MAX_EXTRACTED_PDF_CHARS = 60000;
 const ALLOWED_RULE_ACTIONS = new Set(["BLOCK", "SANITIZE", "ALLOW", "LOG"]);
 
-// Mapa interno (solo servidor) para resolver alias opacos sin exponer códigos del manual
 const POLICY_ALIAS_TO_INTERNAL_CODE = Object.freeze({
   "POL-INIT-00": "INICIAR_CUMPLIMIENTO_EXANTE_SAARE",
   "CTL-HALT-99": "KILL-SWITCH",
@@ -425,12 +424,21 @@ function hasVerifiedSpanishId(text = "") {
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timer = null;
   try {
+    timer = setTimeout(() => controller.abort(), timeoutMs);
     return await fetch(url, { ...options, signal: controller.signal });
   } finally {
-    clearTimeout(timer);
+    if (timer !== null) clearTimeout(timer);
   }
+}
+
+function mapCheckoutPlanId(rawPlan = "") {
+  const upper = String(rawPlan || "").trim().toUpperCase();
+  if (!upper) return PLAN_IDS.PROFESSIONAL_649;
+  if (upper === "STARTER_249") return PLAN_IDS.COMPLIANCE_249;
+  if (upper === "ENTERPRISE_CUSTOM") return PLAN_IDS.ENTERPRISE_1990;
+  return sanitizePlanId(upper);
 }
 
 // ============================================================================
@@ -2009,6 +2017,111 @@ async function handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp,
   }, 201, corsHeaders, { "X-Request-ID": requestId });
 }
 
+async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthenticated) {
+  const body = await request.json().catch(() => ({}));
+  const email = sanitizeEmail(body.email);
+  const companyName = String(body.companyName || body.company || "").trim();
+  const rawPlan = String(body.planId || PLAN_IDS.PROFESSIONAL_649).trim().toUpperCase();
+  const planId = mapCheckoutPlanId(rawPlan);
+
+  if (!isValidEmail(email) || !companyName) {
+    return jsonResponse({ error: "BAD_REQUEST", message: "Los campos 'email' y 'companyName' son obligatorios." }, 400, corsHeaders);
+  }
+
+  const cleanTenant = normalizeTenantCode(
+    body.tenantId ||
+      body.tenant_id ||
+      `TNT_${companyName.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 20)}_${Date.now().toString(36).toUpperCase()}`
+  );
+  const entitlements = getPlanEntitlements(planId);
+  const quota = entitlements?.monthlyVerdicts || 1000000;
+  const priceMap = {
+    STARTER_199: env?.STRIPE_PRICE_STARTER,
+    COMPLIANCE_249: env?.STRIPE_PRICE_STARTER || env?.STRIPE_PRICE_COMPLIANCE,
+    PROFESSIONAL_649: env?.STRIPE_PRICE_PRO,
+    ENTERPRISE_1500: env?.STRIPE_PRICE_ENTERPRISE,
+    ENTERPRISE_1990: env?.STRIPE_PRICE_ENTERPRISE
+  };
+  const stripePriceId = body.priceId || priceMap[planId] || env?.STRIPE_PRICE_PRO;
+  const consoleBaseUrl = env?.CONSOLE_BASE_URL || `${urlObj.origin}`;
+  const hasStripeCheckout = Boolean(env?.STRIPE_SECRET_KEY && stripePriceId);
+
+  if (env?.DB) {
+    try {
+      await ensureD1TablesExist(env.DB);
+      await upsertTenantRecord(env.DB, {
+        tenantId: cleanTenant,
+        name: companyName,
+        planId,
+        status: hasStripeCheckout ? "PENDING_PAYMENT" : "ACTIVE",
+        quota,
+        expiresAt: null,
+        configJson: canonicalizeRfc8785({ adminEmail: email, requestedPlan: rawPlan })
+      });
+    } catch (dbTenantErr) {
+      console.error("[billing/checkout] Error reservando tenant en D1:", dbTenantErr?.message || dbTenantErr);
+    }
+  }
+
+  if (!hasStripeCheckout) {
+    const licenseKey = isAuthenticated ? await getOrCreateTenantLicenseKey(cleanTenant, env) : null;
+    return jsonResponse({
+      success: true,
+      simulated: true,
+      tenantId: cleanTenant,
+      planId,
+      ...(licenseKey ? { licenseKey } : {}),
+      checkoutUrl: `${consoleBaseUrl}/?checkout=simulated&tenant=${encodeURIComponent(cleanTenant)}`,
+      message: "Stripe no configurado en entorno. Tenant registrado en modo resiliente."
+    }, 200, corsHeaders);
+  }
+
+  const form = new URLSearchParams({
+    mode: "subscription",
+    customer_email: email,
+    allow_promotion_codes: "true",
+    success_url: body.successUrl || `${consoleBaseUrl}/?checkout=success&tenant=${encodeURIComponent(cleanTenant)}`,
+    cancel_url: body.cancelUrl || `${consoleBaseUrl}/?checkout=cancelled&tenant=${encodeURIComponent(cleanTenant)}`,
+    "line_items[0][price]": stripePriceId,
+    "line_items[0][quantity]": "1",
+    "metadata[tenantId]": cleanTenant,
+    "metadata[companyName]": companyName,
+    "metadata[adminEmail]": email,
+    "metadata[planId]": planId,
+    "subscription_data[metadata][tenantId]": cleanTenant,
+    "subscription_data[metadata][planId]": planId
+  });
+
+  const stripeRes = await fetchWithTimeout(
+    "https://api.stripe.com/v1/checkout/sessions",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      body: form.toString()
+    },
+    8000
+  );
+  const session = await stripeRes.json();
+
+  if (!stripeRes.ok) {
+    return jsonResponse({
+      error: "STRIPE_SESSION_ERROR",
+      message: session.error?.message || "No se pudo iniciar la sesión de suscripción."
+    }, 502, corsHeaders);
+  }
+
+  return jsonResponse({
+    success: true,
+    tenantId: cleanTenant,
+    planId,
+    checkoutUrl: session.url,
+    sessionId: session.id
+  }, 200, corsHeaders);
+}
+
 async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "") {
   const urlObj = new URL(request.url);
   const rawFile = String(urlObj.searchParams.get("file") || "").trim();
@@ -3050,87 +3163,16 @@ export default {
         return jsonResponse(getLiveRegulatoryMatrix(), 200, corsHeaders);
       }
 
-      if ((path === "/api/v1/billing/checkout" || path === "/v1/billing/checkout" || path === "/billing/checkout") && method === "POST") {
-        const body = await request.json().catch(() => ({}));
-        const email = sanitizeEmail(body.email);
-        const companyName = String(body.companyName || "").trim();
-        const planId = sanitizePlanId(body.planId || PLAN_IDS.PROFESSIONAL_649);
-
-        if (!isValidEmail(email) || !companyName) {
-          return jsonResponse({ error: "BAD_REQUEST", message: "Los campos 'email' y 'companyName' son obligatorios." }, 400, corsHeaders);
-        }
-
-        const cleanTenant = normalizeTenantCode(
-          body.tenantId ||
-            `TNT_${companyName.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 20)}_${Date.now().toString(36).toUpperCase()}`
-        );
-        const priceMap = {
-          STARTER_199: env?.STRIPE_PRICE_STARTER,
-          COMPLIANCE_249: env?.STRIPE_PRICE_STARTER,
-          PROFESSIONAL_649: env?.STRIPE_PRICE_PRO,
-          ENTERPRISE_1500: env?.STRIPE_PRICE_ENTERPRISE,
-          ENTERPRISE_1990: env?.STRIPE_PRICE_ENTERPRISE
-        };
-        const stripePriceId = body.priceId || priceMap[planId] || env?.STRIPE_PRICE_PRO;
-        const consoleBaseUrl = env?.CONSOLE_BASE_URL || `${urlObj.origin}`;
-
-        if (!env?.STRIPE_SECRET_KEY || !stripePriceId) {
-          const licenseKey = isAuthenticated ? await getOrCreateTenantLicenseKey(cleanTenant, env) : null;
-          return jsonResponse({
-            success: true,
-            simulated: true,
-            tenantId: cleanTenant,
-            planId,
-            ...(licenseKey ? { licenseKey } : {}),
-            checkoutUrl: `${consoleBaseUrl}/?checkout=simulated&tenant=${cleanTenant}`,
-            message: "Stripe no configurado en entorno. Alta comercial completada en modo resiliente."
-          }, 200, corsHeaders);
-        }
-
-        const form = new URLSearchParams({
-          mode: "subscription",
-          customer_email: email,
-          allow_promotion_codes: "true",
-          success_url: body.successUrl || `${consoleBaseUrl}/?checkout=success&tenant=${cleanTenant}`,
-          cancel_url: body.cancelUrl || `${consoleBaseUrl}/?checkout=cancelled`,
-          "line_items[0][price]": stripePriceId,
-          "line_items[0][quantity]": "1",
-          "metadata[tenantId]": cleanTenant,
-          "metadata[companyName]": companyName,
-          "metadata[adminEmail]": email,
-          "metadata[planId]": planId,
-          "subscription_data[metadata][tenantId]": cleanTenant,
-          "subscription_data[metadata][planId]": planId
-        });
-
-        const stripeRes = await fetchWithTimeout(
-          "https://api.stripe.com/v1/checkout/sessions",
-          {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
-              "Content-Type": "application/x-www-form-urlencoded"
-            },
-            body: form.toString()
-          },
-          8000
-        );
-        const session = await stripeRes.json();
-
-        if (!stripeRes.ok) {
-          return jsonResponse({
-            error: "STRIPE_SESSION_ERROR",
-            message: session.error?.message || "No se pudo iniciar la sesión de suscripción."
-          }, 502, corsHeaders);
-        }
-
-        return jsonResponse({
-          success: true,
-          tenantId: cleanTenant,
-          planId,
-          checkoutUrl: session.url,
-          sessionId: session.id
-        }, 200, corsHeaders);
+      if (
+        (path === "/api/v1/billing/checkout" ||
+          path === "/api/v1/billing/create-checkout-session" ||
+          path === "/v1/billing/checkout" ||
+          path === "/v1/billing/create-checkout-session" ||
+          path === "/billing/checkout" ||
+          path === "/billing/create-checkout-session") &&
+        method === "POST"
+      ) {
+        return await handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthenticated);
       }
 
       if ((path === "/api/v1/sandbox/provision" || path === "/v1/sandbox/provision" || path === "/sandbox/provision") && method === "POST") {

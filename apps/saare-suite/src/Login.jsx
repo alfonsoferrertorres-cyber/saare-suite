@@ -14,6 +14,13 @@ const ROLE_OPTIONS = [
   { value: 'OPERATIONAL_AGENT_USER', label: 'AGENT (L0)' }
 ];
 
+const PLAN_OPTIONS = [
+  { value: 'SANDBOX_FREE', label: 'Acceso Inicial (2 Asientos · 1.000 veredictos/mes)' },
+  { value: 'STARTER_199', label: 'Starter (199 €/mes)' },
+  { value: 'PROFESSIONAL_649', label: 'Professional (649 €/mes)' },
+  { value: 'ENTERPRISE_1990', label: 'Enterprise (1.990 €/mes)' }
+];
+
 const setDualStorage = (key, value) => {
   if (!key) return;
   try {
@@ -47,11 +54,18 @@ const normalizeTenant = (value = '') =>
     .slice(0, 32);
 
 const normalizePlan = (plan) => {
-  if (plan === 'DISCOVER_FREE' || plan === 'sandbox') return 'SANDBOX_FREE';
-  if (plan === 'TRIAL_COMPLIANCE_7D' || plan === 'COMPLIANCE_249' || plan === 'starter') return 'STARTER_199';
-  if (plan === 'TRIAL_PRO_7D' || plan === 'professional') return 'PROFESSIONAL_649';
-  if (plan === 'ENTERPRISE_1500' || plan === 'enterprise') return 'ENTERPRISE_1990';
-  return plan || 'SANDBOX_FREE';
+  const raw = String(plan || '').trim().toUpperCase();
+  if (!raw || raw === 'DISCOVER_FREE' || raw === 'SANDBOX') return 'SANDBOX_FREE';
+  if (raw === 'TRIAL_COMPLIANCE_7D' || raw === 'COMPLIANCE_249' || raw === 'STARTER') {
+    return 'STARTER_199';
+  }
+  if (raw === 'TRIAL_PRO_7D' || raw === 'PROFESSIONAL' || raw === 'PRO') {
+    return 'PROFESSIONAL_649';
+  }
+  if (raw === 'ENTERPRISE_1500' || raw === 'ENTERPRISE') {
+    return 'ENTERPRISE_1990';
+  }
+  return PLAN_OPTIONS.some((p) => p.value === raw) ? raw : 'SANDBOX_FREE';
 };
 
 const getCleanBaseUrl = () => {
@@ -61,9 +75,19 @@ const getCleanBaseUrl = () => {
   return raw.replace(/\/api\/v1$/i, '').replace(/\/api$/i, '').replace(/\/v1$/i, '');
 };
 
+const isSafeCheckoutUrl = (url = '') => {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
 export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, onBack }) {
+  const normalizedInitialPlan = normalizePlan(initialPlan);
   const [authMode, setAuthMode] = useState(
-    initialPlan === 'SANDBOX_FREE' || initialPlan === 'DISCOVER_FREE' ? 'REGISTER' : 'LOGIN'
+    normalizedInitialPlan === 'SANDBOX_FREE' ? 'REGISTER' : 'LOGIN'
   );
   const [email, setEmail] = useState(() => getDualStorage('saare_user_email') || '');
   const [password, setPassword] = useState('');
@@ -71,7 +95,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     () => getDualStorage('saare_tenant_domain') || getDualStorage('saare_tenant') || ''
   );
   const [role, setRole] = useState(() => getDualStorage('saare_user_role') || 'CISO_ADMIN');
-  const [planType, setPlanType] = useState(() => normalizePlan(initialPlan));
+  const [planType, setPlanType] = useState(() => normalizedInitialPlan);
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -82,7 +106,50 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     setSuccessMsg('');
   };
 
-  const saveSessionAndProceed = (user, token) => {
+  const launchBillingCheckoutIfNeeded = async ({
+    selectedPlan,
+    token,
+    tenantName,
+    cleanEmail,
+    companyName
+  }) => {
+    const cleanPlan = normalizePlan(selectedPlan);
+    if (cleanPlan === 'SANDBOX_FREE') return false;
+
+    try {
+      const baseUrl = getCleanBaseUrl();
+      const headers = {
+        'Content-Type': 'application/json; charset=utf-8',
+        Accept: 'application/json',
+        ...(tenantName ? { 'x-saare-tenant': tenantName } : {})
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch(`${baseUrl}/api/v1/billing/checkout`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          email: cleanEmail || undefined,
+          companyName: companyName || tenantName || undefined,
+          tenantId: tenantName || undefined,
+          planId: cleanPlan
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      const checkoutUrl = data?.checkoutUrl || data?.url || '';
+      if (res.ok && isSafeCheckoutUrl(checkoutUrl)) {
+        window.location.href = checkoutUrl;
+        return true;
+      }
+    } catch {
+      // Si el checkout no está disponible, se continúa hacia la consola con el plan seleccionado
+    }
+    return false;
+  };
+
+  const saveSessionAndProceed = async (user, token, { skipPaidCheckout = false } = {}) => {
     const cleanToken = String(token || user?.apiKey || 'saare-master-session')
       .replace(/^Bearer\s+/i, '')
       .trim();
@@ -93,7 +160,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
       .trim()
       .toLowerCase();
     const assignedRole = String(user?.role || role || 'CISO_ADMIN').trim();
-    const assignedPlan = String(user?.plan || planType || 'SANDBOX_FREE').trim();
+    const assignedPlan = normalizePlan(user?.plan || planType || 'SANDBOX_FREE');
 
     setDualStorage('saare_token', cleanToken);
     setDualStorage('saare_auth_token', cleanToken);
@@ -124,6 +191,20 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
       // Ignorar restricciones de almacenamiento
     }
 
+    if (!skipPaidCheckout && assignedPlan !== 'SANDBOX_FREE') {
+      const redirectedToCheckout = await launchBillingCheckoutIfNeeded({
+        selectedPlan: assignedPlan,
+        token: cleanToken,
+        tenantName,
+        cleanEmail,
+        companyName: user?.company || company || tenantName
+      });
+      if (redirectedToCheckout) {
+        setLoading(false);
+        return;
+      }
+    }
+
     setLoading(false);
     if (typeof onLoginSuccess === 'function') {
       onLoginSuccess(sessionUser);
@@ -146,19 +227,21 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     const cleanEmail = email.trim().toLowerCase();
     const cleanPassword = password.trim();
     const targetTenant = normalizeTenant(company || getDualStorage('saare_tenant_domain') || 'TENANT_DEMO');
+    const selectedPlanClean = normalizePlan(planType);
 
     if (cleanPassword === MASTER_ACCESS_KEY) {
-      saveSessionAndProceed(
+      await saveSessionAndProceed(
         {
           email: cleanEmail || 'admin@saare.es',
           name: 'Master Operator',
           tenantId: targetTenant,
           tenantName: targetTenant,
           role: role || 'PLATFORM_ADMIN',
-          plan: planType || 'ENTERPRISE_1990',
+          plan: selectedPlanClean || 'ENTERPRISE_1990',
           apiKey: `saare-master-${targetTenant.toLowerCase()}`
         },
-        `saare-master-${targetTenant.toLowerCase()}`
+        `saare-master-${targetTenant.toLowerCase()}`,
+        { skipPaidCheckout: true }
       );
       return;
     }
@@ -182,17 +265,18 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
 
       if (res.ok && (data.success || data.token)) {
         const u = data.user || {};
-        saveSessionAndProceed(
+        await saveSessionAndProceed(
           {
             email: u.email || cleanEmail,
             name: u.name || 'Operador',
             tenantId: u.tenantId || u.tenantName || targetTenant,
             tenantName: u.tenantId || u.tenantName || targetTenant,
             role: u.role || role || 'CISO_ADMIN',
-            plan: u.plan || planType || 'PROFESSIONAL_649',
+            plan: u.plan || u.planId || selectedPlanClean,
             apiKey: u.apiKey || data.token
           },
-          data.token || u.apiKey
+          data.token || u.apiKey,
+          { skipPaidCheckout: Boolean(u.plan || u.planId) }
         );
       } else {
         setErrorMsg(
@@ -200,10 +284,10 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
             data.error ||
             'Credenciales inválidas o sesión no autorizada. Use la clave maestra si corresponde.'
         );
+        setLoading(false);
       }
     } catch {
       setErrorMsg('No se pudo conectar con el servicio de autenticación.');
-    } finally {
       setLoading(false);
     }
   };
@@ -216,19 +300,21 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     const cleanEmail = email.trim().toLowerCase();
     const cleanPassword = password.trim();
     const tenantName = normalizeTenant(company || cleanEmail.split('@')[0] || 'SANDBOX_TENANT');
+    const selectedPlanClean = normalizePlan(planType);
 
     if (cleanPassword === MASTER_ACCESS_KEY) {
-      saveSessionAndProceed(
+      await saveSessionAndProceed(
         {
           email: cleanEmail || 'admin@saare.es',
           name: tenantName,
           tenantId: tenantName,
           tenantName,
           role: role || 'PLATFORM_ADMIN',
-          plan: planType || 'SANDBOX_FREE',
+          plan: selectedPlanClean,
           apiKey: `saare-master-${tenantName.toLowerCase()}`
         },
-        `saare-master-${tenantName.toLowerCase()}`
+        `saare-master-${tenantName.toLowerCase()}`,
+        { skipPaidCheckout: true }
       );
       return;
     }
@@ -251,6 +337,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
           email: cleanEmail,
           companyName: tenantName,
           tenantId: tenantName,
+          planId: selectedPlanClean,
           name: cleanEmail.split('@')[0],
           password: cleanPassword
         })
@@ -259,24 +346,24 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
 
       if (res.ok && data.success) {
         const provisionedTenant = normalizeTenant(data.user?.tenantId || tenantName);
-        saveSessionAndProceed(
+        await saveSessionAndProceed(
           {
             email: cleanEmail,
             name: data.user?.name || provisionedTenant,
             tenantId: provisionedTenant,
             tenantName: provisionedTenant,
             role: data.user?.role || role || 'CISO_ADMIN',
-            plan: planType || 'SANDBOX_FREE',
+            plan: selectedPlanClean,
             apiKey: data.user?.apiKey || data.token
           },
           data.token
         );
       } else {
         setErrorMsg(data.message || data.error || 'No se pudo completar el alta.');
+        setLoading(false);
       }
     } catch {
       setErrorMsg('Error de red al procesar el registro.');
-    } finally {
       setLoading(false);
     }
   };
@@ -317,14 +404,16 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     clearMessages();
 
     if (otp.trim() === MASTER_ACCESS_KEY) {
-      saveSessionAndProceed(
+      await saveSessionAndProceed(
         {
           email: email.trim().toLowerCase() || 'admin@saare.es',
           name: 'Master Operator',
           tenantId: normalizeTenant(company || 'TENANT_DEMO'),
-          role: role || 'PLATFORM_ADMIN'
+          role: role || 'PLATFORM_ADMIN',
+          plan: normalizePlan(planType)
         },
-        'saare-master-otp'
+        'saare-master-otp',
+        { skipPaidCheckout: true }
       );
       return;
     }
@@ -342,21 +431,22 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
       const data = await res.json().catch(() => ({}));
 
       if (res.ok && (data.success || data.token)) {
-        saveSessionAndProceed(
+        await saveSessionAndProceed(
           data.user || {
             email: email.trim().toLowerCase(),
             name: 'Operador',
             tenantId: normalizeTenant(company || 'TENANT_DEMO'),
-            role: role || 'CISO_ADMIN'
+            role: role || 'CISO_ADMIN',
+            plan: normalizePlan(planType)
           },
           data.token
         );
       } else {
         setErrorMsg(data.message || data.error || 'Código inválido o expirado.');
+        setLoading(false);
       }
     } catch {
       setErrorMsg('Error al validar el código.');
-    } finally {
       setLoading(false);
     }
   };
@@ -493,6 +583,23 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
               </div>
             </div>
 
+            <div>
+              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                Plan de Referencia
+              </label>
+              <select
+                value={planType}
+                onChange={(e) => setPlanType(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 transition-colors"
+              >
+                {PLAN_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <button
               type="submit"
               disabled={loading}
@@ -506,7 +613,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
         {authMode === 'REGISTER' && (
           <form onSubmit={handleRegisterSubmit} className="space-y-4">
             <div className="bg-emerald-950/40 border border-emerald-500/40 p-2.5 rounded-xl text-[11px] text-emerald-400 font-bold text-center">
-              Alta Inmediata · 2 Asientos · Sin Tarjeta
+              Alta Inmediata · 2 Asientos · Sin Tarjeta en Plan Inicial
             </div>
 
             <div>
@@ -577,10 +684,11 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
                 onChange={(e) => setPlanType(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500 transition-colors"
               >
-                <option value="SANDBOX_FREE">Acceso Inicial (2 Asientos · 1.000 veredictos/mes)</option>
-                <option value="STARTER_199">Starter (199 €/mes)</option>
-                <option value="PROFESSIONAL_649">Professional (649 €/mes)</option>
-                <option value="ENTERPRISE_1990">Enterprise (1.990 €/mes)</option>
+                {PLAN_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
 

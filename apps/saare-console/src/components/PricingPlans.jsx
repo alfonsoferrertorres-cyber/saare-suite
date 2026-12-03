@@ -75,6 +75,15 @@ function resolveConsoleUrl() {
   return String(raw).trim().replace(/\/+$/, '');
 }
 
+function isSafeHttpsUrl(rawUrl = '') {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export const PricingPlans = () => {
   const [selectedPlan, setSelectedPlan] = useState(null);
   const [companyName, setCompanyName] = useState('');
@@ -90,22 +99,50 @@ export const PricingPlans = () => {
   const handleCheckoutSubmit = async (e) => {
     e.preventDefault();
     const cleanCompany = companyName.trim();
-    const cleanEmail = corporateEmail.trim();
+    const cleanEmail = corporateEmail.trim().toLowerCase();
     if (!cleanEmail || !cleanCompany || !selectedPlan) return;
 
     setIsRedirecting(true);
     setStatusMessage('');
 
-    const generatedTenantId =
+    const prefix =
       cleanCompany
         .toUpperCase()
         .replace(/[^A-Z0-9]/g, '_')
         .replace(/_+/g, '_')
         .replace(/^_+|_+$/g, '')
-        .substring(0, 24) || 'TENANT_ORG';
+        .substring(0, 18) || 'ORG';
+    const generatedTenantId = `TNT_${prefix}_${Date.now().toString(36).toUpperCase()}`;
 
     try {
-      if (selectedPlan.stripePaymentLink) {
+      const cpRoot = resolveControlPlaneRoot();
+      const consoleBase = resolveConsoleUrl();
+
+      if (selectedPlan.id === 'ENTERPRISE_CUSTOM') {
+        const evalRes = await fetch(`${cpRoot}/api/v1/evaluation`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-saare-tenant': generatedTenantId
+          },
+          body: JSON.stringify({
+            workEmail: cleanEmail,
+            company: cleanCompany,
+            tenantId: generatedTenantId,
+            interest: selectedPlan.id,
+            requirement: `Solicitud de despliegue dedicado (${selectedPlan.name})`
+          })
+        });
+        const evalData = await evalRes.json().catch(() => ({}));
+        setStatusMessage(
+          evalRes.ok
+            ? `Solicitud de despliegue dedicada registrada (Ref: ${evalData.requestId || generatedTenantId}). Nuestro equipo contactará con ${cleanEmail}.`
+            : 'No se pudo registrar la solicitud dedicada. Inténtalo de nuevo.'
+        );
+        return;
+      }
+
+      if (selectedPlan.stripePaymentLink && isSafeHttpsUrl(selectedPlan.stripePaymentLink)) {
         const url = new URL(selectedPlan.stripePaymentLink);
         url.searchParams.set('prefilled_email', cleanEmail);
         url.searchParams.set('client_reference_id', `${generatedTenantId}__${selectedPlan.id}`);
@@ -113,8 +150,7 @@ export const PricingPlans = () => {
         return;
       }
 
-      const cpRoot = resolveControlPlaneRoot();
-      const res = await fetch(`${cpRoot}/api/v1/billing/create-checkout-session`, {
+      const res = await fetch(`${cpRoot}/api/v1/billing/checkout`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -124,25 +160,30 @@ export const PricingPlans = () => {
           planId: selectedPlan.id,
           tenantId: generatedTenantId,
           companyName: cleanCompany,
-          email: cleanEmail
+          email: cleanEmail,
+          successUrl: `${consoleBase}/?checkout=success&tenant=${encodeURIComponent(generatedTenantId)}`,
+          cancelUrl: `${consoleBase}/?checkout=cancelled&tenant=${encodeURIComponent(generatedTenantId)}`
         })
       });
 
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (data.checkoutUrl) {
-          window.location.href = data.checkoutUrl;
-          return;
-        }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMessage(data?.message || 'No se pudo iniciar la sesión de contratación.');
+        return;
       }
 
-      const consoleBase = resolveConsoleUrl();
+      const resolvedTenant = data.tenantId || generatedTenantId;
+      if (data.checkoutUrl && isSafeHttpsUrl(data.checkoutUrl)) {
+        window.location.href = data.checkoutUrl;
+        return;
+      }
+
       setStatusMessage(
-        `Solicitud registrada para ${cleanCompany} (Tenant: ${generatedTenantId}). Redirigiendo a la consola...`
+        `Tenant ${resolvedTenant} preparado para ${cleanCompany}. Redirigiendo a la consola...`
       );
       setTimeout(() => {
-        window.location.href = `${consoleBase}/?tenant=${encodeURIComponent(generatedTenantId)}`;
-      }, 1800);
+        window.location.href = `${consoleBase}/?tenant=${encodeURIComponent(resolvedTenant)}&checkout=${data.simulated ? 'simulated' : 'pending'}`;
+      }, 1500);
     } catch {
       setStatusMessage('Error al conectar con la pasarela de aprovisionamiento. Inténtalo de nuevo.');
     } finally {
@@ -158,7 +199,7 @@ export const PricingPlans = () => {
             Licenciamiento Corporativo y Aprovisionamiento Inmediato
           </h2>
           <p className="mt-4 text-slate-400 text-lg">
-            Cada suscripción aprovisiona automáticamente tu Bóveda WORM aislada en Cloudflare D1 y habilita el emparejamiento en 1 clic con la extensión L7.
+            Cada suscripción aprovisiona tu espacio aislado en Cloudflare D1 y habilita el emparejamiento con la extensión L7.
           </p>
         </div>
 
@@ -231,7 +272,7 @@ export const PricingPlans = () => {
               </div>
 
               <p className="text-xs text-slate-400 mb-5">
-                Introduce los datos de tu organización para reservar tu identificador aislado en la Bóveda D1 antes de completar la suscripción.
+                Introduce los datos de tu organización para reservar tu identificador aislado antes de continuar.
               </p>
 
               <form onSubmit={handleCheckoutSubmit} className="space-y-4">
@@ -282,7 +323,7 @@ export const PricingPlans = () => {
                     disabled={isRedirecting}
                     className="w-2/3 py-2.5 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 text-xs font-extrabold uppercase tracking-wider cursor-pointer disabled:opacity-50"
                   >
-                    {isRedirecting ? 'Conectando...' : 'Continuar a Pasarela →'}
+                    {isRedirecting ? 'Conectando...' : 'Continuar →'}
                   </button>
                 </div>
               </form>

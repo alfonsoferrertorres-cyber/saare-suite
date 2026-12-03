@@ -1,5 +1,55 @@
+// saare-console/src/components/ActivationGate.jsx
 import React, { useState, useEffect, useRef } from 'react';
-import SAARE_CONFIG from '../config/saareState';
+import { SAARE_CONFIG } from '../config/saareState';
+import apiService, {
+  api,
+  sanitizeTenantCode,
+  isValidTenantCode
+} from '../services/apiService';
+
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
+
+const normalizeTenant = (value = '') =>
+  typeof sanitizeTenantCode === 'function'
+    ? sanitizeTenantCode(value)
+    : String(value || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '_')
+        .slice(0, 32);
+
+const persistActivationSession = ({ email, tenant, role }) => {
+  if (typeof window === 'undefined') return;
+  const entries = [
+    [LOGGED_OUT_FLAG_KEY, ''],
+    ['saare_agnostic_active', 'true'],
+    ['saare_user_email', email],
+    ['saare_tenant_domain', tenant],
+    ['saare_tenant', tenant],
+    ['saare_user_role', role]
+  ];
+
+  for (const [key, val] of entries) {
+    try {
+      if (val) {
+        window.sessionStorage?.setItem(key, val);
+        window.localStorage?.setItem(key, val);
+      } else {
+        window.sessionStorage?.removeItem(key);
+        window.localStorage?.removeItem(key);
+      }
+    } catch {
+      // Ignorar restricciones de almacenamiento en entornos aislados
+    }
+  }
+
+  if (typeof api?.setTenant === 'function') {
+    api.setTenant(tenant);
+  }
+  if (typeof apiService?.setTenant === 'function') {
+    apiService.setTenant(tenant);
+  }
+};
 
 export default function ActivationGate({
   onActivate,
@@ -9,9 +59,12 @@ export default function ActivationGate({
   initialRole = ''
 }) {
   const [email, setEmail] = useState(userEmail || '');
-  const [tenant, setTenant] = useState(initialTenant || '');
-  const [role, setRole] = useState(initialRole || 'READ_ONLY');
+  const [tenant, setTenant] = useState(
+    initialTenant && isValidTenantCode(initialTenant) ? normalizeTenant(initialTenant) : ''
+  );
+  const [role, setRole] = useState(initialRole || 'CISO_ADMIN');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const timerRef = useRef(null);
 
@@ -20,7 +73,9 @@ export default function ActivationGate({
   }, [userEmail]);
 
   useEffect(() => {
-    if (initialTenant) setTenant(initialTenant);
+    if (initialTenant && isValidTenantCode(initialTenant)) {
+      setTenant(normalizeTenant(initialTenant));
+    }
   }, [initialTenant]);
 
   useEffect(() => {
@@ -35,31 +90,45 @@ export default function ActivationGate({
 
   const handleActivation = (e) => {
     e.preventDefault();
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanTenant = tenant.trim().toUpperCase();
-    if (!acceptedTerms || !cleanEmail || !cleanTenant || loading) return;
+    if (loading) return;
 
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanTenant = isValidTenantCode(tenant) ? normalizeTenant(tenant) : '';
+
+    if (!cleanEmail || !cleanTenant) {
+      setErrorMsg('Indique un correo válido y un identificador de Tenant (mínimo 2 caracteres, sin @).');
+      return;
+    }
+
+    if (!acceptedTerms) {
+      setErrorMsg('Debe aceptar los términos operativos del tenant para continuar.');
+      return;
+    }
+
+    setErrorMsg('');
     setLoading(true);
 
     const agnosticCommandPayload = {
-      command: SAARE_CONFIG?.MODULE_5?.BOOTSTRAP_COMMAND,
-      witnessTag: SAARE_CONFIG?.MODULE_5?.WITNESS_TAG,
-      headers: SAARE_CONFIG?.ACTIVE_HEADERS,
+      ...(SAARE_CONFIG?.MODULE_5?.BOOTSTRAP_COMMAND
+        ? { command: SAARE_CONFIG.MODULE_5.BOOTSTRAP_COMMAND }
+        : {}),
+      ...(SAARE_CONFIG?.MODULE_5?.WITNESS_TAG
+        ? { witnessTag: SAARE_CONFIG.MODULE_5.WITNESS_TAG }
+        : {}),
+      ...(SAARE_CONFIG?.ACTIVE_HEADERS ? { headers: SAARE_CONFIG.ACTIVE_HEADERS } : {}),
       mode: 'AGNOSTIC_UNIVERSAL_LLM_ENFORCEMENT',
       operatorEmail: cleanEmail,
       tenantDomain: cleanTenant,
+      tenantId: cleanTenant,
       role,
       timestamp: new Date().toISOString()
     };
 
-    try {
-      sessionStorage.setItem('saare_agnostic_active', 'true');
-      sessionStorage.setItem('saare_user_email', cleanEmail);
-      sessionStorage.setItem('saare_tenant_domain', cleanTenant);
-      sessionStorage.setItem('saare_user_role', role);
-    } catch {
-      // Ignorar restricciones de almacenamiento en entornos aislados
-    }
+    persistActivationSession({
+      email: cleanEmail,
+      tenant: cleanTenant,
+      role
+    });
 
     timerRef.current = setTimeout(() => {
       setLoading(false);
@@ -67,11 +136,12 @@ export default function ActivationGate({
         onActivate({
           email: cleanEmail,
           tenantName: cleanTenant,
+          tenantId: cleanTenant,
           role,
           agnosticPayload: agnosticCommandPayload
         });
       }
-    }, 200);
+    }, 150);
   };
 
   const handleCancel = () => {
@@ -101,41 +171,72 @@ export default function ActivationGate({
           </p>
         </div>
 
+        {errorMsg && (
+          <div
+            role="alert"
+            className="p-3 bg-rose-950/60 border border-rose-800 text-rose-200 text-xs rounded-lg text-center font-mono"
+          >
+            {errorMsg}
+          </div>
+        )}
+
         <form onSubmit={handleActivation} className="space-y-4">
           <div>
-            <label className="block text-[11px] font-mono font-bold text-sky-400 uppercase mb-1">
+            <label
+              htmlFor="activation-email"
+              className="block text-[11px] font-mono font-bold text-sky-400 uppercase mb-1"
+            >
               CORREO CORPORATIVO / OPERADOR RESPONSABLE:
             </label>
             <input
+              id="activation-email"
               type="email"
               required
               placeholder="operador@organizacion.es"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (errorMsg) setErrorMsg('');
+              }}
               className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
             />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-mono font-bold text-sky-400 uppercase mb-1">
+              <label
+                htmlFor="activation-tenant"
+                className="block text-[11px] font-mono font-bold text-sky-400 uppercase mb-1"
+              >
                 IDENTIFICADOR DE TENANT / ORGANISMO:
               </label>
               <input
+                id="activation-tenant"
                 type="text"
                 required
                 placeholder="TENANT_ID"
                 value={tenant}
-                onChange={(e) => setTenant(e.target.value)}
+                onChange={(e) => {
+                  setTenant(e.target.value);
+                  if (errorMsg) setErrorMsg('');
+                }}
+                onBlur={() => {
+                  const cleaned = normalizeTenant(tenant);
+                  if (isValidTenantCode(cleaned)) setTenant(cleaned);
+                }}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono font-bold text-sky-400 uppercase mb-1">
+              <label
+                htmlFor="activation-role"
+                className="block text-[11px] font-mono font-bold text-sky-400 uppercase mb-1"
+              >
                 ROL DE OPERADOR:
               </label>
               <select
+                id="activation-role"
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs font-mono text-emerald-400 font-bold focus:outline-none focus:border-sky-500"
@@ -154,7 +255,10 @@ export default function ActivationGate({
               type="checkbox"
               id="terms"
               checked={acceptedTerms}
-              onChange={(e) => setAcceptedTerms(e.target.checked)}
+              onChange={(e) => {
+                setAcceptedTerms(e.target.checked);
+                if (errorMsg) setErrorMsg('');
+              }}
               className="mt-1 accent-emerald-500 cursor-pointer"
             />
             <label htmlFor="terms" className="text-[11px] text-slate-400 leading-snug cursor-pointer">

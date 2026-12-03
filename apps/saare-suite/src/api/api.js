@@ -5,7 +5,7 @@ const rawEnvUrl = typeof import.meta !== 'undefined' && import.meta.env
   : null;
 
 const cleanEnvUrl = rawEnvUrl
-  ? rawEnvUrl.replace(/\/api(\/v1)?\/?$/, '').replace(/\/$/, '')
+  ? String(rawEnvUrl).trim().replace(/\/+$/, '').replace(/\/api(\/v1)?$/i, '').replace(/\/$/, '')
   : null;
 
 const isLocal = typeof window !== 'undefined' && (
@@ -19,15 +19,38 @@ export const API_HOST = isLocal
 
 export const API_BASE_URL = `${API_HOST}/api/v1`;
 
+const getStoredValue = (key) => {
+  if (typeof window === 'undefined' || !key) return '';
+  try {
+    return window.sessionStorage?.getItem(key) || window.localStorage?.getItem(key) || '';
+  } catch {
+    return '';
+  }
+};
+
+export const normalizeTenantId = (value = '') =>
+  String(value || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .slice(0, 32);
+
 async function apiFetch(endpoint, options = {}) {
   const defaultHeaders = {
     'Content-Type': 'application/json; charset=utf-8',
     'Accept': 'application/json'
   };
 
-  const token = localStorage.getItem('saare_auth_token') || localStorage.getItem('saare_token');
+  const token = getStoredValue('saare_auth_token') || getStoredValue('saare_token');
   if (token) {
     defaultHeaders['Authorization'] = `Bearer ${token}`;
+  }
+
+  const storedTenant = normalizeTenantId(
+    getStoredValue('saare_tenant_domain') || getStoredValue('saare_tenant')
+  );
+  if (storedTenant) {
+    defaultHeaders['x-saare-tenant'] = storedTenant;
   }
 
   const formattedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
@@ -38,7 +61,7 @@ async function apiFetch(endpoint, options = {}) {
     method,
     headers: {
       ...defaultHeaders,
-      ...options.headers,
+      ...(options.headers || {}),
     },
   };
 
@@ -57,18 +80,57 @@ async function apiFetch(endpoint, options = {}) {
 }
 
 export const landingApi = {
-  login: (email, password) =>
-    apiFetch('/api/v1/auth/login', {
+  login: (email, password, tenantId = '') => {
+    const cleanTenant = normalizeTenantId(tenantId);
+    return apiFetch('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
-    }),
+      headers: cleanTenant ? { 'x-saare-tenant': cleanTenant } : {},
+      body: JSON.stringify({
+        email,
+        password,
+        ...(cleanTenant ? { tenantId: cleanTenant, tenant: cleanTenant } : {}),
+      }),
+    });
+  },
 
-  registerTrial: (email, company, planType) =>
-    apiFetch('/api/v1/trial', {
+  provisionSandbox: ({ email, companyName, tenantId, planId, name, password }) => {
+    const cleanTenant = normalizeTenantId(tenantId || companyName);
+    return apiFetch('/api/v1/sandbox/provision', {
       method: 'POST',
-      headers: { 'x-saare-tenant': (company || 'ORGANIZATION').toUpperCase() },
-      body: JSON.stringify({ email, company, planType }),
-    }),
+      headers: cleanTenant ? { 'x-saare-tenant': cleanTenant } : {},
+      body: JSON.stringify({
+        email,
+        companyName: cleanTenant,
+        tenantId: cleanTenant,
+        planId,
+        name,
+        password,
+      }),
+    });
+  },
+
+  createCheckoutSession: ({ email, companyName, tenantId, planId }) => {
+    const cleanTenant = normalizeTenantId(tenantId || companyName);
+    return apiFetch('/api/v1/billing/checkout', {
+      method: 'POST',
+      headers: cleanTenant ? { 'x-saare-tenant': cleanTenant } : {},
+      body: JSON.stringify({
+        email,
+        companyName: companyName || cleanTenant,
+        tenantId: cleanTenant,
+        planId,
+      }),
+    });
+  },
+
+  registerTrial: (email, company, planType) => {
+    const cleanTenant = normalizeTenantId(company || 'ORGANIZATION');
+    return apiFetch('/api/v1/trial', {
+      method: 'POST',
+      headers: { 'x-saare-tenant': cleanTenant },
+      body: JSON.stringify({ email, company: cleanTenant, planType }),
+    });
+  },
 
   submitEvaluation: (formData) =>
     apiFetch('/api/v1/evaluation', {

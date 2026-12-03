@@ -23,6 +23,8 @@ const EXTRA_KEYS = [
   'saare_session',
   'saare_session_user',
   'saare_consent_accepted',
+  'saare_linked_node_payload',
+  'saare_node_config',
   ROUTE_MODE_KEY
 ];
 
@@ -366,6 +368,23 @@ export const apiService = {
     writeStorageKeys(TOKEN_KEYS, '');
   },
 
+  setSession({ token, tenant, email, role } = {}) {
+    if (token !== undefined) {
+      this.setToken(token, { tenantId: tenant });
+    }
+    if (tenant !== undefined) {
+      this.setTenant(tenant);
+    }
+    if (email !== undefined) {
+      if (String(email || '').trim()) writeStorage(LOGGED_OUT_FLAG_KEY, '');
+      writeStorageKeys(USER_KEYS, String(email || '').trim().toLowerCase());
+    }
+    if (role !== undefined) {
+      if (String(role || '').trim()) writeStorage(LOGGED_OUT_FLAG_KEY, '');
+      writeStorageKeys(ROLE_KEYS, String(role || '').trim());
+    }
+  },
+
   async verifyToken(overrideToken = '', overrideTenant = '') {
     const cleanToken = sanitizeTokenValue(
       overrideToken !== undefined && overrideToken !== '' ? overrideToken : this.getToken()
@@ -392,7 +411,12 @@ export const apiService = {
           : { error: data?.message || data?.error || 'Token no verificado o sesión no autenticada.' })
       };
     } catch (e) {
-      return { valid: false, authenticated: false, status: 0, error: e?.message || 'Error verificando token.' };
+      return {
+        valid: false,
+        authenticated: false,
+        status: 0,
+        error: e?.message || 'Error verificando token.'
+      };
     }
   },
 
@@ -532,21 +556,31 @@ export const apiService = {
     writeStorageKeys(EXTRA_KEYS, '');
   },
 
-  async login(email, password, tenantId = '') {
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const cleanTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+  async login(emailOrPayload, passwordArg = '', tenantIdArg = '') {
+    const isObj = emailOrPayload && typeof emailOrPayload === 'object';
+    const rawEmail = isObj ? emailOrPayload.email : emailOrPayload;
+    const password = isObj ? emailOrPayload.password : passwordArg;
+    const rawTenant = isObj
+      ? emailOrPayload.tenantId ?? emailOrPayload.tenant ?? ''
+      : tenantIdArg;
+    const explicitRole = isObj ? String(emailOrPayload.role || '').trim() : '';
+
+    const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+    const cleanTenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
     const { cleanRoot } = getAuthContext();
 
     const res = await fetch(`${cleanRoot}/api/v1/auth/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(cleanTenant ? { 'x-saare-tenant': cleanTenant } : {})
+        ...(cleanTenant ? { 'x-saare-tenant': cleanTenant } : {}),
+        ...(explicitRole ? { 'x-saare-role': explicitRole } : {})
       },
       body: JSON.stringify({
         email: cleanEmail,
         password,
-        ...(cleanTenant ? { tenantId: cleanTenant, tenant: cleanTenant } : {})
+        ...(cleanTenant ? { tenantId: cleanTenant, tenant: cleanTenant } : {}),
+        ...(explicitRole ? { role: explicitRole } : {})
       })
     });
 
@@ -566,7 +600,7 @@ export const apiService = {
       : '';
     const resolvedEmail = String(data?.user?.email || cleanEmail).trim().toLowerCase();
     const preservedRole = isExplicitlyLoggedOut() ? '' : readStorage(ROLE_KEYS).trim();
-    const resolvedRole = String(data?.user?.role || preservedRole || '').trim();
+    const resolvedRole = String(data?.user?.role || explicitRole || preservedRole || '').trim();
 
     writeStorage(LOGGED_OUT_FLAG_KEY, '');
     if (token) writeStorageKeys(TOKEN_KEYS, token);
@@ -729,7 +763,7 @@ export const apiService = {
             const explicitTenant = sanitizeTenantCode(
               item?.tenant_id || item?.tenant || item?.raw?.tenant_id || item?.raw?.tenant || ''
             );
-            return explicitTenant === activeTenant;
+            return !explicitTenant || explicitTenant === activeTenant;
           })
           .map((item) => normalizeTraceRecord(item, activeTenant));
       }

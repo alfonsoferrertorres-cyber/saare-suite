@@ -30,6 +30,8 @@ const EXTRA_SESSION_KEYS = [
   'saare_session',
   'saare_session_user',
   'saare_consent_accepted',
+  'saare_linked_node_payload',
+  'saare_node_config',
   'SAARE_ROUTE_MODE'
 ];
 const USER_STORAGE_KEY = 'saare_user_email';
@@ -61,6 +63,12 @@ export function normalizeConsoleTenantId(id = '') {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '_')
     .slice(0, 32);
+}
+
+function isValidConsoleTenantId(id = '') {
+  const raw = toSafeText(id).trim();
+  if (!raw || raw.length < 2 || raw.includes('@')) return false;
+  return normalizeConsoleTenantId(raw).length >= 2;
 }
 
 function sanitizeTokenString(raw = '') {
@@ -106,6 +114,20 @@ function readParsedSessionStorage() {
   }
 }
 
+function patchStoredSessionObject(patch = {}) {
+  if (typeof window === 'undefined') return;
+  const current = readParsedSessionStorage();
+  if (!current || Object.keys(current).length === 0) return;
+  const next = { ...current, ...patch };
+  try {
+    const serialized = JSON.stringify(next);
+    window.localStorage?.setItem('saare_session', serialized);
+    window.sessionStorage?.setItem('saare_session', serialized);
+  } catch {
+    // Ignorar restricciones de almacenamiento del navegador
+  }
+}
+
 function writeStoredValue(keys = [], value = '') {
   if (typeof window === 'undefined') return;
   const clean = toSafeText(value).trim();
@@ -125,7 +147,7 @@ function writeStoredValue(keys = [], value = '') {
 }
 
 function syncApiTenant(tenant = '') {
-  const clean = normalizeConsoleTenantId(tenant);
+  const clean = isValidConsoleTenantId(tenant) ? normalizeConsoleTenantId(tenant) : '';
   if (typeof apiService?.setTenant === 'function') {
     apiService.setTenant(clean);
   } else if (typeof apiService?.setActiveTenant === 'function') {
@@ -176,9 +198,11 @@ function readInitialSession() {
 
   const hasSessionToken = Boolean(rawToken);
   const currentUser = hasSessionToken ? apiService?.getCurrentUser?.() || {} : {};
-  const finalTenant = normalizeConsoleTenantId(
-    rawTenant || (hasSessionToken ? currentUser.tenantId : '') || ''
-  );
+  const candidateTenant =
+    rawTenant || (hasSessionToken ? currentUser.tenantId : '') || '';
+  const finalTenant = isValidConsoleTenantId(candidateTenant)
+    ? normalizeConsoleTenantId(candidateTenant)
+    : '';
   const finalUser = toSafeText(rawEmail || (hasSessionToken ? currentUser.email : ''))
     .trim()
     .toLowerCase();
@@ -206,7 +230,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   const explicitLogout = useMemo(() => isExplicitLogoutFlagSet(), []);
   const startTenant = explicitLogout
     ? ''
-    : normalizeConsoleTenantId(initialTenant || initialSession.tenantId || '');
+    : isValidConsoleTenantId(initialTenant)
+      ? normalizeConsoleTenantId(initialTenant)
+      : initialSession.tenantId || '';
 
   const [tenantId, setTenantId] = useState(() => {
     syncApiTenant(startTenant);
@@ -256,13 +282,16 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
 
   useEffect(() => {
     if (isExplicitLogoutFlagSet()) return;
-    const normalizedPropTenant = normalizeConsoleTenantId(initialTenant || '');
-    if (normalizedPropTenant && normalizedPropTenant !== activeTenantRef.current) {
-      nodeRequestSeqRef.current += 1;
-      activeTenantRef.current = normalizedPropTenant;
-      setTenantId(normalizedPropTenant);
-      writeStoredValue(TENANT_STORAGE_KEYS, normalizedPropTenant);
-      syncApiTenant(normalizedPropTenant);
+    if (isValidConsoleTenantId(initialTenant)) {
+      const normalizedPropTenant = normalizeConsoleTenantId(initialTenant);
+      if (normalizedPropTenant !== activeTenantRef.current) {
+        nodeRequestSeqRef.current += 1;
+        activeTenantRef.current = normalizedPropTenant;
+        setTenantId(normalizedPropTenant);
+        writeStoredValue(TENANT_STORAGE_KEYS, normalizedPropTenant);
+        patchStoredSessionObject({ tenantId: normalizedPropTenant, tenant: normalizedPropTenant });
+        syncApiTenant(normalizedPropTenant);
+      }
     }
   }, [initialTenant]);
 
@@ -272,6 +301,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       const norm = normalizeRole(toSafeText(initialRole));
       setRoleState(norm);
       writeStoredValue([ROLE_STORAGE_KEY], norm);
+      patchStoredSessionObject({ role: norm });
     }
   }, [initialRole]);
 
@@ -296,16 +326,18 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       writeStoredValue([LOGGED_OUT_FLAG_KEY], '');
     }
     writeStoredValue([USER_STORAGE_KEY], clean);
+    patchStoredSessionObject({ email: clean });
   }, []);
 
   const setRole = useCallback((nextRole = '') => {
     const raw = toSafeText(nextRole).trim();
-    const normalized = normalizeRole(raw);
+    const normalized = raw ? normalizeRole(raw) : ROLES.READ_ONLY;
     setRoleState(normalized);
     if (raw) {
       writeStoredValue([LOGGED_OUT_FLAG_KEY], '');
     }
     writeStoredValue([ROLE_STORAGE_KEY], raw ? normalized : '');
+    patchStoredSessionObject({ role: raw ? normalized : '' });
   }, []);
 
   const pushActivity = useCallback((entry = {}) => {
@@ -326,7 +358,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   }, []);
 
   const requestEvidenceTraces = useCallback((targetTenant = '') => {
-    const resolved = normalizeConsoleTenantId(targetTenant || activeTenantRef.current || '');
+    const resolved = isValidConsoleTenantId(targetTenant || activeTenantRef.current || '')
+      ? normalizeConsoleTenantId(targetTenant || activeTenantRef.current || '')
+      : '';
     if (!resolved) return;
     dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: resolved });
   }, []);
@@ -338,7 +372,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       if (!detail || detail.source !== 'SAARE_L7_EXTENSION') return;
 
       if (detail.type === 'SAARE_BRIDGE_READY') {
-        const current = normalizeConsoleTenantId(activeTenantRef.current || '');
+        const current = isValidConsoleTenantId(activeTenantRef.current || '')
+          ? normalizeConsoleTenantId(activeTenantRef.current || '')
+          : '';
         if (current) {
           dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: current });
         }
@@ -347,18 +383,22 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
 
       if (detail.type === 'SAARE_EVIDENCE_TRACES_STATE') {
         const msgTenant = normalizeConsoleTenantId(detail.tenantId || '');
-        const current = normalizeConsoleTenantId(activeTenantRef.current || '');
-        if (current && msgTenant && msgTenant !== current) return;
+        const current = isValidConsoleTenantId(activeTenantRef.current || '')
+          ? normalizeConsoleTenantId(activeTenantRef.current || '')
+          : '';
+        if (!current) {
+          setBridgeEvidenceTraces([]);
+          return;
+        }
+        if (msgTenant && msgTenant !== current) return;
 
         const list = Array.isArray(detail.traces) ? detail.traces : [];
-        const scoped = current
-          ? list.filter((item) => {
-              const itemTenant = normalizeConsoleTenantId(
-                item?.tenant_id || item?.tenantId || item?.tenant || ''
-              );
-              return !itemTenant || itemTenant === current;
-            })
-          : list;
+        const scoped = list.filter((item) => {
+          const itemTenant = normalizeConsoleTenantId(
+            item?.tenant_id || item?.tenantId || item?.tenant || ''
+          );
+          return !itemTenant || itemTenant === current;
+        });
 
         setBridgeEvidenceTraces(scoped.slice(0, 200));
       }
@@ -376,7 +416,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
             }.`
           });
         }
-        const current = normalizeConsoleTenantId(activeTenantRef.current || '');
+        const current = isValidConsoleTenantId(activeTenantRef.current || '')
+          ? normalizeConsoleTenantId(activeTenantRef.current || '')
+          : '';
         if (current) {
           dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: current });
         }
@@ -438,7 +480,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   const applySession = useCallback(
     (session = {}) => {
       const cleanToken = sanitizeTokenString(session.token || '');
-      const cleanTenant = normalizeConsoleTenantId(session.tenantId || session.tenantName || '');
+      const cleanTenant = isValidConsoleTenantId(session.tenantId || session.tenantName || '')
+        ? normalizeConsoleTenantId(session.tenantId || session.tenantName || '')
+        : '';
       const cleanEmail = toSafeText(session.email).trim().toLowerCase();
       const normRole = session.role ? normalizeRole(toSafeText(session.role)) : ROLES.TENANT_ADMIN;
 
@@ -512,7 +556,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
 
   const selectTenant = useCallback(
     (nextTenantId) => {
-      const clean = normalizeConsoleTenantId(nextTenantId);
+      const clean = isValidConsoleTenantId(nextTenantId)
+        ? normalizeConsoleTenantId(nextTenantId)
+        : '';
       if (clean) {
         writeStoredValue([LOGGED_OUT_FLAG_KEY], '');
       }
@@ -531,6 +577,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       syncApiTenant(clean);
       setTenantId(clean);
       writeStoredValue(TENANT_STORAGE_KEYS, clean);
+      patchStoredSessionObject({ tenantId: clean, tenant: clean });
       setBridgeEvidenceTraces([]);
 
       const storedExplicitRole = readStoredValue([ROLE_STORAGE_KEY]);
@@ -598,7 +645,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   );
 
   const refreshNodeStatus = useCallback(async () => {
-    const reqTenant = normalizeConsoleTenantId(activeTenantRef.current || tenantId || '');
+    const reqTenant = isValidConsoleTenantId(activeTenantRef.current || tenantId || '')
+      ? normalizeConsoleTenantId(activeTenantRef.current || tenantId || '')
+      : '';
     const seq = ++nodeRequestSeqRef.current;
     const hasToken = syncSessionTokenState();
     syncApiTenant(reqTenant);

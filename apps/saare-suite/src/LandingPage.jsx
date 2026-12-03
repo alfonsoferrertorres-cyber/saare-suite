@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import PricingSection from './components/PricingSection';
 import { API_HOST } from './api/api';
+import { normalizePlanId } from './App';
 
 const NAV_ITEMS = [
   { label: 'Arquitectura', href: '#motor' },
@@ -89,14 +90,26 @@ export default function LandingPage({ onNavigateToLogin, onSelectPlan, onNavigat
   };
 
   const handleAction = (plan = 'SANDBOX_FREE') => {
+    if (plan === 'LOGIN') {
+      if (typeof onSelectPlan === 'function') {
+        onSelectPlan('LOGIN');
+      } else if (typeof onNavigateToLogin === 'function') {
+        onNavigateToLogin('LOGIN');
+      } else {
+        window.location.href = 'https://console.saare.es/';
+      }
+      return;
+    }
+
+    const normalizedPlan = normalizePlanId(plan);
     if (typeof onSelectPlan === 'function') {
-      onSelectPlan(plan);
+      onSelectPlan(normalizedPlan);
     } else if (typeof onNavigateToLogin === 'function') {
-      onNavigateToLogin(plan);
-    } else if (plan === 'SANDBOX_FREE') {
+      onNavigateToLogin(normalizedPlan);
+    } else if (normalizedPlan === 'SANDBOX_FREE') {
       window.location.href = 'https://console.saare.es/?mode=sandbox&plan=SANDBOX_FREE&source=saare_suite';
     } else {
-      window.location.href = 'https://console.saare.es/';
+      window.location.href = `https://console.saare.es/?plan=${encodeURIComponent(normalizedPlan)}&source=saare_suite`;
     }
   };
 
