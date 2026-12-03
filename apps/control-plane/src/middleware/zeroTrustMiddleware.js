@@ -34,6 +34,16 @@ export class ZeroTrustMiddleware {
     return clean;
   }
 
+  async _fetchWithTimeout(url, timeoutMs = 4000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async getPublicKeys() {
     if (!this.certsUrl) return [];
 
@@ -43,7 +53,7 @@ export class ZeroTrustMiddleware {
       return cached.keys;
     }
 
-    const res = await fetch(this.certsUrl);
+    const res = await this._fetchWithTimeout(this.certsUrl, 4000);
     if (!res.ok) {
       throw new Error(`No se pudieron obtener las claves públicas JWKS de ${this.certsUrl} (HTTP ${res.status})`);
     }

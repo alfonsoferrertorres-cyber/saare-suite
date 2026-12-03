@@ -52,6 +52,8 @@ const MERKLE_BATCH_MAX_PER_RUN = 500;
 const MERKLE_TIME_THRESHOLD_MS = 6 * 60 * 60 * 1000;
 
 const DNI_NIE_PATTERN = /\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi;
+const IBAN_PATTERN = /\b[A-Z]{2}\d{2}(?:[\s-]?\d{4}){2,7}[\s-]?\d{1,4}\b/gi;
+const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi;
 const SPANISH_ID_LETTERS = "TRWAGMYFPDXBNJZSQVHLCKE";
 const MAX_PDF_BYTES = 8 * 1024 * 1024;
 const MAX_EXTRACTED_PDF_CHARS = 60000;
@@ -199,7 +201,7 @@ const ISO_42001_PRESET_RULES = [
   {
     id: "ISO42001-DLP-IBAN",
     name: "[ISO 42001 / DORA] Bloqueo IBAN (DENY)",
-    pattern: "\\b[A-Z]{2}\\d{2}[\\s]?\\d{4}[\\s]?\\d{4}[\\s]?\\d{2}[\\s]?\\d{2}[\\s]?\\d{10}\\b",
+    pattern: "\\b[A-Z]{2}\\d{2}(?:[\\s-]?\\d{4}){2,7}[\\s-]?\\d{1,4}\\b",
     action: "BLOCK",
     priority: 20,
     enabled: 1,
@@ -350,6 +352,7 @@ function isSafeRegexPattern(pattern = "") {
   if (/\([^)]*(\+|\*|\{\d+,?\d*\})[^)]*\)\s*(\+|\*|\{\d+,?\d*\})/.test(trimmed)) return false;
   if (/\([^)]*\|[^)]*(\+|\*|\{\d+,?\d*\})/.test(trimmed)) return false;
   if (/\(\?[=!<]/.test(trimmed)) return false;
+  if (/\\[1-9]|\\k<[^>]+>/.test(trimmed)) return false;
   try {
     new RegExp(trimmed, "i");
     return true;
@@ -711,9 +714,9 @@ function extractPayloadFeatureVector(text = "", rulesTriggered = [], hasMediaAtt
   const upperRatio = len > 0 ? ((str.match(/[A-ZÁÉÍÓÚÜÑ]/g) || []).length / len) : 0;
   const symbolRatio = len > 0 ? ((str.match(/[^a-zA-Z0-9\s]/g) || []).length / len) : 0;
   const quasiIdCount =
-    (str.match(/\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi) || []).length +
-    (str.match(/\b[A-Z]{2}\d{2}[\s-]?(?:\d{4}[\s-]?){4}\d{2,4}\b/gi) || []).length +
-    (str.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi) || []).length +
+    (str.match(new RegExp(DNI_NIE_PATTERN.source, "gi")) || []).length +
+    (str.match(new RegExp(IBAN_PATTERN.source, "gi")) || []).length +
+    (str.match(new RegExp(EMAIL_PATTERN.source, "gi")) || []).length +
     (str.match(/\b(?:\+34[\s-]?)?[6789]\d{8}\b/g) || []).length;
 
   return [
@@ -768,21 +771,21 @@ function sanitizePiiAndCustomRules(inputText = "", customRules = [], rulesEnable
     return { sanitizedText: out, extraRules };
   }
 
-  const dniNieRegex = /\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi;
+  const dniNieRegex = new RegExp(DNI_NIE_PATTERN.source, "gi");
   if (dniNieRegex.test(out)) {
     dniNieRegex.lastIndex = 0;
     out = out.replace(dniNieRegex, "[DNI_NIE_SANITIZADO]");
     extraRules.push("DLP_ES_DNI_NIE");
   }
 
-  const ibanRegex = /\b[A-Z]{2}\d{2}[\s]?\d{4}[\s]?\d{4}[\s]?\d{2}[\s]?\d{2}[\s]?\d{10}\b/gi;
+  const ibanRegex = new RegExp(IBAN_PATTERN.source, "gi");
   if (ibanRegex.test(out)) {
     ibanRegex.lastIndex = 0;
     out = out.replace(ibanRegex, "[IBAN_SANITIZADO]");
     extraRules.push("DLP_IBAN");
   }
 
-  const emailRegex = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi;
+  const emailRegex = new RegExp(EMAIL_PATTERN.source, "gi");
   if (emailRegex.test(out)) {
     emailRegex.lastIndex = 0;
     out = out.replace(emailRegex, "[EMAIL_SANITIZADO]");
@@ -2240,7 +2243,7 @@ async function handleChatCompletions({
   if (reqContentType.includes("multipart/form-data")) {
     const formData = await request.formData();
     const file = formData.get("file") || formData.get("image") || formData.get("attachment") || formData.get("photo");
-    const textPrompt = formData.get("prompt") || formData.get("message") || formData.get("text") || "";
+    const textPrompt = String(formData.get("prompt") || formData.get("message") || formData.get("text") || "");
 
     if (file) {
       hasMediaAttachment = true;
@@ -2291,7 +2294,7 @@ async function handleChatCompletions({
     };
   } else {
     payloadBody = await request.json().catch(() => ({}));
-    rawPrompt = payloadBody.prompt || "";
+    rawPrompt = typeof payloadBody.prompt === "string" ? payloadBody.prompt : "";
 
     const attachedText = String(payloadBody.attachment_content || payloadBody.extractedPdfText || "").trim();
     const attachedName = String(payloadBody.attachment_name || payloadBody.fileName || "").trim();

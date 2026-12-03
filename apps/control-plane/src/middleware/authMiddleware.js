@@ -10,6 +10,8 @@ function normalizeTenantKey(rawTenant) {
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
     .slice(0, 32);
 }
 
@@ -62,6 +64,10 @@ export class AuthMiddleware {
     return secret;
   }
 
+  _resolveKv(runtimeEnv) {
+    return runtimeEnv?.SAARE_VAULT_KV || runtimeEnv?.SAARE_KV_VAULT || null;
+  }
+
   async signToken(payload, expiresInSeconds = 86400) {
     const secret = this._resolveSecret(this.env);
     const header = { alg: "HS256", typ: "JWT" };
@@ -109,9 +115,10 @@ export class AuthMiddleware {
     const runtimeEnv = envOverride || this.env;
 
     if (cleanToken.startsWith("sk_saare_")) {
-      const kv = runtimeEnv?.SAARE_KV_VAULT || runtimeEnv?.SAARE_VAULT_KV || null;
+      const kv = this._resolveKv(runtimeEnv);
       let resolvedTenant = "";
-      let resolvedProfile = null;
+      let resolvedBrowserProfile = null;
+      let resolvedClientProfile = null;
       let resolvedPlan = "SANDBOX_FREE";
       const resolvedRole = "TENANT_ADMIN";
       let resolvedStatus = "ACTIVE";
@@ -124,7 +131,8 @@ export class AuthMiddleware {
           }
           const mappedProfile = await kv.get(`token_profile:${cleanToken}`);
           if (mappedProfile) {
-            resolvedProfile = mappedProfile;
+            resolvedBrowserProfile = mappedProfile;
+            resolvedClientProfile = mappedProfile;
           }
           if (resolvedTenant) {
             const meta = await kv.get(`tenant_meta:${resolvedTenant}`, "json");
@@ -166,8 +174,8 @@ export class AuthMiddleware {
         sub: `apikey:${resolvedTenant}`,
         email: "",
         tenantId: resolvedTenant,
-        browserProfile: resolvedProfile,
-        clientProfile: resolvedProfile,
+        browserProfile: resolvedBrowserProfile,
+        clientProfile: resolvedClientProfile,
         role: resolvedRole,
         planId: resolvedPlan,
         isApiKey: true,
@@ -235,8 +243,17 @@ export class AuthMiddleware {
       throw new Error("[AUTH_ERROR] Payload JWT inválido");
     }
 
-    if (typeof payload.exp === "number" && Date.now() / 1000 >= payload.exp + 5) {
+    const nowSec = Date.now() / 1000;
+    if (typeof payload.nbf === "number" && nowSec < payload.nbf - 5) {
+      throw new Error("[AUTH_ERROR] Token JWT aún no válido");
+    }
+
+    if (typeof payload.exp === "number" && nowSec >= payload.exp + 5) {
       throw new Error("[AUTH_ERROR] Token JWT expirado");
+    }
+
+    if (payload.iss && payload.iss !== "saare-control-plane") {
+      throw new Error("[AUTH_ERROR] Emisor JWT no autorizado");
     }
 
     const userGroups = Array.isArray(payload.groups) ? payload.groups : [];
