@@ -226,6 +226,13 @@ function Rotate-Ed25519KeyPairInCloudflare {
         & openssl pkey -in $tempPriv -pubout -out $tempPub
         Assert-LastExitCode -FailureMessage "Fallo al derivar clave publica Ed25519 con OpenSSL"
 
+        $derivedPub = ((& openssl pkey -in $tempPriv -pubout 2>$null) -join "`n") -replace "`r`n", "`n"
+        $writtenPub = ((Get-Content -Path $tempPub -Raw) -replace "`r`n", "`n")
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($derivedPub) -or ($derivedPub.Trim() -ne $writtenPub.Trim())) {
+            throw "La clave publica derivada de la clave privada no coincide con la clave publica generada."
+        }
+        Write-Host " -> [OK] Correspondencia local del par Ed25519 verificada con OpenSSL." -ForegroundColor Green
+
         $privB64 = Convert-PemToLfBase64 -PemPath $tempPriv
         $pubB64  = Convert-PemToLfBase64 -PemPath $tempPub
 
@@ -235,7 +242,7 @@ function Rotate-Ed25519KeyPairInCloudflare {
         $pubB64 | pnpm exec wrangler secret put ED25519_PUBLIC_KEY --env production
         Assert-LastExitCode -FailureMessage "Fallo al actualizar secreto ED25519_PUBLIC_KEY en production"
 
-        $pubContentLf = ((Get-Content -Path $tempPub -Raw) -replace "`r`n", "`n").TrimEnd("`r", "`n") + "`n"
+        $pubContentLf = ($writtenPub).TrimEnd("`r", "`n") + "`n"
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         $resolvedOut = if ([System.IO.Path]::IsPathRooted($PublicKeyOut)) {
             $PublicKeyOut
@@ -686,6 +693,66 @@ try {
     }
 
     $testFailureCount = 0
+
+    $sealPath = Join-Path $workspaceRoot "ROOT_MANIFEST_SEAL.json"
+    if (Test-Path $sealPath) {
+        try {
+            $sealObj = Get-Content -Raw -Encoding utf8 $sealPath | ConvertFrom-Json
+            $sealFileHash = (Get-FileHash -Path $sealPath -Algorithm SHA256).Hash.ToLower()
+            $expectedRootHash = "195cd0b59b7fb67b5d17d27e588def368ded68c15f54f2c891b049c7e0fbb019"
+            if ($sealObj.huella_raiz_canonica_sha256 -eq $expectedRootHash) {
+                Write-Host " -> [OK] Sello ROOT_MANIFEST_SEAL.json validado (Expediente: $($sealObj.identificador_maestro), SHA256: $sealFileHash)." -ForegroundColor Green
+            } else {
+                Write-Host " -> [FALLO] Huella canonica en ROOT_MANIFEST_SEAL.json no coincide con la esperada." -ForegroundColor Red
+                $testFailureCount++
+            }
+        } catch {
+            Write-Host " -> [FALLO] Error leyendo o parseando ROOT_MANIFEST_SEAL.json: $($_.Exception.Message)" -ForegroundColor Red
+            $testFailureCount++
+        }
+    } else {
+        Write-Host " -> [INFO] ROOT_MANIFEST_SEAL.json no presente en el workspace; se omite comprobacion de sello." -ForegroundColor DarkGray
+    }
+
+    $hashesPath = Join-Path $workspaceRoot "hashes.sha256"
+    if (Test-Path $hashesPath) {
+        try {
+            $hashLines = Get-Content -Path $hashesPath | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+            $checkedCount = 0
+            $mismatchCount = 0
+            foreach ($line in $hashLines) {
+                if ($line -match "^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$") {
+                    $expectedHex = $matches[1].ToLowerInvariant()
+                    $relTarget = $matches[2].Trim()
+                    $fullTarget = if ([System.IO.Path]::IsPathRooted($relTarget)) {
+                        $relTarget
+                    } else {
+                        Join-Path $workspaceRoot $relTarget
+                    }
+                    if (Test-Path $fullTarget -PathType Leaf) {
+                        $checkedCount++
+                        $actualHex = (Get-FileHash -Path $fullTarget -Algorithm SHA256).Hash.ToLowerInvariant()
+                        if ($actualHex -ne $expectedHex) {
+                            $mismatchCount++
+                            Write-Host " -> [FALLO] Hash SHA-256 no coincide para '$relTarget' (esperado: $expectedHex, actual: $actualHex)." -ForegroundColor Red
+                        }
+                    }
+                }
+            }
+            if ($mismatchCount -gt 0) {
+                $testFailureCount++
+            } elseif ($checkedCount -gt 0) {
+                Write-Host " -> [OK] Integridad de hashes.sha256 verificada ($checkedCount archivo(s) comprobado(s))." -ForegroundColor Green
+            } else {
+                Write-Host " -> [INFO] hashes.sha256 presente sin archivos locales coincidentes para comprobar." -ForegroundColor DarkGray
+            }
+        } catch {
+            Write-Host " -> [FALLO] Error verificando hashes.sha256: $($_.Exception.Message)" -ForegroundColor Red
+            $testFailureCount++
+        }
+    } else {
+        Write-Host " -> [INFO] hashes.sha256 no presente en el workspace; se omite comprobacion de hashes." -ForegroundColor DarkGray
+    }
 
     $apiEndpoints = @(
         "https://api.saare.es/health",

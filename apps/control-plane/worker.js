@@ -42,7 +42,7 @@ let d1SchemaReady = false;
 let d1InitPromise = null;
 
 const EMPIRICAL_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
-const EMPIRICAL_ROOT_HASH_PREFIX = "9a364b25d96058d4f618f3d967836872";
+const EMPIRICAL_ROOT_HASH_PREFIX = "195cd0b59b7fb67b5d17d27e588def368ded68c15f54f2c891b049c7e0fbb019";
 const GENESIS_TRACE_HASH = "GENESIS_0000000000000000000000000000000000000000000000000000000000000000";
 const MAHALANOBIS_K_MIN = 5;
 const MAHALANOBIS_DELTA_THRESHOLD = 0.0001;
@@ -100,6 +100,18 @@ function maskCommandToPublicAlias(rawOrAlias = "") {
   return INTERNAL_CODE_TO_PUBLIC_ALIAS[upper] || upper;
 }
 
+function resolveSafeCreativeRecord(env = {}) {
+  const raw = env?.SAFE_CREATIVE_RECORD || env?.SAFE_CREATIVE_ID || env?.SAFE_CREATIVE_CODE || "";
+  const cleaned = String(raw || "").trim();
+  return cleaned || null;
+}
+
+function resolveAesiaEntryReference(env = {}) {
+  const raw = env?.AESIA_ENTRY_REFERENCE || env?.AESIA_RECORD_REF || "";
+  const cleaned = String(raw || "").trim();
+  return cleaned || null;
+}
+
 function buildTenantLlmReviewPrompt(tenant, protocolCommandsMap = {}, dossierRef = "") {
   const activeAliases = Object.entries(protocolCommandsMap || {})
     .filter(([, enabled]) => enabled !== false)
@@ -108,6 +120,8 @@ function buildTenantLlmReviewPrompt(tenant, protocolCommandsMap = {}, dossierRef
   if (activeAliases.length === 0) return "";
 
   const rulesByAlias = {
+    "POL-INIT-00": "Aplica la inicialización ex-ante del tenant y verifica la existencia de controles previos antes de emitir conclusiones.",
+    "CTL-HALT-99": "Señala de inmediato cualquier condición crítica o de seguridad que requiera detención preventiva o escalado.",
     "POL-VERD-01": "Distingue hechos verificables, inferencias y puntos sin respaldo o con riesgo de inexactitud.",
     "POL-LEGAL-02": "Evalúa encuadre normativo, alcance, vigencia y necesidad de validación humana especializada.",
     "POL-FOR-03": "Detalla secuencia de hechos, trazabilidad y posibles inconsistencias.",
@@ -142,7 +156,9 @@ function appendFixedTenantWitness({
   policyAliases = [],
   evidenceId = "",
   integrityHash = "",
-  dossierRef = ""
+  dossierRef = "",
+  safeCreativeRecord = null,
+  aesiaEntryReference = null
 }) {
   const base = String(content || "").trim();
   const safeAliases = (Array.isArray(policyAliases) ? policyAliases : [])
@@ -154,6 +170,8 @@ function appendFixedTenantWitness({
     "[TESTIGO DE CUSTODIA Y TRAZABILIDAD DE TENANT]",
     `Tenant: ${tenant}`,
     dossierRef ? `Expediente: ${dossierRef}` : null,
+    safeCreativeRecord ? `Safe Creative: ${safeCreativeRecord}` : null,
+    aesiaEntryReference ? `Referencia AESIA: ${aesiaEntryReference}` : null,
     `Políticas: ${protoLabel}`,
     `Evidencia: ${evidenceId || "N/A"} · Hash: ${integrityHash || "N/A"}`,
     "Control HITL: Propuesta asistida por IA; verificación en fuente oficial y validación final a cargo del responsable del tenant."
@@ -175,7 +193,8 @@ const SAARE_V8_SGP1_RULES = Object.freeze({
   legalFramework: [
     "Directiva (UE) 2016/943",
     "Ley 1/2019 de Secretos Empresariales (Art. 1.1.c)",
-    "RGPD Art. 9",
+    "RGPD (Arts. 5, 9 y 25)",
+    "EU AI Act (Arts. 12, 15 y 27)",
     "Arts. 281 y 326 LEC"
   ],
   planes: {
@@ -234,10 +253,11 @@ const ISO_27037_DEFAULT_MANIFEST = {
   branchingPolicy: "LOCAL_SQLITE_VS_CLOUD_GATEWAY_UNIFIED_ATTESTATION",
   empiricalReference: {
     expediente: EMPIRICAL_EXPEDIENTE_REF,
-    rootHashPrefix: EMPIRICAL_ROOT_HASH_PREFIX,
+    rootHashCanonical: EMPIRICAL_ROOT_HASH_PREFIX,
+    rootHashPrefix: EMPIRICAL_ROOT_HASH_PREFIX.slice(0, 32),
     canonicalization: "RFC 8785 (JCS)",
     mahalanobisKMin: MAHALANOBIS_K_MIN,
-    metrologyLab: "ISO/IEC 17025 (N=10000)",
+    metrologyLab: "UNE-EN ISO/IEC 17025 (N=10000)",
     p50LatencyMs: 0.017637,
     p95LatencyMs: 0.032600,
     p99LatencyMs: 0.058800,
@@ -350,7 +370,7 @@ function isSafeRegexPattern(pattern = "") {
   if (!trimmed || trimmed.length > 160) return false;
   if (/(\+|\*|\{\d+,?\d*\})\s*(\+|\*|\{\d+,?\d*\})/.test(trimmed)) return false;
   if (/\([^)]*(\+|\*|\{\d+,?\d*\})[^)]*\)\s*(\+|\*|\{\d+,?\d*\})/.test(trimmed)) return false;
-  if (/\([^)]*\|[^)]*(\+|\*|\{\d+,?\d*\})/.test(trimmed)) return false;
+  if (/\[[^\]]*\[[^\]]*\]/.test(trimmed)) return false;
   if (/\(\?[=!<]/.test(trimmed)) return false;
   if (/\\[1-9]|\\k<[^>]+>/.test(trimmed)) return false;
   try {
@@ -537,44 +557,44 @@ function resolveClientProfileContext(request, payloadBody = {}, identity = null,
 
   const browserProfile = sanitizeProfileTag(
     request.headers.get("x-saare-browser-profile") ||
-      request.headers.get("x-saare-profile") ||
-      urlObj.searchParams.get("browserProfile") ||
-      body.browserProfile ||
-      body.browser_profile ||
-      identity?.browserProfile,
+    request.headers.get("x-saare-profile") ||
+    urlObj.searchParams.get("browserProfile") ||
+    body.browserProfile ||
+    body.browser_profile ||
+    identity?.browserProfile,
     "BROWSER_PROFILE_UNSPECIFIED"
   );
 
   const clientProfile = sanitizeProfileTag(
     request.headers.get("x-saare-client-profile") ||
-      urlObj.searchParams.get("clientProfile") ||
-      body.clientProfile ||
-      body.client_profile ||
-      identity?.clientProfile,
+    urlObj.searchParams.get("clientProfile") ||
+    body.clientProfile ||
+    body.client_profile ||
+    identity?.clientProfile,
     "CLIENT_PROFILE_STANDARD"
   );
 
   const profileEmail = sanitizeEmail(
     request.headers.get("x-saare-profile-email") ||
-      request.headers.get("x-saare-user") ||
-      body.profileEmail ||
-      body.user ||
-      identity?.email ||
-      cfIdentity?.userEmail ||
-      urlObj.searchParams.get("user") ||
-      ""
+    request.headers.get("x-saare-user") ||
+    body.profileEmail ||
+    body.user ||
+    identity?.email ||
+    cfIdentity?.userEmail ||
+    urlObj.searchParams.get("user") ||
+    ""
   );
 
   const credentialProof = String(
     request.headers.get("x-saare-credential-proof") ||
-      body.credentialProof ||
-      ""
+    body.credentialProof ||
+    ""
   ).trim().slice(0, 128);
 
   const nodeId = sanitizeProfileTag(
     request.headers.get("x-saare-node-id") ||
-      body.nodeId ||
-      "NODE-L7-AUTH-01",
+    body.nodeId ||
+    "NODE-L7-AUTH-01",
     "NODE-L7-AUTH-01"
   );
 
@@ -815,11 +835,16 @@ function sanitizePiiAndCustomRules(inputText = "", customRules = [], rulesEnable
 function getSaareL7SystemDirective(env = {}) {
   const authorName = env?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization;
   const expedienteRef = env?.EXPEDIENTE_ID || EMPIRICAL_EXPEDIENTE_REF;
+  const safeCreativeRecord = resolveSafeCreativeRecord(env);
+  const registryLine = safeCreativeRecord
+    ? `\nRegistro de Autoría y Custodia: Safe Creative [${safeCreativeRecord}]`
+    : "";
+
   return {
     role: "system",
     content: `[S.A.A.R.E. ${SAARE_V8_SGP1_RULES.specCanonical} NATIVE GOVERNANCE NODE / ${expedienteRef}]
 Titular y Autoridad de Gobernanza: ${authorName} (${SAARE_V8_SGP1_RULES.forensicDivision})
-Régimen de Protección: ${SAARE_V8_SGP1_RULES.protectionRegime} [${SAARE_V8_SGP1_RULES.dossierTradeSecretRef}] — ${SAARE_V8_SGP1_RULES.legalFramework.join(" · ")}
+Régimen de Protección: ${SAARE_V8_SGP1_RULES.protectionRegime} [${SAARE_V8_SGP1_RULES.dossierTradeSecretRef}] — ${SAARE_V8_SGP1_RULES.legalFramework.join(" · ")}${registryLine}
 Planos y Memoria: ${SAARE_V8_SGP1_RULES.planes.controlPlane} | ${SAARE_V8_SGP1_RULES.planes.runtimePlane} | ${SAARE_V8_SGP1_RULES.planes.evidencePlane} | ${SAARE_V8_SGP1_RULES.memoryPolicy}
 Cometido del PEP L7:
 1. Normalizar canónicamente (RFC 8785), desintoxicar e interceptar el prompt y adjuntos entrantes en el runtime de ejecución (Bloque 1).
@@ -905,6 +930,8 @@ function buildSgp1ProofContract({ nodeId, verdict, structuralDelta, ms3vHash, pr
     ? `EIDAS-TSA-${(ms3vHash || "SAFE").slice(0, 8).toUpperCase()}`
     : `LOCAL-SEAL-${(ms3vHash || "SAFE").slice(0, 8).toUpperCase()}`);
   const signature = proofBundle?.proofBundle?.ed25519Signature || `ed25519:sig:${ms3vHash || "resilient"}`;
+  const safeCreativeRecord = resolveSafeCreativeRecord(env);
+  const aesiaEntryReference = resolveAesiaEntryReference(env);
 
   return {
     protocol: "SGP-1.0",
@@ -915,6 +942,8 @@ function buildSgp1ProofContract({ nodeId, verdict, structuralDelta, ms3vHash, pr
     structural_delta: structuralDelta,
     canonicalization_rfc8785: "JCS",
     canonical_jcs_sha256: canonicalJcsHash || null,
+    safe_creative_record: safeCreativeRecord,
+    aesia_entry_reference: aesiaEntryReference,
     proof_chain: {
       ed25519_sig: signature,
       eidas_tsa_rfc3161: {
@@ -989,8 +1018,8 @@ function buildSaareVerdictSgp1({
       signing_algorithm: ed25519Sig ? "Ed25519" : "SHA-256",
       signature_digest: ed25519Sig || fallbackDigest,
       rfc3161_tsa_digest: formatDigest(canonicalJcsSha256),
-      safe_creative_record: effectiveEnv?.SAFE_CREATIVE_RECORD || null,
-      aesia_entry_reference: effectiveEnv?.AESIA_ENTRY_REFERENCE || null
+      safe_creative_record: resolveSafeCreativeRecord(effectiveEnv),
+      aesia_entry_reference: resolveAesiaEntryReference(effectiveEnv)
     }
   };
 }
@@ -1005,6 +1034,7 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
   const baseIdentity = {
     nodeIdentity: "NATIVE_MS3V_BLOCK_LOGIC_PEP_L7",
     expediente: env?.EXPEDIENTE_ID || EMPIRICAL_EXPEDIENTE_REF,
+    safeCreativeRecord: resolveSafeCreativeRecord(env),
     author: authorName
   };
 
@@ -1234,10 +1264,7 @@ const D1_TABLE_SCHEMAS = [
 ];
 
 const D1_SEED_AND_INDEX_STATEMENTS = [
-  `INSERT OR IGNORE INTO tenants (tenant_id, id, name, plan, plan_id, status, quota)
-   VALUES
-     ('ENTERPRISE', 'ENTERPRISE', 'S.A.A.R.E. Enterprise Master Tenant', 'enterprise', 'ENTERPRISE_1990', 'ACTIVE', 1000000000),
-     ('DEFAULT', 'DEFAULT', 'S.A.A.R.E. Default Tenant', 'enterprise', 'ENTERPRISE_1990', 'ACTIVE', 1000000)`,
+  `INSERT OR IGNORE INTO tenants (tenant_id, id, name, plan, plan_id, status, quota) VALUES ('ENTERPRISE', 'ENTERPRISE', 'S.A.A.R.E. Enterprise Master Tenant', 'enterprise', 'ENTERPRISE_1990', 'ACTIVE', 1000000000), ('DEFAULT', 'DEFAULT', 'S.A.A.R.E. Default Tenant', 'enterprise', 'ENTERPRISE_1990', 'ACTIVE', 1000000)`,
   `CREATE INDEX IF NOT EXISTS idx_users_company ON users(company)`,
   `CREATE INDEX IF NOT EXISTS idx_users_tenant_email ON users(tenant_id, email)`,
   `CREATE INDEX IF NOT EXISTS idx_tenants_status_plan ON tenants(status, plan_id)`,
@@ -1344,8 +1371,7 @@ async function upsertTenantRecord(
   await db.prepare(`
     INSERT INTO tenants (
       tenant_id, id, name, plan, plan_id, status, quota, expires_at, owner_email, config_json, created_at, updated_at
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(tenant_id) DO UPDATE SET
       id = COALESCE(excluded.id, tenants.id),
       name = COALESCE(excluded.name, tenants.name),
@@ -1647,8 +1673,8 @@ async function incrementTenantUsage(db, tenantId, count = 1) {
     await db.prepare(`
       INSERT INTO tenant_usage (tenant_id, billing_period, verdict_count)
       VALUES (?, ?, ?)
-      ON CONFLICT(tenant_id, billing_period)
-      DO UPDATE SET verdict_count = verdict_count + excluded.verdict_count
+      ON CONFLICT(tenant_id, billing_period) DO UPDATE SET
+        verdict_count = verdict_count + excluded.verdict_count
     `).bind(tenantId, period, count).run();
   } catch (err) {
     console.error("[incrementTenantUsage] Error incrementando uso:", err?.message || err);
@@ -2100,6 +2126,8 @@ async function handleGetForensicsManifest(env, corsHeaders, tenantId = "") {
       holderOrganization: env?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization,
       protectionRegime: SAARE_V8_SGP1_RULES.protectionRegime,
       legalFramework: SAARE_V8_SGP1_RULES.legalFramework,
+      safeCreativeRecord: resolveSafeCreativeRecord(env),
+      aesiaEntryReference: resolveAesiaEntryReference(env),
       tenantId: cleanTenant
     });
   }
@@ -2222,8 +2250,8 @@ async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthen
 
   const cleanTenant = normalizeTenantCode(
     body.tenantId ||
-      body.tenant_id ||
-      `TNT_${companyName.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 20)}_${Date.now().toString(36).toUpperCase()}`
+    body.tenant_id ||
+    `TNT_${companyName.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 20)}_${Date.now().toString(36).toUpperCase()}`
   );
   const entitlements = getPlanEntitlements(planId);
   const quota = entitlements?.monthlyVerdicts || 1000000;
@@ -2865,6 +2893,8 @@ async function handleChatCompletions({
     .filter(([, enabled]) => enabled !== false)
     .map(([code]) => maskCommandToPublicAlias(code));
 
+  const safeCreativeRecord = resolveSafeCreativeRecord(effectiveEnv);
+  const aesiaEntryReference = resolveAesiaEntryReference(effectiveEnv);
   const shouldAttachWitness = !isBlocked && payloadBody.attachWitness !== false;
   const witnessBlock = shouldAttachWitness
     ? appendFixedTenantWitness({
@@ -2873,7 +2903,9 @@ async function handleChatCompletions({
         policyAliases: activeAliasesForWitness,
         evidenceId: runId,
         integrityHash: traceIntegrityHash,
-        dossierRef: payloadBody.dossierRef || ""
+        dossierRef: payloadBody.dossierRef || "",
+        safeCreativeRecord,
+        aesiaEntryReference
       }).trim()
     : "";
 
@@ -2898,7 +2930,9 @@ async function handleChatCompletions({
       mahalanobis_evaluation: mahalanobis,
       canonical_jcs_sha256: canonicalJcsSha256,
       prev_hash: prevHash,
-      trace_integrity_hash: traceIntegrityHash
+      trace_integrity_hash: traceIntegrityHash,
+      safe_creative_record: safeCreativeRecord,
+      aesia_entry_reference: aesiaEntryReference
     },
     verdict_data: {
       verdict: finalVerdict,
@@ -2937,6 +2971,8 @@ async function handleChatCompletions({
           mahalanobisDistance: mahalanobis.distance,
           timestampNs: ms3vVerdict.TS,
           executedCommand: ms3vVerdict.EXECUTE,
+          safeCreativeRecord,
+          aesiaEntryReference,
           author: effectiveEnv?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization,
           protocol: `${SAARE_V8_SGP1_RULES.specCanonical} / MS3V / BLOCK LOGIC + RFC 8785 + MAHALANOBIS`
         },
@@ -3053,6 +3089,8 @@ async function handleChatCompletions({
     success: true,
     spec: `${SAARE_V8_SGP1_RULES.specCanonical} MS3V + V6 Automata + Semantic Detox RAM + RFC 8785 + Mahalanobis L7`,
     expediente: effectiveEnv?.EXPEDIENTE_ID || EMPIRICAL_EXPEDIENTE_REF,
+    safeCreativeRecord,
+    aesiaEntryReference,
     author: effectiveEnv?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization,
     protectionRegime: SAARE_V8_SGP1_RULES.protectionRegime,
     tenant,
@@ -3156,6 +3194,8 @@ export default {
           author: env?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization,
           protectionRegime: SAARE_V8_SGP1_RULES.protectionRegime,
           legalFramework: SAARE_V8_SGP1_RULES.legalFramework,
+          safeCreativeRecord: resolveSafeCreativeRecord(env),
+          aesiaEntryReference: resolveAesiaEntryReference(env),
           planes: SAARE_V8_SGP1_RULES.planes,
           memoryPolicy: SAARE_V8_SGP1_RULES.memoryPolicy,
           engine: "BLOCK LOGIC + SEMANTIC DETOX RAM + RFC 8785 JCS + MAHALANOBIS L7 + MERKLE + EIDAS + SHAMIR 2-OF-3",
@@ -3238,7 +3278,6 @@ export default {
         ? (isMasterSession ? "CISO_ADMIN" : (identity?.role || (kvLicenseTenant ? "TENANT_API_KEY" : "TENANT_ADMIN")))
         : "OPERATOR_UNAUTHENTICATED";
 
-      // Solo sesiones maestras explícitamente verificadas actúan como administradores globales cross-tenant
       const isGlobalAdmin = Boolean(isAuthenticated && isMasterSession);
       const tenantResolution = resolveTargetTenant({
         isGlobalAdmin,
@@ -3287,6 +3326,8 @@ export default {
           holderOrganization: env?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization,
           protectionRegime: SAARE_V8_SGP1_RULES.protectionRegime,
           legalFramework: SAARE_V8_SGP1_RULES.legalFramework,
+          safeCreativeRecord: resolveSafeCreativeRecord(env),
+          aesiaEntryReference: resolveAesiaEntryReference(env),
           planes: SAARE_V8_SGP1_RULES.planes,
           memoryPolicy: SAARE_V8_SGP1_RULES.memoryPolicy,
           tenant: scopedTenantId || null,
@@ -4112,7 +4153,9 @@ export default {
               mahalanobis_evaluation: mahalanobis,
               canonical_jcs_sha256: canonicalBodySha256,
               prev_hash: prevHash,
-              trace_integrity_hash: traceIntegrityHash
+              trace_integrity_hash: traceIntegrityHash,
+              safe_creative_record: resolveSafeCreativeRecord(env),
+              aesia_entry_reference: resolveAesiaEntryReference(env)
             },
             verdict_data: {
               verdict: verdictNorm,
@@ -4311,6 +4354,8 @@ export default {
           unrestrictedAccess: isMasterSession,
           author: env?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization,
           expediente: env?.EXPEDIENTE_ID || EMPIRICAL_EXPEDIENTE_REF,
+          safeCreativeRecord: resolveSafeCreativeRecord(env),
+          aesiaEntryReference: resolveAesiaEntryReference(env),
           protectionRegime: SAARE_V8_SGP1_RULES.protectionRegime,
           protocol: `${SAARE_V8_SGP1_RULES.specCanonical} / Protocolo MS3V / Motor BLOCK LOGIC + RFC 8785 + Mahalanobis L7`,
           node: "S.A.A.R.E. SGP-1.0 NATIVE GOVERNANCE NODE",
@@ -4663,6 +4708,8 @@ export default {
           anchorId: foundAnchor?.id || null,
           tenantId: foundAnchor?.tenant_id || (scopedTenantId || null),
           batchSize: foundAnchor?.batch_size || null,
+          safeCreativeRecord: resolveSafeCreativeRecord(env),
+          aesiaEntryReference: resolveAesiaEntryReference(env),
           author: env?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization,
           standard: "Directiva (UE) 2016/943 / Ley 1/2019 / ISO/IEC 42001:2023 / ISO/IEC 27037:2012 / Arts. 281 y 326 LEC / RFC 3161",
           timestamp: new Date().toISOString()
@@ -4728,6 +4775,8 @@ export default {
           merkleProofValid,
           tenant: scopedTenantId || null,
           expediente: env?.EXPEDIENTE_ID || EMPIRICAL_EXPEDIENTE_REF,
+          safeCreativeRecord: resolveSafeCreativeRecord(env),
+          aesiaEntryReference: resolveAesiaEntryReference(env),
           author: env?.AUTHOR_NAME || SAARE_V8_SGP1_RULES.holderOrganization,
           titular: getTitularNif(env),
           proof: proof || "SHA256_RFC3161_VALIDATED",
