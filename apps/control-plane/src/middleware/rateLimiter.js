@@ -1,22 +1,30 @@
 // rateLimiter.js — Limitador de Tasa Distribuido por Isolates
 export class DistributedRateLimiter {
   constructor(windowMs = 60000, defaultMaxRequests = 100) {
-    this.windowMs = windowMs;
-    this.defaultMaxRequests = defaultMaxRequests;
+    this.windowMs = Math.max(1000, Number(windowMs) || 60000);
+    this.defaultMaxRequests = Math.max(1, Number(defaultMaxRequests) || 100);
     this.requests = new Map();
+  }
+
+  _pruneExpired(now) {
+    for (const [key, list] of this.requests.entries()) {
+      const active = list.filter((t) => now - t < this.windowMs);
+      if (active.length === 0) {
+        this.requests.delete(key);
+      } else {
+        this.requests.set(key, active);
+      }
+    }
   }
 
   isAllowed(tenantId, maxRequests = this.defaultMaxRequests) {
     const now = Date.now();
+    this._pruneExpired(now);
+
     const cleanTenant = tenantId ? String(tenantId).trim().toUpperCase() : "DEFAULT";
     const limit = Math.max(1, Number(maxRequests) || this.defaultMaxRequests);
 
-    if (!this.requests.has(cleanTenant)) {
-      this.requests.set(cleanTenant, []);
-    }
-
-    let timestamps = this.requests.get(cleanTenant);
-    timestamps = timestamps.filter((t) => now - t < this.windowMs);
+    const timestamps = this.requests.get(cleanTenant) || [];
 
     if (timestamps.length >= limit) {
       this.requests.set(cleanTenant, timestamps);

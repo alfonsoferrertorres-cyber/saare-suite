@@ -31,7 +31,10 @@ function normalizeTenantSuffix(tenantId = "") {
   return String(tenantId || "")
     .trim()
     .toUpperCase()
-    .replace(/[^A-Z0-9_]/g, "_");
+    .replace(/[^A-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 32);
 }
 
 export class EnterpriseKeyManager {

@@ -50,9 +50,6 @@ function concatBytes(...arrays) {
   return out;
 }
 
-/**
- * Codifica una longitud ASN.1 DER en forma corta (<= 127) o larga (>= 128).
- */
 function encodeDerLength(length) {
   if (!Number.isInteger(length) || length < 0) {
     throw new Error(`Longitud ASN.1 DER inválida: ${length}`);
@@ -69,22 +66,15 @@ function encodeDerLength(length) {
   return new Uint8Array([0x80 | octets.length, ...octets]);
 }
 
-/**
- * Construye un TLV ASN.1 DER: tag + length + value.
- */
 function encodeDerTlv(tag, valueBytes) {
   const val = valueBytes instanceof Uint8Array ? valueBytes : new Uint8Array(valueBytes || []);
   return concatBytes(new Uint8Array([tag]), encodeDerLength(val.length), val);
 }
 
-/**
- * Lee una longitud ASN.1 DER en `offset`.
- * Devuelve `{ length, nextOffset }` o `null` si está truncada o no es válida.
- */
 function readDerLength(bytes, offset) {
   if (!bytes || offset >= bytes.length) return null;
   const first = bytes[offset];
-  if (first === 0x80) return null; // Indefinite length no válida en DER estricto
+  if (first === 0x80) return null;
   if ((first & 0x80) === 0) {
     return { length: first, nextOffset: offset + 1 };
   }
@@ -98,9 +88,6 @@ function readDerLength(bytes, offset) {
   return { length, nextOffset: offset + 1 + numOctets };
 }
 
-/**
- * Lee un TLV ASN.1 DER en `offset`.
- */
 function readDerTlv(bytes, offset) {
   if (!bytes || offset >= bytes.length) return null;
   const tag = bytes[offset];
@@ -118,10 +105,6 @@ function readDerTlv(bytes, offset) {
   };
 }
 
-/**
- * Parsea la respuesta DER RFC 3161 (`TimeStampResp ::= SEQUENCE { status PKIStatusInfo, timeStampToken ... }`)
- * y verifica que `PKIStatus` sea 0 (granted) o 1 (grantedWithMods).
- */
 function parseRfc3161Response(bytes) {
   if (!bytes || bytes.length < 7) {
     return { granted: false, status: null, hasToken: false, reason: "Respuesta ASN.1 DER vacía o truncada" };
@@ -161,10 +144,6 @@ function parseRfc3161Response(bytes) {
   return { granted: true, status: statusVal, hasToken: true, reason: null };
 }
 
-/**
- * Construye una petición ASN.1 DER TimeStampReq (RFC 3161) válida para un digest SHA-256 de 32 bytes.
- * OID SHA-256: 2.16.840.1.101.3.4.2.1 -> 60 86 48 01 65 03 04 02 01
- */
 function buildRfc3161Sha256Query(cleanRootHex) {
   const digestBytes = hexToBytes32(cleanRootHex);
 
@@ -203,17 +182,20 @@ function isTsaFallbackAllowed(options, env) {
   return String(raw).trim().toLowerCase() !== "false" && String(raw).trim() !== "0";
 }
 
-/**
- * Sella una Merkle Root con soporte para TSA RFC 3161 (ASN.1 DER o JSON) y contingencia local explícita.
- * Nunca marca `isQualifiedEidas: true` si no hay confirmación real y explícita de cualificación.
- */
 export async function timestampMerkleRoot(params = {}, env = {}, options = {}) {
   const cleanRoot = String(params?.merkleRoot || "").trim().toLowerCase();
   if (!isValidSha256Hex(cleanRoot)) {
     throw new Error("merkleRoot inválida: se requiere un hash SHA-256 hexadecimal de 64 caracteres");
   }
 
-  const tenantId = String(params?.tenantId || "DEFAULT_TENANT").trim().toUpperCase();
+  const tenantId = String(params?.tenantId || "DEFAULT_TENANT")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 32) || "DEFAULT_TENANT";
+
   const expedienteId = String(
     options?.expedienteId ||
       params?.expedienteId ||
@@ -266,7 +248,6 @@ export async function timestampMerkleRoot(params = {}, env = {}, options = {}) {
         "Content-Type": "application/timestamp-query",
         "Accept": "application/timestamp-reply"
       };
-      // FreeTSA es un servicio RFC 3161 público; no envíes Authorization Bearer a hosts freetsa.org salvo que se fuerce
       const isPublicFreeTsa = String(tsaUrl).toLowerCase().includes("freetsa.org");
       if (tsaApiKey && (!isPublicFreeTsa || options?.forceAuth === true)) {
         headers.Authorization = `Bearer ${tsaApiKey}`;

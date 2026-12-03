@@ -15,6 +15,19 @@ export const LEGAL_PRECEDENTS_REFERENCE = [
   "MOFFATT_V_AIR_CANADA_2024"
 ];
 
+function normalizeTenantCode(rawTenant) {
+  if (!rawTenant || typeof rawTenant !== "string") return "DEFAULT_TENANT";
+  return (
+    rawTenant
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "")
+      .slice(0, 32) || "DEFAULT_TENANT"
+  );
+}
+
 export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId = "DEFAULT_TENANT") {
   const safeEvidence = rawEvidence && typeof rawEvidence === "object" ? rawEvidence : {};
   const incomingGov =
@@ -53,9 +66,12 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId = "DEFAU
     .trim()
     .toUpperCase();
 
-  const hitlStatus = ["NOT_REQUIRED", "PENDING_HUMAN_VERIFICATION", "HUMAN_VERIFIED", "REJECTED"].includes(
-    rawStatus
-  )
+  const hitlStatus = [
+    "NOT_REQUIRED",
+    "PENDING_HUMAN_VERIFICATION",
+    "HUMAN_VERIFIED",
+    "REJECTED"
+  ].includes(rawStatus)
     ? rawStatus
     : hitlRequired
       ? "PENDING_HUMAN_VERIFICATION"
@@ -83,9 +99,10 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId = "DEFAU
     tenantId,
     isLegalContext,
     aiIsResponsibleSubject: false,
-    responsibilityChain: Array.isArray(incomingGov.responsibilityChain) && incomingGov.responsibilityChain.length > 0
-      ? incomingGov.responsibilityChain
-      : LEGAL_RESPONSIBILITY_CHAIN,
+    responsibilityChain:
+      Array.isArray(incomingGov.responsibilityChain) && incomingGov.responsibilityChain.length > 0
+        ? incomingGov.responsibilityChain
+        : LEGAL_RESPONSIBILITY_CHAIN,
     hitlRequired,
     hitlStatus,
     hitlChecklist: {
@@ -97,9 +114,10 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId = "DEFAU
     },
     verifiedBy: incomingGov.verifiedBy || safeEvidence.hitlVerifiedBy || null,
     verifiedAt: incomingGov.verifiedAt || safeEvidence.hitlVerifiedAt || null,
-    precedentsReference: Array.isArray(incomingGov.precedentsReference) && incomingGov.precedentsReference.length > 0
-      ? incomingGov.precedentsReference
-      : LEGAL_PRECEDENTS_REFERENCE,
+    precedentsReference:
+      Array.isArray(incomingGov.precedentsReference) && incomingGov.precedentsReference.length > 0
+        ? incomingGov.precedentsReference
+        : LEGAL_PRECEDENTS_REFERENCE,
     governancePrinciple:
       incomingGov.governancePrinciple ||
       "La IA genera propuestas y no es sujeto responsable por sí sola; la verificación en fuente oficial, vigencia/jurisdicción y firma final corresponden al responsable humano o entidad del tenant."
@@ -108,9 +126,7 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId = "DEFAU
 
 export async function generateProofBundle(rawEvidence = {}, env = {}) {
   const safeEvidence = rawEvidence && typeof rawEvidence === "object" ? rawEvidence : {};
-  const tenantId = String(safeEvidence.tenant_id || safeEvidence.tenant || "DEFAULT_TENANT")
-    .trim()
-    .toUpperCase();
+  const tenantId = normalizeTenantCode(safeEvidence.tenant_id || safeEvidence.tenant);
 
   const isDeny =
     safeEvidence.decision === "DENY" ||
@@ -199,8 +215,7 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
   const tsaEngine = new TsaClass(
     env?.EXPEDIENTE_ID || env?.SAFE_CREATIVE_EXPEDIENTE_ID || "DEFAULT-EXPEDIENTE"
   );
-  const externalTsaHash =
-    safeEvidence.tsaHash || env?.SAFE_CREATIVE_TSA_HASH || null;
+  const externalTsaHash = safeEvidence.tsaHash || env?.SAFE_CREATIVE_TSA_HASH || null;
   const tsaSeal = await tsaEngine.sealTransaction(
     { tenantId, verdictId, payloadHash, ed25519Signature, timestamp: signTimestamp },
     externalTsaHash

@@ -109,7 +109,8 @@ export function assertTenantScope({
     };
   }
 
-  const effectiveRequested = cleanHeader || cleanBody || normalizeTenantCode(requestedTenant || "");
+  const effectiveRequested =
+    cleanHeader || cleanBody || normalizeTenantCode(requestedTenant || "");
   const resolved = resolveTargetTenant({
     isGlobalAdmin,
     boundTenant: cleanBound,
@@ -158,7 +159,10 @@ export function assertTenantScope({
   };
 }
 
-export function buildTenantExecutionContext(scopeResult, { traceId, actorId = null, metadata = {} } = {}) {
+export function buildTenantExecutionContext(
+  scopeResult,
+  { traceId, actorId = null, metadata = {} } = {}
+) {
   return resolveTenantContext({
     tenantId: scopeResult?.tenantId,
     traceId,

@@ -23,6 +23,8 @@ function normalizeTenantId(rawTenant) {
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9_-]/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "")
       .slice(0, 32) || "DEFAULT_TENANT"
   );
 }
@@ -42,6 +44,10 @@ export class EvidenceVaultEngine {
     this.primaryNodeId = env?.SAFE_CREATIVE_DICTAMEN_ID || env?.SAFE_CREATIVE_ID || "NODE_L7_PRIMARY";
     this.expediente = env?.EXPEDIENTE_ID || env?.EIDAS_EXPEDIENTE_ID || DEFAULT_EXPEDIENTE_REF;
     this.allowFallbackVault = String(env?.ALLOW_FALLBACK_VAULT ?? "true").toLowerCase() !== "false";
+  }
+
+  _getKv() {
+    return this.env?.SAARE_VAULT_KV || this.env?.SAARE_KV_VAULT || null;
   }
 
   async initializeSchema() {
@@ -256,7 +262,7 @@ export class EvidenceVaultEngine {
       }
     }
 
-    const kv = this.env?.SAARE_KV_VAULT || this.env?.SAARE_VAULT_KV;
+    const kv = this._getKv();
     if (kv && (this.allowFallbackVault || !this.env?.DB)) {
       try {
         const kvKey = `trace:${tenantId}:${traceId}`;
@@ -419,7 +425,7 @@ export class EvidenceVaultEngine {
       }
     }
 
-    const kv = this.env?.SAARE_KV_VAULT || this.env?.SAARE_VAULT_KV;
+    const kv = this._getKv();
     if (kv && (this.allowFallbackVault || !this.env?.DB)) {
       try {
         const kvData = await kv.get(`runs_${cleanTenant}`, "json");

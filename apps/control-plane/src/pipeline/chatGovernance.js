@@ -329,7 +329,7 @@ function extractPayloadFeatureVector(text = "", rulesTriggered = [], hasMediaAtt
   const quasiIdCount =
     (str.match(/\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi) || []).length +
     (str.match(/\b[A-Z]{2}\d{2}[\s-]?(?:\d{4}[\s-]?){4}\d{2,4}\b/gi) || []).length +
-    (str.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi) || []).length +
+    (str.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z]{2,}\b/gi) || []).length +
     (str.match(/\b(?:\+34[\s-]?)?[6789]\d{8}\b/g) || []).length;
 
   return [
@@ -396,7 +396,7 @@ export function sanitizePiiAndCustomRules(inputText = "", customRules = [], rule
     extraRules.push("DLP_IBAN");
   }
 
-  const emailRegex = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi;
+  const emailRegex = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z]{2,}\b/gi;
   if (emailRegex.test(out)) {
     emailRegex.lastIndex = 0;
     out = out.replace(emailRegex, "[EMAIL_SANITIZADO]");
@@ -897,7 +897,8 @@ export async function runChatGovernancePipeline({
       tenant: formData.get("tenant") || formData.get("tenant_id") || undefined
     };
   } else {
-    payloadBody = await request.json().catch(() => ({}));
+    const parsedJson = await request.json().catch(() => ({}));
+    payloadBody = parsedJson && typeof parsedJson === "object" ? parsedJson : {};
     rawPrompt = payloadBody.prompt || "";
 
     const attachedText = String(
@@ -1242,11 +1243,7 @@ export async function runChatGovernancePipeline({
     }
 
     const canonicalJcsSha256 = await computeSha256(
-      canonicalizeRfc8785(
-        typeof payloadBody === "object" && payloadBody !== null
-          ? { ...payloadBody, prompt: rawPrompt }
-          : { prompt: rawPrompt }
-      )
+      canonicalizeRfc8785({ ...payloadBody, prompt: rawPrompt })
     );
     const runId = await generateDeterministicEvidenceId(
       user,

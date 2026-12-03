@@ -8,6 +8,8 @@ function normalizeTenantId(rawId) {
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
     .slice(0, 32);
 }
 
@@ -124,9 +126,13 @@ async function markEventProcessed(db, kv, eventId, eventType, tenantId = null) {
   if (!eventId) return;
   const nowIso = new Date().toISOString();
   if (kv) {
-    await kv.put(`stripe_evt:${eventId}`, JSON.stringify({ eventType, tenantId, processedAt: nowIso }), {
-      expirationTtl: 60 * 60 * 24 * 30
-    });
+    await kv.put(
+      `stripe_evt:${eventId}`,
+      JSON.stringify({ eventType, tenantId, processedAt: nowIso }),
+      {
+        expirationTtl: 60 * 60 * 24 * 30
+      }
+    );
   }
   if (db) {
     await ensureWebhookTables(db);
@@ -140,7 +146,11 @@ async function markEventProcessed(db, kv, eventId, eventType, tenantId = null) {
   }
 }
 
-async function resolveExistingTenantId(db, kv, { metaTenantId, stripeCustomerId, adminEmail, fallbackCompany }) {
+async function resolveExistingTenantId(
+  db,
+  kv,
+  { metaTenantId, stripeCustomerId, adminEmail, fallbackCompany }
+) {
   const normalizedMeta = normalizeTenantId(metaTenantId);
   if (normalizedMeta) {
     return normalizedMeta;
@@ -224,7 +234,11 @@ export async function provisionTenantFromBilling({
           plan_id = excluded.plan_id,
           status = 'ACTIVE',
           quota = excluded.quota,
-          expires_at = datetime('now', '+35 days'),
+          expires_at = CASE
+            WHEN tenants.expires_at IS NULL OR datetime(tenants.expires_at) <= datetime('now')
+            THEN datetime('now', '+35 days')
+            ELSE tenants.expires_at
+          END,
           config_json = excluded.config_json
       `).bind(
         cleanTenant,
@@ -338,7 +352,8 @@ export async function handleStripeWebhook(request, env) {
     const obj = event.data?.object || {};
     const meta = obj.metadata || obj.subscription_details?.metadata || {};
     const email = obj.customer_details?.email || obj.customer_email || meta.adminEmail;
-    const domainPart = email && email.includes("@") ? email.split("@")[1].split(".")[0] : "TENANT_PRO";
+    const domainPart =
+      email && email.includes("@") ? email.split("@")[1].split(".")[0] : "TENANT_PRO";
     const company = meta.companyName || domainPart.toUpperCase();
     const tenantId = await resolveExistingTenantId(env?.DB, kv, {
       metaTenantId: meta.tenantId,

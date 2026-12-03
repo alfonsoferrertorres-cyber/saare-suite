@@ -2,6 +2,14 @@
 import { PLAN_IDS, sanitizePlanId, getPlanEntitlements, checkQuota } from "../packages/entitlements.js";
 
 const CACHE_TTL_MS = 15000;
+const PLAN_PRICE_MAP = {
+  [PLAN_IDS.SANDBOX_FREE]: 0,
+  [PLAN_IDS.STARTER_199]: 199,
+  [PLAN_IDS.COMPLIANCE_249]: 249,
+  [PLAN_IDS.PROFESSIONAL_649]: 649,
+  [PLAN_IDS.ENTERPRISE_1500]: 1500,
+  [PLAN_IDS.ENTERPRISE_1990]: 1990
+};
 
 export class TenantManager {
   constructor(env) {
@@ -10,7 +18,7 @@ export class TenantManager {
   }
 
   _getKv() {
-    return this.env?.SAARE_KV_VAULT || this.env?.SAARE_VAULT_KV || null;
+    return this.env?.SAARE_VAULT_KV || this.env?.SAARE_KV_VAULT || null;
   }
 
   _normalizeId(tenantId) {
@@ -19,6 +27,8 @@ export class TenantManager {
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9_-]/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "")
       .slice(0, 32);
   }
 
@@ -70,12 +80,18 @@ export class TenantManager {
     const rawScenarios = Array.isArray(safeCfg.activeScenarios)
       ? safeCfg.activeScenarios
       : Array.isArray(safeCfg.scenarios)
-      ? safeCfg.scenarios
-      : ["*"];
+        ? safeCfg.scenarios
+        : ["*"];
 
     const activeScenarios = rawScenarios
       .map((s) => String(s || "").trim())
       .filter(Boolean);
+
+    const resolvedPriceEur = isSandbox
+      ? 0
+      : Number.isFinite(Number(safeCfg.priceEur))
+        ? Number(safeCfg.priceEur)
+        : (PLAN_PRICE_MAP[planId] ?? 0);
 
     return {
       tenantId: cleanId,
@@ -88,7 +104,7 @@ export class TenantManager {
       plan_id: planId,
       planId,
       tier: isSandbox ? "SANDBOX" : safeCfg.tier || "ENTERPRISE",
-      priceEur: isSandbox ? 0 : safeCfg.priceEur ?? 649,
+      priceEur: resolvedPriceEur,
       expiresAt: isSandbox ? null : safeCfg.expiresAt || safeCfg.expires_at || null,
       status: String(safeCfg.status || "ACTIVE").toUpperCase(),
       createdAt: safeCfg.createdAt || safeCfg.created_at || new Date().toISOString(),

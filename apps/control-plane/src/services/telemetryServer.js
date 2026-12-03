@@ -131,7 +131,9 @@ export class TelemetryServer {
             const kvData = await kv.get(`runs_${cleanTenantId}`, "json");
             if (Array.isArray(kvData) && kvData.length > 0) {
               initialEvidences = kvData
-                .filter((item) => item && (!currentUser || isAdminRole || item.user === currentUser))
+                .filter(
+                  (item) => item && (!currentUser || isAdminRole || item.user === currentUser)
+                )
                 .map((item) => {
                   const isDeny = item.decision === "DENY" || item.verdict === "RECHAZADO";
                   return {

@@ -38,7 +38,8 @@ const REGULATORY_FRAMEWORKS = {
     name: "ISO/IEC 27037:2012 (Preservación Digital)",
     status: "ACTIVE_STANDARD",
     requirements: {
-      EVIDENCE_PRESERVATION: "Directrices para la identificación, recolección y preservación de evidencia digital"
+      EVIDENCE_PRESERVATION:
+        "Directrices para la identificación, recolección y preservación de evidencia digital"
     }
   },
   GDPR: {
@@ -110,7 +111,8 @@ export class ComplianceEngine {
           controlApplied: isDeny
             ? "Intercepción Ex-Ante L7 en RAM (Bloqueo Preventivo Fail-Closed)"
             : "Inspección Determinista Conforme (Tráfico Permitido)",
-          evidenceGenerated: "Paquete .saare-proof con Firma Ed25519, Merkle Root y Sello Temporal RFC 3161"
+          evidenceGenerated:
+            "Paquete .saare-proof con Firma Ed25519, Merkle Root y Sello Temporal RFC 3161"
         }));
 
         mappedFrameworks.push({

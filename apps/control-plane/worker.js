@@ -1038,107 +1038,34 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
 
 const D1_TABLE_SCHEMAS = [
   {
-    name: "consolidated_traces",
-    sql: `CREATE TABLE IF NOT EXISTS consolidated_traces (
-      trace_id TEXT PRIMARY KEY,
-      tenant_id TEXT NOT NULL,
-      user_email TEXT NOT NULL DEFAULT '',
-      final_evaluator_node TEXT NOT NULL DEFAULT 'MS3V_BLOCK_LOGIC_PEP_L7',
-      decision TEXT NOT NULL DEFAULT 'ALLOW',
-      final_decision TEXT NOT NULL DEFAULT 'ALLOW',
-      final_action TEXT NOT NULL DEFAULT 'ALLOWED',
-      verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
-      risk_score REAL NOT NULL DEFAULT 0,
-      execution_latency_ms REAL NOT NULL DEFAULT 0,
-      prompt TEXT NOT NULL DEFAULT '',
-      sanitized_payload TEXT NOT NULL DEFAULT '',
-      ms3v_hash TEXT NOT NULL DEFAULT '',
-      ms3v_timestamp_ns TEXT NOT NULL DEFAULT '',
-      anchored INTEGER NOT NULL DEFAULT 0,
-      metadata_json TEXT,
-      timestamp TEXT NOT NULL DEFAULT (datetime('now')),
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`
-  },
-  {
-    name: "cpaas_audit_logs",
-    sql: `CREATE TABLE IF NOT EXISTS cpaas_audit_logs (
-      id TEXT PRIMARY KEY,
-      tenant_id TEXT NOT NULL,
-      provider TEXT NOT NULL,
-      message_id TEXT NOT NULL,
-      recipient TEXT NOT NULL,
-      status TEXT NOT NULL,
-      evidence_hash TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`
-  },
-  {
-    name: "runs",
-    sql: `CREATE TABLE IF NOT EXISTS runs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      evidence_id TEXT UNIQUE NOT NULL,
-      trace_id TEXT NOT NULL,
-      verdictId TEXT NOT NULL,
-      decision TEXT NOT NULL DEFAULT 'ALLOW',
-      verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
-      user TEXT NOT NULL DEFAULT 'anonymous',
-      tenant TEXT NOT NULL DEFAULT '',
-      prompt TEXT NOT NULL DEFAULT '',
-      responseOutput TEXT NOT NULL DEFAULT '',
-      payload_json TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`
-  },
-  {
     name: "tenants",
     sql: `CREATE TABLE IF NOT EXISTS tenants (
       tenant_id TEXT PRIMARY KEY,
+      id TEXT,
       name TEXT NOT NULL,
+      plan TEXT NOT NULL DEFAULT 'enterprise',
       plan_id TEXT NOT NULL DEFAULT 'ENTERPRISE_1990',
       status TEXT NOT NULL DEFAULT 'ACTIVE',
       quota INTEGER NOT NULL DEFAULT 1000000,
       expires_at TEXT,
+      owner_email TEXT,
       config_json TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`
   },
   {
     name: "users",
     sql: `CREATE TABLE IF NOT EXISTS users (
       email TEXT PRIMARY KEY,
+      tenant_id TEXT,
       password_hash TEXT NOT NULL,
       name TEXT NOT NULL,
       company TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'CISO_ADMIN',
       is_verified INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`
-  },
-  {
-    name: "merkle_anchors",
-    sql: `CREATE TABLE IF NOT EXISTS merkle_anchors (
-      id TEXT PRIMARY KEY,
-      tenant_id TEXT NOT NULL,
-      merkle_root TEXT NOT NULL,
-      batch_size INTEGER NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`
-  },
-  {
-    name: "forensic_batches",
-    sql: `CREATE TABLE IF NOT EXISTS forensic_batches (
-      batch_id TEXT PRIMARY KEY,
-      tenant_id TEXT NOT NULL,
-      merkle_root TEXT NOT NULL,
-      leaf_count INTEGER NOT NULL DEFAULT 0,
-      is_qualified_eidas INTEGER NOT NULL DEFAULT 0,
-      assurance_level TEXT NOT NULL DEFAULT 'LOCAL_INTEGRITY',
-      tsa_reference TEXT DEFAULT '',
-      tsa_status TEXT DEFAULT 'LOCAL_INTEGRITY',
-      tsr_base64 TEXT DEFAULT '',
-      batch_json TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`
   },
   {
@@ -1152,8 +1079,8 @@ const D1_TABLE_SCHEMAS = [
       priority INTEGER NOT NULL DEFAULT 100,
       enabled INTEGER NOT NULL DEFAULT 1,
       description TEXT,
-      created_at TEXT DEFAULT (datetime('now')),
-      updated_at TEXT DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       PRIMARY KEY (tenant_id, id)
     )`
   },
@@ -1178,8 +1105,104 @@ const D1_TABLE_SCHEMAS = [
     sql: `CREATE TABLE IF NOT EXISTS tenant_usage (
       tenant_id TEXT NOT NULL,
       billing_period TEXT NOT NULL,
-      verdict_count INTEGER DEFAULT 0,
+      verdict_count INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (tenant_id, billing_period)
+    )`
+  },
+  {
+    name: "evaluation_requests",
+    sql: `CREATE TABLE IF NOT EXISTS evaluation_requests (
+      request_id TEXT PRIMARY KEY,
+      id TEXT,
+      tenant_id TEXT NOT NULL DEFAULT 'DEFAULT',
+      trace_id TEXT,
+      work_email TEXT NOT NULL DEFAULT '',
+      company TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT '',
+      ai_systems TEXT NOT NULL DEFAULT '',
+      interest TEXT NOT NULL DEFAULT '',
+      requirement TEXT NOT NULL DEFAULT '',
+      payload_json TEXT,
+      source_ip TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'RECEIVED',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "consolidated_traces",
+    sql: `CREATE TABLE IF NOT EXISTS consolidated_traces (
+      trace_id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      user_email TEXT NOT NULL DEFAULT '',
+      final_evaluator_node TEXT NOT NULL DEFAULT 'MS3V_BLOCK_LOGIC_PEP_L7',
+      decision TEXT NOT NULL DEFAULT 'ALLOW',
+      final_decision TEXT NOT NULL DEFAULT 'ALLOW',
+      final_action TEXT NOT NULL DEFAULT 'ALLOWED',
+      verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
+      risk_score REAL NOT NULL DEFAULT 0,
+      execution_latency_ms REAL NOT NULL DEFAULT 0,
+      prompt TEXT NOT NULL DEFAULT '',
+      sanitized_payload TEXT NOT NULL DEFAULT '',
+      ms3v_hash TEXT NOT NULL DEFAULT '',
+      ms3v_timestamp_ns TEXT NOT NULL DEFAULT '',
+      anchored INTEGER NOT NULL DEFAULT 0,
+      hitl_required INTEGER NOT NULL DEFAULT 0,
+      hitl_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED',
+      hitl_verified_by TEXT,
+      hitl_verified_at TEXT,
+      governance_json TEXT,
+      metadata_json TEXT,
+      timestamp TEXT NOT NULL DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "runs",
+    sql: `CREATE TABLE IF NOT EXISTS runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      evidence_id TEXT UNIQUE NOT NULL,
+      trace_id TEXT NOT NULL,
+      verdictId TEXT NOT NULL,
+      decision TEXT NOT NULL DEFAULT 'ALLOW',
+      verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
+      user TEXT NOT NULL DEFAULT 'anonymous',
+      tenant TEXT NOT NULL DEFAULT '',
+      prompt TEXT NOT NULL DEFAULT '',
+      responseOutput TEXT NOT NULL DEFAULT '',
+      hitl_required INTEGER NOT NULL DEFAULT 0,
+      hitl_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED',
+      hitl_verified_by TEXT,
+      hitl_verified_at TEXT,
+      governance_json TEXT,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "merkle_anchors",
+    sql: `CREATE TABLE IF NOT EXISTS merkle_anchors (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      merkle_root TEXT NOT NULL,
+      batch_size INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
+    name: "forensic_batches",
+    sql: `CREATE TABLE IF NOT EXISTS forensic_batches (
+      batch_id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      merkle_root TEXT NOT NULL,
+      leaf_count INTEGER NOT NULL DEFAULT 0,
+      is_qualified_eidas INTEGER NOT NULL DEFAULT 0,
+      assurance_level TEXT NOT NULL DEFAULT 'LOCAL_INTEGRITY',
+      tsa_reference TEXT NOT NULL DEFAULT '',
+      tsa_status TEXT NOT NULL DEFAULT 'LOCAL_INTEGRITY',
+      tsr_base64 TEXT NOT NULL DEFAULT '',
+      batch_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`
   },
   {
@@ -1196,21 +1219,62 @@ const D1_TABLE_SCHEMAS = [
     )`
   },
   {
-    name: "evaluation_requests",
-    sql: `CREATE TABLE IF NOT EXISTS evaluation_requests (
-      request_id TEXT PRIMARY KEY,
+    name: "cpaas_audit_logs",
+    sql: `CREATE TABLE IF NOT EXISTS cpaas_audit_logs (
+      id TEXT PRIMARY KEY,
       tenant_id TEXT NOT NULL,
-      trace_id TEXT,
-      work_email TEXT NOT NULL,
-      company TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT '',
-      ai_systems TEXT NOT NULL DEFAULT '',
-      interest TEXT NOT NULL DEFAULT '',
-      requirement TEXT NOT NULL DEFAULT '',
-      source_ip TEXT DEFAULT '',
+      provider TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      status TEXT NOT NULL,
+      evidence_hash TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`
   }
+];
+
+const D1_SEED_AND_INDEX_STATEMENTS = [
+  `INSERT OR IGNORE INTO tenants (tenant_id, id, name, plan, plan_id, status, quota)
+   VALUES
+     ('ENTERPRISE', 'ENTERPRISE', 'S.A.A.R.E. Enterprise Master Tenant', 'enterprise', 'ENTERPRISE_1990', 'ACTIVE', 1000000000),
+     ('DEFAULT', 'DEFAULT', 'S.A.A.R.E. Default Tenant', 'enterprise', 'ENTERPRISE_1990', 'ACTIVE', 1000000)`,
+  `CREATE INDEX IF NOT EXISTS idx_users_company ON users(company)`,
+  `CREATE INDEX IF NOT EXISTS idx_users_tenant_email ON users(tenant_id, email)`,
+  `CREATE INDEX IF NOT EXISTS idx_tenants_status_plan ON tenants(status, plan_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_custom_rules_tenant_enabled ON custom_rules(tenant_id, enabled, priority)`,
+  `CREATE INDEX IF NOT EXISTS idx_evaluation_requests_tenant_created ON evaluation_requests(tenant_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_evaluation_requests_trace_id ON evaluation_requests(trace_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_consolidated_traces_tenant_created ON consolidated_traces(tenant_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_consolidated_traces_tenant_anchored ON consolidated_traces(tenant_id, anchored, timestamp)`,
+  `CREATE INDEX IF NOT EXISTS idx_consolidated_traces_tenant_hitl ON consolidated_traces(tenant_id, hitl_status, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_runs_tenant_created ON runs(tenant, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_runs_tenant_hitl ON runs(tenant, hitl_status, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_merkle_anchors_tenant_created ON merkle_anchors(tenant_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_forensic_batches_tenant_created ON forensic_batches(tenant_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_cpaas_audit_tenant_created ON cpaas_audit_logs(tenant_id, created_at)`
+];
+
+const D1_BACKFILL_COLUMNS = [
+  "ALTER TABLE tenants ADD COLUMN id TEXT",
+  "ALTER TABLE tenants ADD COLUMN plan TEXT NOT NULL DEFAULT 'enterprise'",
+  "ALTER TABLE tenants ADD COLUMN owner_email TEXT",
+  "ALTER TABLE tenants ADD COLUMN updated_at TEXT",
+  "ALTER TABLE users ADD COLUMN tenant_id TEXT",
+  "ALTER TABLE users ADD COLUMN updated_at TEXT",
+  "ALTER TABLE evaluation_requests ADD COLUMN id TEXT",
+  "ALTER TABLE evaluation_requests ADD COLUMN payload_json TEXT",
+  "ALTER TABLE evaluation_requests ADD COLUMN status TEXT NOT NULL DEFAULT 'RECEIVED'",
+  "ALTER TABLE evaluation_requests ADD COLUMN updated_at TEXT",
+  "ALTER TABLE consolidated_traces ADD COLUMN hitl_required INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE consolidated_traces ADD COLUMN hitl_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED'",
+  "ALTER TABLE consolidated_traces ADD COLUMN hitl_verified_by TEXT",
+  "ALTER TABLE consolidated_traces ADD COLUMN hitl_verified_at TEXT",
+  "ALTER TABLE consolidated_traces ADD COLUMN governance_json TEXT",
+  "ALTER TABLE runs ADD COLUMN hitl_required INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE runs ADD COLUMN hitl_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED'",
+  "ALTER TABLE runs ADD COLUMN hitl_verified_by TEXT",
+  "ALTER TABLE runs ADD COLUMN hitl_verified_at TEXT",
+  "ALTER TABLE runs ADD COLUMN governance_json TEXT"
 ];
 
 async function ensureD1TablesExist(db) {
@@ -1220,13 +1284,21 @@ async function ensureD1TablesExist(db) {
 
   d1InitPromise = (async () => {
     try {
-      await Promise.all(
-        D1_TABLE_SCHEMAS.map((table) =>
-          db.prepare(table.sql).run().catch((err) => {
-            console.error(`[ensureD1TablesExist] Error en tabla ${table.name}:`, err?.message || err);
-          })
-        )
-      );
+      for (const table of D1_TABLE_SCHEMAS) {
+        await db.prepare(table.sql).run().catch((err) => {
+          console.error(`[ensureD1TablesExist] Error en tabla ${table.name}:`, err?.message || err);
+        });
+      }
+      for (const alterSql of D1_BACKFILL_COLUMNS) {
+        await db.prepare(alterSql).run().catch(() => {
+          // Columna ya existente en D1: se ignora de forma segura
+        });
+      }
+      for (const stmt of D1_SEED_AND_INDEX_STATEMENTS) {
+        await db.prepare(stmt).run().catch((err) => {
+          console.error("[ensureD1TablesExist] Error en seed/índice:", err?.message || err);
+        });
+      }
       d1SchemaReady = true;
     } finally {
       d1InitPromise = null;
@@ -1240,32 +1312,68 @@ function getKvBinding(env) {
   return env?.SAARE_VAULT_KV || env?.SAARE_KV_VAULT || null;
 }
 
-async function upsertUserRecord(db, { email, passwordHash, name, company, role = "CISO_ADMIN", isVerified = 1 }) {
+async function upsertUserRecord(
+  db,
+  {
+    email,
+    passwordHash,
+    name,
+    company,
+    tenantId = null,
+    role = "CISO_ADMIN",
+    isVerified = 1,
+    allowCrossTenantReassign = false
+  }
+) {
   const cleanEmail = sanitizeEmail(email);
+  const targetTenant = normalizeTenantCode(tenantId || company || "");
+
+  if (db && cleanEmail) {
+    const existing = await db
+      .prepare("SELECT email, tenant_id, company FROM users WHERE email = ? LIMIT 1")
+      .bind(cleanEmail)
+      .first();
+
+    if (existing) {
+      const existingTenant = normalizeTenantCode(existing.tenant_id || existing.company || "");
+      if (
+        existingTenant &&
+        targetTenant &&
+        existingTenant !== targetTenant &&
+        !allowCrossTenantReassign
+      ) {
+        const err = new Error(
+          `El correo ${cleanEmail} ya está registrado en el tenant ${existingTenant} y no puede sobrescribirse desde ${targetTenant}.`
+        );
+        err.code = "TENANT_USER_CONFLICT";
+        err.statusCode = 409;
+        err.existingTenant = existingTenant;
+        err.targetTenant = targetTenant;
+        throw err;
+      }
+    }
+  }
+
   await db.prepare(`
-    INSERT INTO users (email, password_hash, name, company, role, is_verified)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO users (email, tenant_id, password_hash, name, company, role, is_verified, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(email) DO UPDATE SET
+      tenant_id = COALESCE(excluded.tenant_id, users.tenant_id),
       password_hash = excluded.password_hash,
       name = excluded.name,
       company = excluded.company,
       role = excluded.role,
-      is_verified = excluded.is_verified
-  `).bind(cleanEmail, passwordHash, name, company, role, isVerified ? 1 : 0).run();
-}
-
-async function upsertTenantRecord(db, { tenantId, name, planId, status = "ACTIVE", quota = 1000000, expiresAt = null, configJson = null }) {
-  await db.prepare(`
-    INSERT INTO tenants (tenant_id, name, plan_id, status, quota, expires_at, config_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(tenant_id) DO UPDATE SET
-      name = excluded.name,
-      plan_id = excluded.plan_id,
-      status = excluded.status,
-      quota = excluded.quota,
-      expires_at = excluded.expires_at,
-      config_json = COALESCE(excluded.config_json, tenants.config_json)
-  `).bind(tenantId, name, planId, status, quota, expiresAt, configJson).run();
+      is_verified = excluded.is_verified,
+      updated_at = datetime('now')
+  `).bind(
+    cleanEmail,
+    targetTenant || null,
+    passwordHash,
+    name,
+    company,
+    role,
+    isVerified ? 1 : 0
+  ).run();
 }
 
 async function getLatestTenantTraceHash(db, tenantId) {
@@ -4211,46 +4319,61 @@ export default {
       }
 
       if ((path === "/executive/seats/assign" || path === "/api/v1/executive/seats/assign" || path === "/v1/executive/seats/assign") && method === "POST") {
-        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
-        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
-        if (!scopedTenantId) return tenantRequiredResponse(corsHeaders);
+  if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+  if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
+  if (!scopedTenantId) return tenantRequiredResponse(corsHeaders);
 
-        const body = await request.json().catch(() => ({}));
-        const cleanAssignEmail = sanitizeEmail(body.email);
-        const assignRole = body.role || "DPO_GRC_LEVEL_2";
-        const assignName = body.name || cleanAssignEmail.split("@")[0];
-        const rawAssignPassword = String(body.password || "").trim();
+  const body = await request.json().catch(() => ({}));
+  const cleanAssignEmail = sanitizeEmail(body.email);
+  const assignRole = body.role || "DPO_GRC_LEVEL_2";
+  const assignName = body.name || cleanAssignEmail.split("@")[0];
+  const rawAssignPassword = String(body.password || "").trim();
+  const allowCrossTenantReassign = Boolean(isGlobalAdmin && body.forceReassign === true);
 
-        if (!isValidEmail(cleanAssignEmail)) {
-          return jsonResponse({ error: "BAD_REQUEST", message: "El email del asiento es obligatorio y debe ser válido." }, 400, corsHeaders);
-        }
+  if (!isValidEmail(cleanAssignEmail)) {
+    return jsonResponse({ error: "BAD_REQUEST", message: "El email del asiento es obligatorio y debe ser válido." }, 400, corsHeaders);
+  }
 
-        if (env?.DB) {
-          try {
-            await ensureD1TablesExist(env.DB);
-            const passwordHash = rawAssignPassword.length >= 6
-              ? await hashPasswordPbkdf2(rawAssignPassword)
-              : await hashPasswordPbkdf2(crypto.randomUUID());
+  if (env?.DB) {
+    try {
+      await ensureD1TablesExist(env.DB);
+      const passwordHash = rawAssignPassword.length >= 6
+        ? await hashPasswordPbkdf2(rawAssignPassword)
+        : await hashPasswordPbkdf2(crypto.randomUUID());
 
-            await upsertUserRecord(env.DB, {
-              email: cleanAssignEmail,
-              passwordHash,
-              name: assignName,
-              company: scopedTenantId,
-              role: assignRole,
-              isVerified: 1
-            });
-          } catch (err) {
-            console.error("[executive/seats/assign] Error asignando asiento:", err?.message || err);
-          }
-        }
-
+      await upsertUserRecord(env.DB, {
+        email: cleanAssignEmail,
+        passwordHash,
+        name: assignName,
+        company: scopedTenantId,
+        tenantId: scopedTenantId,
+        role: assignRole,
+        isVerified: 1,
+        allowCrossTenantReassign
+      });
+    } catch (err) {
+      if (err?.code === "TENANT_USER_CONFLICT" || err?.statusCode === 409) {
         return jsonResponse({
-          success: true,
-          message: `Asiento asignado a ${cleanAssignEmail}`,
-          assigned: { email: cleanAssignEmail, role: assignRole, name: assignName }
-        }, 200, corsHeaders);
+          error: "TENANT_USER_CONFLICT",
+          message: err.message || "El correo ya está asignado a otro tenant.",
+          existingTenant: err.existingTenant || null,
+          targetTenant: err.targetTenant || scopedTenantId
+        }, 409, corsHeaders);
       }
+      console.error("[executive/seats/assign] Error asignando asiento:", err?.message || err);
+      return jsonResponse({
+        error: "SEAT_ASSIGN_ERROR",
+        message: "No se pudo asignar el asiento en este momento."
+      }, 500, corsHeaders);
+    }
+  }
+
+  return jsonResponse({
+    success: true,
+    message: `Asiento asignado a ${cleanAssignEmail}`,
+    assigned: { email: cleanAssignEmail, role: assignRole, name: assignName, tenantId: scopedTenantId }
+  }, 200, corsHeaders);
+}
 
       if ((path === "/custom-rules" || path === "/api/v1/custom-rules" || path === "/v1/custom-rules") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
