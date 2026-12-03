@@ -11,8 +11,8 @@ export const CONSOLE_ROUTES = Object.freeze({
   RUNTIME: {
     id: 'runtime',
     path: '/runtime',
-    label: 'Operación L7',
-    shortLabel: 'Operación L7',
+    label: 'Seguridad operativa L7',
+    shortLabel: 'Seguridad operativa L7',
     description: 'Conectividad PEP, evaluador ex-ante, directivas y protección.'
   },
   EVIDENCE: {
@@ -25,8 +25,8 @@ export const CONSOLE_ROUTES = Object.freeze({
   GOVERNANCE: {
     id: 'governance',
     path: '/governance',
-    label: 'GRC y cumplimiento',
-    shortLabel: 'GRC',
+    label: 'Normativa cumplimiento',
+    shortLabel: 'Normativa cumplimiento',
     description: 'FRIA Art. 27, SoA ISO/IEC 42001, plantillas y dossiers.'
   },
   ADMINISTRATION: {
