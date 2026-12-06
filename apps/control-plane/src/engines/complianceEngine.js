@@ -1,5 +1,4 @@
 // control-plane/src/engines/complianceEngine.js — Motor de Mapeo Regulatorio S.A.A.R.E. (SGP 1.0)
-import { getScenarioById } from "../modules/scenarioRegistry.js";
 
 const REGULATORY_FRAMEWORKS = {
   EU_AI_ACT: {
@@ -54,6 +53,39 @@ const REGULATORY_FRAMEWORKS = {
   }
 };
 
+const SCENARIO_REGISTRY = {
+  cumplimiento_corporativo_integral: {
+    id: "cumplimiento_corporativo_integral",
+    title: "Cumplimiento Corporativo Integral",
+    policyId: "POL-CORP-SGP10"
+  },
+  razonamiento_activo_l7: {
+    id: "razonamiento_activo_l7",
+    title: "Razonamiento Activo Perimetral L7",
+    policyId: "POL-L7-ACTIVE"
+  },
+  deepfake_fake_disprover: {
+    id: "deepfake_fake_disprover",
+    title: "Verificación de Integridad y Contradicción",
+    policyId: "POL-VERD-SGP10"
+  },
+  banca_dora_pci: {
+    id: "banca_dora_pci",
+    title: "Resiliencia Financiera DORA / PCI",
+    policyId: "POL-DORA-PCI"
+  },
+  sanidad_historia_clinica: {
+    id: "sanidad_historia_clinica",
+    title: "Protección de Datos Clínicos y Salud",
+    policyId: "POL-RGPD-SALUD"
+  },
+  auditoria_dictamen_normativo: {
+    id: "auditoria_dictamen_normativo",
+    title: "Auditoría Forense y Dictamen Normativo",
+    policyId: "POL-FOR-ISO27037"
+  }
+};
+
 const SCENARIO_FRAMEWORK_MAP = {
   cumplimiento_corporativo_integral: {
     GDPR: ["DATA_MINIMIZATION", "INTEGRITY_CONFIDENTIALITY", "SECURITY_PROCESSING"],
@@ -82,46 +114,53 @@ const SCENARIO_FRAMEWORK_MAP = {
   }
 };
 
+function resolveScenarioMeta(scenarioId) {
+  const key = typeof scenarioId === "string" ? scenarioId.trim() : "";
+  if (key && Object.prototype.hasOwnProperty.call(SCENARIO_REGISTRY, key)) {
+    return SCENARIO_REGISTRY[key];
+  }
+  return {
+    id: key || "RULE_7DIM_PERIMETER",
+    title: "Inspección Perimetral SGP 1.0 L7",
+    policyId: "POL-SGP10-BASE"
+  };
+}
+
 export class ComplianceEngine {
   static mapExecutionToCompliance(scenarioId, verdict, reason) {
     const normalizedVerdict = String(verdict || "").trim().toUpperCase();
     const isDeny = ["REJECTED", "DENY", "RECHAZADO", "BLOCKED"].includes(normalizedVerdict);
 
-    const registeredScenario = getScenarioById(scenarioId);
-    const activeScenario = {
-      id: registeredScenario?.id || scenarioId || "RULE_7DIM_PERIMETER",
-      title: registeredScenario?.title || "Inspección Perimetral SGP 1.0 L7",
-      policyId: registeredScenario?.policyId || "POL-SGP10-BASE",
-      compliance_mapping: SCENARIO_FRAMEWORK_MAP[registeredScenario?.id] || {
-        EU_AI_ACT: ["LOGGING", "HUMAN_OVERSIGHT", "ACCURACY_SECURITY"],
-        DORA: ["ICT_RISK_MANAGEMENT"],
-        ISO_42001: ["POLICY_CONTROL"],
-        GDPR: ["DATA_MINIMIZATION", "INTEGRITY_CONFIDENTIALITY"]
-      }
+    const activeScenario = resolveScenarioMeta(scenarioId);
+    const mapping = SCENARIO_FRAMEWORK_MAP[activeScenario.id] || {
+      EU_AI_ACT: ["LOGGING", "HUMAN_OVERSIGHT", "ACCURACY_SECURITY"],
+      DORA: ["ICT_RISK_MANAGEMENT"],
+      ISO_42001: ["POLICY_CONTROL"],
+      GDPR: ["DATA_MINIMIZATION", "INTEGRITY_CONFIDENTIALITY"]
     };
 
     const mappedFrameworks = [];
 
-    for (const [fwKey, reqKeys] of Object.entries(activeScenario.compliance_mapping)) {
+    for (const [fwKey, reqKeys] of Object.entries(mapping)) {
       const frameworkMeta = REGULATORY_FRAMEWORKS[fwKey];
-      if (frameworkMeta) {
-        const requirementsCovered = (Array.isArray(reqKeys) ? reqKeys : []).map((reqKey) => ({
-          requirementKey: reqKey,
-          description: frameworkMeta.requirements[reqKey] || reqKey,
-          controlApplied: isDeny
-            ? "Intercepción Ex-Ante L7 en RAM (Bloqueo Preventivo Fail-Closed)"
-            : "Inspección Determinista Conforme (Tráfico Permitido)",
-          evidenceGenerated:
-            "Paquete .saare-proof con Firma Ed25519, Merkle Root y Sello Temporal RFC 3161"
-        }));
+      if (!frameworkMeta) continue;
 
-        mappedFrameworks.push({
-          frameworkId: frameworkMeta.id,
-          frameworkName: frameworkMeta.name,
-          regulatoryStatus: frameworkMeta.status,
-          requirementsCovered
-        });
-      }
+      const requirementsCovered = (Array.isArray(reqKeys) ? reqKeys : []).map((reqKey) => ({
+        requirementKey: reqKey,
+        description: frameworkMeta.requirements[reqKey] || reqKey,
+        controlApplied: isDeny
+          ? "Intercepción Ex-Ante L7 en RAM (Bloqueo Preventivo Fail-Closed)"
+          : "Inspección Determinista Conforme (Tráfico Permitido)",
+        evidenceGenerated:
+          "Paquete .saare-proof con Firma Ed25519, Merkle Root y Sello Temporal RFC 3161"
+      }));
+
+      mappedFrameworks.push({
+        frameworkId: frameworkMeta.id,
+        frameworkName: frameworkMeta.name,
+        regulatoryStatus: frameworkMeta.status,
+        requirementsCovered
+      });
     }
 
     return {
@@ -147,6 +186,16 @@ export class ComplianceEngine {
 
 export function evaluateComplianceDirectives(scenarioId, verdict, reason) {
   return ComplianceEngine.mapExecutionToCompliance(scenarioId, verdict, reason);
+}
+
+export function getLiveRegulatoryMatrix() {
+  return {
+    protocol: "SGP-1.0",
+    frameworks: REGULATORY_FRAMEWORKS,
+    scenarios: Object.values(SCENARIO_REGISTRY),
+    scenarioFrameworkMap: SCENARIO_FRAMEWORK_MAP,
+    updatedAt: new Date().toISOString()
+  };
 }
 
 export default ComplianceEngine;

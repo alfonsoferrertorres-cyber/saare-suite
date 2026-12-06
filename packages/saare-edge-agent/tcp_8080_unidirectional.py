@@ -14,7 +14,7 @@ if str(CURRENT_DIR) not in sys.path:
 from saare_core_v6 import SAARECoreV6
 
 BIND_HOST = "127.0.0.1"
-BIND_PORT = int(os.getenv("SAARE_TCP_PORT", "8080"))
+BIND_PORT = int(os.getenv("SAARE_TCP_PORT", os.getenv("SAARE_EDGE_PORT", "8080")))
 UPSTREAM_LLM_URL = os.getenv("SAARE_UPSTREAM_URL", "https://api.openai.com/v1/chat/completions")
 DEFAULT_TENANT = os.getenv("SAARE_TENANT_ID", "DEFAULT_TENANT")
 
@@ -22,7 +22,13 @@ DEFAULT_TENANT = os.getenv("SAARE_TENANT_ID", "DEFAULT_TENANT")
 class UnidirectionalPEPHandler(BaseHTTPRequestHandler):
     core = SAARECoreV6("SAARE-TCP-8080-PEP")
 
-    def _send_json(self, status_code: int, payload: dict, verdict: str = "DENY", tenant_id: str = DEFAULT_TENANT):
+    def _send_json(
+        self,
+        status_code: int,
+        payload: dict,
+        verdict: str = "DENY",
+        tenant_id: str = DEFAULT_TENANT,
+    ):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -53,7 +59,12 @@ class UnidirectionalPEPHandler(BaseHTTPRequestHandler):
         ).strip() or DEFAULT_TENANT
 
         if client_ip != "127.0.0.1":
-            self._send_json(403, {"error": "EXTERNAL_INGRESS_BLOCKED", "ip": client_ip}, verdict="DENY", tenant_id=tenant_id)
+            self._send_json(
+                403,
+                {"error": "EXTERNAL_INGRESS_BLOCKED", "ip": client_ip},
+                verdict="DENY",
+                tenant_id=tenant_id,
+            )
             return
 
         try:
@@ -103,12 +114,15 @@ class UnidirectionalPEPHandler(BaseHTTPRequestHandler):
                 )
         except urllib.error.HTTPError as e:
             self._send_json(
-                e.code, {"error": "UPSTREAM_HTTP_ERROR", "detail": str(e)}, verdict="ALLOW", tenant_id=tenant_id
+                e.code,
+                {"error": "UPSTREAM_HTTP_ERROR", "tenant_id": tenant_id, "detail": str(e)},
+                verdict="DENY",
+                tenant_id=tenant_id,
             )
         except Exception as e:
             self._send_json(
                 502,
-                {"error": "FAIL_CLOSED_NETWORK_ERROR", "detail": str(e)},
+                {"error": "FAIL_CLOSED_NETWORK_ERROR", "tenant_id": tenant_id, "detail": str(e)},
                 verdict="DENY",
                 tenant_id=tenant_id,
             )

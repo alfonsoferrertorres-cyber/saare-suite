@@ -1,4 +1,4 @@
-# Dependencias y builds
+# Dependencias y compilaciones
 node_modules/
 dist/
 build/
@@ -15,10 +15,12 @@ build/
 *.key
 *.p12
 *.pfx
+*.crt
+*.cer
 
-# Secreto industrial / reglas compiladas / estado volátil
+# Secreto industrial, binarios, sockets y evidencias locales
 packages/saare-core-control/kernel_rules.bin
 *.bin
 *.sock
 vault/evidences/
-apps/saare-console/public/evidences
+apps/saare-console/public/evidences/

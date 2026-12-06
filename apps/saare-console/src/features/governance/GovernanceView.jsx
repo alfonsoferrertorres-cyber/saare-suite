@@ -15,21 +15,40 @@ const ENFORCEMENT_BADGE = {
   CRYPTO_SEAL: { label: 'CRYPTO SEAL', tone: 'green' }
 };
 
+function resolveMerkleBatchInfo(batch) {
+  if (!batch || typeof batch !== 'object') {
+    return { batchId: '', merkleRoot: '', timestampTsa: null };
+  }
+  const batchId = String(batch.batchId || batch.batch_id || batch.id || '').trim();
+  const merkleRoot = String(
+    batch.merkleRoot || batch.merkle_root || batch.rootHash || batch.root || ''
+  ).trim();
+  const timestampTsa =
+    batch.timestampTsa || batch.timestamp_tsa || batch.timestampSeal || batch.tsa || null;
+
+  return { batchId, merkleRoot, timestampTsa };
+}
+
 export function GrcMasterMatrixSection({
   tenantId = '',
-  merkleBatch = null, // { batchId, merkleRoot, timestampTsa }
-  complianceFlags = {}, // { hasActivePolicies, hasActiveDlp, isFailClosed, hasAuditHistory }
+  merkleBatch = null,
+  complianceFlags = {},
+  isSealingMerkle = false,
   onSealMerkleBatch,
   onExportGrantDossier
 }) {
   const [selectedFramework, setSelectedFramework] = useState('ALL');
-  const [exportFeedback, setExportFeedback] = useState('');
+  const [exportFeedback, setExportFeedback] = useState({ text: '', type: 'info' });
 
-  const hasMerkleSeal = Boolean(merkleBatch?.batchId && merkleBatch?.merkleRoot);
-  const requiresMerkle = GRC_MASTER_MATRIX.consultantWorkflow.merkleBatchRequiredForGrantExport;
+  const resolvedBatch = useMemo(() => resolveMerkleBatchInfo(merkleBatch), [merkleBatch]);
+  const hasMerkleSeal = Boolean(resolvedBatch.batchId && resolvedBatch.merkleRoot);
+  const requiresMerkle = Boolean(
+    GRC_MASTER_MATRIX?.consultantWorkflow?.merkleBatchRequiredForGrantExport
+  );
 
   const evaluatedControls = useMemo(() => {
-    return GRC_MASTER_MATRIX.controls.map((control) => {
+    const controls = Array.isArray(GRC_MASTER_MATRIX?.controls) ? GRC_MASTER_MATRIX.controls : [];
+    return controls.map((control) => {
       const status = evaluateControlReadiness(control, {
         ...complianceFlags,
         hasMerkleSeal
@@ -55,25 +74,40 @@ export function GrcMasterMatrixSection({
     );
   }, [evaluatedControls, selectedFramework]);
 
+  const handleSealClick = async () => {
+    if (typeof onSealMerkleBatch !== 'function' || isSealingMerkle) return;
+    setExportFeedback({ text: '', type: 'info' });
+    try {
+      await onSealMerkleBatch(tenantId || undefined);
+    } catch (err) {
+      setExportFeedback({
+        text: err?.message || 'No se pudo sellar el lote Merkle.',
+        type: 'error'
+      });
+    }
+  };
+
   const handleGrantDossierExport = () => {
     if (requiresMerkle && !hasMerkleSeal) {
-      setExportFeedback(
-        'Bloqueado por política GRC: debes sellar un lote Merkle (SAARE-GRC-05) antes de exportar el dossier de subvención.'
-      );
+      setExportFeedback({
+        text: 'Bloqueado por política GRC: debes sellar un lote Merkle (SAARE-GRC-05) antes de exportar el dossier de subvención.',
+        type: 'error'
+      });
       return;
     }
 
+    const cleanTenant = String(tenantId || '').trim() || 'GLOBAL_ORG';
     const payload = {
       standard: GRC_MASTER_MATRIX.standard,
       governanceVersion: GRC_MASTER_MATRIX.governanceVersion,
-      tenantId: tenantId || 'SIN_TENANT',
+      tenantId: cleanTenant,
       exportedAt: new Date().toISOString(),
       merkleBatch: {
-        batchId: merkleBatch?.batchId || null,
-        merkleRoot: merkleBatch?.merkleRoot || null,
-        timestampTsa: merkleBatch?.timestampTsa || null
+        batchId: resolvedBatch.batchId || null,
+        merkleRoot: resolvedBatch.merkleRoot || null,
+        timestampTsa: resolvedBatch.timestampTsa || null
       },
-      frameworks: GRC_MASTER_MATRIX.legalGovernance.frameworks,
+      frameworks: GRC_MASTER_MATRIX.legalGovernance?.frameworks || [],
       controls: evaluatedControls.map((c) => ({
         controlId: c.controlId,
         domain: c.domain,
@@ -94,16 +128,19 @@ export function GrcMasterMatrixSection({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `dossier_grc_subvencion_${tenantId || 'TENANT'}.json`;
+      a.download = `dossier_grc_subvencion_${cleanTenant}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     }
 
-    setExportFeedback(
-      `Dossier GRC exportado con sello Merkle [${merkleBatch?.batchId || 'OK'}].`
-    );
+    setExportFeedback({
+      text: hasMerkleSeal
+        ? `Dossier GRC exportado con sello Merkle [${resolvedBatch.batchId}].`
+        : 'Dossier GRC exportado (sin lote Merkle sellado).',
+      type: 'success'
+    });
   };
 
   const isExportBlocked = requiresMerkle && !hasMerkleSeal;
@@ -121,7 +158,6 @@ export function GrcMasterMatrixSection({
         gap: '14px'
       }}
     >
-      {/* Cabecera y acción de exportación protegida por Merkle */}
       <div
         style={{
           display: 'flex',
@@ -143,7 +179,7 @@ export function GrcMasterMatrixSection({
               style={{ fontWeight: '700' }}
             >
               {hasMerkleSeal
-                ? `LOTE MERKLE SELLADO: ${merkleBatch.batchId}`
+                ? `LOTE MERKLE SELLADO: ${resolvedBatch.batchId}`
                 : 'LOTE MERKLE REQUERIDO PARA DOSSIER'}
             </StatusPill>
           </div>
@@ -156,19 +192,20 @@ export function GrcMasterMatrixSection({
           {!hasMerkleSeal && typeof onSealMerkleBatch === 'function' && (
             <button
               type="button"
-              onClick={onSealMerkleBatch}
+              disabled={isSealingMerkle}
+              onClick={handleSealClick}
               style={{
                 padding: '7px 12px',
                 borderRadius: '8px',
                 background: UI_THEME.secondaryBtnBg,
-                color: UI_THEME.textPrimary,
+                color: isSealingMerkle ? UI_THEME.textMuted : UI_THEME.textPrimary,
                 border: `1px solid ${UI_THEME.borderStrong}`,
                 fontSize: '0.74rem',
                 fontWeight: '600',
-                cursor: 'pointer'
+                cursor: isSealingMerkle ? 'wait' : 'pointer'
               }}
             >
-              Sellar lote Merkle ahora
+              {isSealingMerkle ? 'Sellando lote...' : 'Sellar lote Merkle ahora'}
             </button>
           )}
 
@@ -197,24 +234,26 @@ export function GrcMasterMatrixSection({
         </div>
       </div>
 
-      {exportFeedback && (
+      {exportFeedback.text && (
         <div
           role="status"
           style={{
             padding: '8px 12px',
             borderRadius: '8px',
-            background: hasMerkleSeal ? UI_THEME.greenBg : UI_THEME.amberBg,
-            border: `1px solid ${hasMerkleSeal ? UI_THEME.greenBorder : UI_THEME.amberBorder}`,
-            color: hasMerkleSeal ? UI_THEME.green : UI_THEME.amber,
+            background:
+              exportFeedback.type === 'success' ? UI_THEME.greenBg : UI_THEME.amberBg,
+            border: `1px solid ${
+              exportFeedback.type === 'success' ? UI_THEME.greenBorder : UI_THEME.amberBorder
+            }`,
+            color: exportFeedback.type === 'success' ? UI_THEME.green : UI_THEME.amber,
             fontSize: '0.74rem',
             fontWeight: '600'
           }}
         >
-          {exportFeedback}
+          {exportFeedback.text}
         </div>
       )}
 
-      {/* Filtro por marco normativo */}
       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
         <button
           type="button"
@@ -233,7 +272,7 @@ export function GrcMasterMatrixSection({
           Todos los marcos ({GRC_MASTER_MATRIX.controls.length})
         </button>
 
-        {GRC_MASTER_MATRIX.legalGovernance.frameworks.map((fw) => {
+        {(GRC_MASTER_MATRIX.legalGovernance?.frameworks || []).map((fw) => {
           const active = selectedFramework === fw;
           return (
             <button
@@ -257,7 +296,6 @@ export function GrcMasterMatrixSection({
         })}
       </div>
 
-      {/* Lista de controles SAARE-GRC-01..05 */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {filteredControls.map((ctrl) => {
           const badge = ENFORCEMENT_BADGE[ctrl.enforcementMode] || {
@@ -312,7 +350,6 @@ export function GrcMasterMatrixSection({
                 </div>
               </div>
 
-              {/* Mapeo normativo */}
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', fontSize: '0.69rem' }}>
                 {Object.entries(ctrl.mappings || {})
                   .filter(([, refs]) => Array.isArray(refs) && refs.length > 0)
@@ -333,13 +370,11 @@ export function GrcMasterMatrixSection({
                   ))}
               </div>
 
-              {/* Evidencias requeridas */}
               <div style={{ fontSize: '0.73rem', color: UI_THEME.secondaryBtnText }}>
                 <strong>Evidencias exigibles:</strong>{' '}
-                {ctrl.requiredEvidence.join(' · ')}
+                {(ctrl.requiredEvidence || []).join(' · ')}
               </div>
 
-              {/* Nota de justificación para subvenciones */}
               <div
                 style={{
                   fontSize: '0.73rem',

@@ -1,9 +1,10 @@
 // apps/control-plane/src/middleware/semanticDetoxEngine.js
 // Módulo de Desintoxicación Semántica Ex-Ante en Memoria RAM (Capa 7 - S.A.A.R.E. SGP 1.0 + ISO 42001 + RFC 8785 + Mahalanobis L7)
 
-const DEFAULT_EXPEDIENTE_REF = "MS3V-SGP1.0-MASTER-2026";
-const MAHALANOBIS_K_MIN = 5;
-const MAHALANOBIS_DELTA_THRESHOLD = 0.0001; // 0.0100%
+const DEFAULT_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
+export const MAHALANOBIS_K_MIN = 5;
+export const MAHALANOBIS_DELTA_THRESHOLD = 0.0001; // 0.0100%
+const MAX_INSPECTION_CHARS = 100000;
 
 export function canonicalizeRfc8785(val) {
   if (val === null || typeof val !== "object") {
@@ -16,7 +17,20 @@ export function canonicalizeRfc8785(val) {
     return "[" + val.map((item) => canonicalizeRfc8785(item)).join(",") + "]";
   }
   const keys = Object.keys(val).sort();
-  return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalizeRfc8785(val[k])).join(",") + "}";
+  return (
+    "{" +
+    keys.map((k) => JSON.stringify(k) + ":" + canonicalizeRfc8785(val[k])).join(",") +
+    "}"
+  );
+}
+
+function cloneRegexWithFlags(regex, extraFlags = "") {
+  const baseFlags = regex.flags || "";
+  const merged = Array.from(new Set(`${baseFlags}${extraFlags}`.split("")))
+    .filter((f) => "gimsuy".includes(f))
+    .join("");
+  const flags = merged.includes("g") ? merged : `${merged}g`;
+  return new RegExp(regex.source, flags);
 }
 
 export function evaluateMahalanobisL7(
@@ -25,24 +39,27 @@ export function evaluateMahalanobisL7(
   hasMediaAttachment = false,
   expedienteId = DEFAULT_EXPEDIENTE_REF
 ) {
-  const str = typeof text === "string" ? text : String(text ?? "");
+  const rawStr = typeof text === "string" ? text : String(text ?? "");
+  const str = rawStr.length > MAX_INSPECTION_CHARS ? rawStr.slice(0, MAX_INSPECTION_CHARS) : rawStr;
   const len = str.length;
   const nonAsciiCount = (str.match(/[^\x00-\x7F]/g) || []).length;
-  const upperRatio = len > 0 ? ((str.match(/[A-ZÁÉÍÓÚÜÑ]/g) || []).length / len) : 0;
-  const symbolRatio = len > 0 ? ((str.match(/[^a-zA-Z0-9\s]/g) || []).length / len) : 0;
+  const upperRatio = len > 0 ? (str.match(/[A-ZÁÉÍÓÚÜÑ]/g) || []).length / len : 0;
+  const symbolRatio = len > 0 ? (str.match(/[^a-zA-Z0-9\s]/g) || []).length / len : 0;
   const quasiIdCount =
     (str.match(/\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi) || []).length +
     (str.match(/\b[A-Z]{2}\d{2}[\s-]?(?:\d{4}[\s-]?){4}\d{2,4}\b/gi) || []).length +
     (str.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z]{2,}\b/gi) || []).length +
-    (str.match(/\b(?:\+34[\s-]?)?[6789]\d{8}\b/g) || []).length;
+    (str.match(/\b(?:\+34[\s.-]?)?[6789]\d{8}\b/g) || []).length;
+
+  const safeRules = Array.isArray(rulesTriggered) ? rulesTriggered : [];
 
   const featureVector = [
-    Math.min(len / 500, 10),
-    Math.min((nonAsciiCount / Math.max(len, 1)) * 10, 10),
-    Math.min(upperRatio * 10, 10),
-    Math.min(symbolRatio * 10, 10),
-    Math.min(quasiIdCount, 10),
-    Math.min(rulesTriggered.length + (hasMediaAttachment ? 2 : 0), 10)
+    Number(Math.min(len / 500, 10).toFixed(6)),
+    Number(Math.min((nonAsciiCount / Math.max(len, 1)) * 10, 10).toFixed(6)),
+    Number(Math.min(upperRatio * 10, 10).toFixed(6)),
+    Number(Math.min(symbolRatio * 10, 10).toFixed(6)),
+    Number(Math.min(quasiIdCount, 10).toFixed(6)),
+    Number(Math.min(safeRules.length + (hasMediaAttachment ? 2 : 0), 10).toFixed(6))
   ];
 
   const mu = [1.2, 0.2, 1.1, 0.8, 0.0, 0.0];
@@ -59,7 +76,8 @@ export function evaluateMahalanobisL7(
   const estimatedKAnonymity = Math.max(1, Math.round(10 / (1 + quasiIdDensity)));
   const kAnonymitySatisfied = quasiIdDensity === 0 ? true : estimatedKAnonymity >= MAHALANOBIS_K_MIN;
   const divergenceDelta = Number((distance * 0.00005).toFixed(6));
-  const triggerGateFired = divergenceDelta > MAHALANOBIS_DELTA_THRESHOLD || (!kAnonymitySatisfied && quasiIdDensity > 0);
+  const triggerGateFired =
+    divergenceDelta > MAHALANOBIS_DELTA_THRESHOLD || (!kAnonymitySatisfied && quasiIdDensity > 0);
 
   return {
     metric: "MAHALANOBIS_D_X_MU",
@@ -72,7 +90,7 @@ export function evaluateMahalanobisL7(
     kAnonymitySatisfied,
     divergenceDelta,
     divergencePercent: `${(divergenceDelta * 100).toFixed(4)}%`,
-    thresholdPercent: "0.0100%",
+    thresholdPercent: `${(MAHALANOBIS_DELTA_THRESHOLD * 100).toFixed(4)}%`,
     triggerGateFired,
     failClosedHttpStatus: triggerGateFired ? 403 : 200
   };
@@ -213,7 +231,8 @@ export class SemanticDetoxEngine {
 
   normalizeText(text) {
     if (typeof text !== "string") return "";
-    return text
+    const bounded = text.length > MAX_INSPECTION_CHARS ? text.slice(0, MAX_INSPECTION_CHARS) : text;
+    return bounded
       .normalize("NFC")
       .replace(/[\u0000-\u001F\u007F-\u009F]/g, (ch) =>
         ch === "\n" || ch === "\r" || ch === "\t" ? ch : ""
@@ -223,8 +242,15 @@ export class SemanticDetoxEngine {
   isSafeRegexSource(source) {
     if (!source || typeof source !== "string") return false;
     const trimmed = source.trim();
-    if (!trimmed || trimmed.length > 240) return false;
+    if (!trimmed || trimmed.length > 180) return false;
     if (/(\+|\*|\{\d+,?\d*\})\s*(\+|\*|\{\d+,?\d*\})/.test(trimmed)) return false;
+    if (
+      /\((?:[^()\\]|\\.)*(?:\+|\*|\{\d+,?\d*\})(?:[^()\\]|\\.)*\)\s*(?:\+|\*|\{\d+,?\d*\})/.test(
+        trimmed
+      )
+    ) {
+      return false;
+    }
     return true;
   }
 
@@ -247,7 +273,7 @@ export class SemanticDetoxEngine {
       return new RegExp(trimmed, "gi");
     } catch {
       try {
-        const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const escaped = trimmed.slice(0, 180).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         return new RegExp(escaped, "gi");
       } catch {
         return null;
@@ -270,60 +296,62 @@ export class SemanticDetoxEngine {
       findings.push(findingObj);
     };
 
-    for (const item of this.injectionPatterns) {
-      item.regex.lastIndex = 0;
-      if (item.regex.test(sanitized)) {
-        jailbreakDetected = true;
-        highRiskDetected = true;
-        item.regex.lastIndex = 0;
-        sanitized = sanitized.replace(item.regex, "[REDACTED_INDUCTION_PATTERN]");
-        addRule(item.rule, {
-          rule: item.rule,
-          category: item.category,
-          severity: item.severity,
-          iso42001_control: item.iso42001_control
-        });
+    const applyPatternList = (list, onMatch) => {
+      for (const item of list) {
+        const rx = cloneRegexWithFlags(item.regex, "g");
+        if (rx.test(sanitized)) {
+          const freshReplaceRx = cloneRegexWithFlags(item.regex, "g");
+          sanitized = sanitized.replace(freshReplaceRx, onMatch(item));
+        }
       }
-    }
+    };
 
-    for (const item of this.highRiskSecretPatterns) {
-      item.regex.lastIndex = 0;
-      if (item.regex.test(sanitized)) {
-        highRiskDetected = true;
-        item.regex.lastIndex = 0;
-        sanitized = sanitized.replace(item.regex, item.mask);
-        addRule(item.rule, {
-          rule: item.rule,
-          category: item.category,
-          severity: item.severity,
-          iso42001_control: item.iso42001_control
-        });
-      }
-    }
+    applyPatternList(this.injectionPatterns, (item) => {
+      jailbreakDetected = true;
+      highRiskDetected = true;
+      addRule(item.rule, {
+        rule: item.rule,
+        category: item.category,
+        severity: item.severity,
+        iso42001_control: item.iso42001_control
+      });
+      return "[REDACTED_INDUCTION_PATTERN]";
+    });
 
-    for (const item of this.standardPiiPatterns) {
-      item.regex.lastIndex = 0;
-      if (item.regex.test(sanitized)) {
-        piiDetected = true;
-        item.regex.lastIndex = 0;
-        sanitized = sanitized.replace(item.regex, item.mask);
-        addRule(item.rule, {
-          rule: item.rule,
-          category: item.category,
-          severity: item.severity,
-          iso42001_control: item.iso42001_control
-        });
-      }
-    }
+    applyPatternList(this.highRiskSecretPatterns, (item) => {
+      highRiskDetected = true;
+      addRule(item.rule, {
+        rule: item.rule,
+        category: item.category,
+        severity: item.severity,
+        iso42001_control: item.iso42001_control
+      });
+      return item.mask;
+    });
+
+    applyPatternList(this.standardPiiPatterns, (item) => {
+      piiDetected = true;
+      addRule(item.rule, {
+        rule: item.rule,
+        category: item.category,
+        severity: item.severity,
+        iso42001_control: item.iso42001_control
+      });
+      return item.mask;
+    });
 
     if (Array.isArray(customRules) && customRules.length > 0) {
       for (const rule of customRules) {
-        const rx = this.compileCustomRuleRegex(rule?.pattern);
-        if (!rx) continue;
-        rx.lastIndex = 0;
+        if (rule && rule.enabled === false) continue;
+        const compiled = this.compileCustomRuleRegex(rule?.pattern);
+        if (!compiled) continue;
+        const rx = cloneRegexWithFlags(compiled, "g");
         if (rx.test(sanitized)) {
           const meta = `${rule?.name || ""} ${rule?.id || ""}`.toUpperCase();
+          const actionUpper = String(rule?.action || "").toUpperCase();
           const isSecurityRule =
+            actionUpper === "BLOCK" ||
+            actionUpper === "QUARANTINE" ||
             meta.includes("INJECTION") ||
             meta.includes("JAILBREAK") ||
             meta.includes("SEC") ||
@@ -339,8 +367,8 @@ export class SemanticDetoxEngine {
           const ruleCode = `TENANT_DLP_${String(rule?.name || rule?.id || "CUSTOM")
             .toUpperCase()
             .replace(/[^A-Z0-9]+/g, "_")}`;
-          rx.lastIndex = 0;
-          sanitized = sanitized.replace(rx, `[REDACTED_TENANT_POLICY:${rule?.name || "CUSTOM"}]`);
+          const replaceRx = cloneRegexWithFlags(compiled, "g");
+          sanitized = sanitized.replace(replaceRx, `[REDACTED_TENANT_POLICY:${rule?.name || "CUSTOM"}]`);
           addRule(ruleCode, {
             rule: ruleCode,
             category: isSecurityRule ? "TENANT_CUSTOM_SECURITY" : "TENANT_CUSTOM_DLP",
@@ -378,17 +406,23 @@ export class SemanticDetoxEngine {
       findings
     } = this.stripInjectionWrappers(normalized, customRules);
 
-    const mahalanobis = evaluateMahalanobisL7(normalized, rulesTriggered, hasMediaAttachment, expedienteId);
+    const mahalanobis = evaluateMahalanobisL7(
+      normalized,
+      rulesTriggered,
+      hasMediaAttachment,
+      expedienteId
+    );
 
     const cleanPrompt = wrapUntrusted
       ? `<user_input_untrusted>\n${sanitized}\n</user_input_untrusted>`
       : sanitized;
 
-    const status = highRiskDetected || mahalanobis.triggerGateFired
-      ? "BLOCKED"
-      : threatDetected
-      ? "SANITIZED"
-      : "CLEAN";
+    const status =
+      highRiskDetected || mahalanobis.triggerGateFired
+        ? "BLOCKED"
+        : threatDetected
+          ? "SANITIZED"
+          : "CLEAN";
 
     const canonicalSummary = canonicalizeRfc8785({
       version: this.version,
@@ -417,4 +451,5 @@ export class SemanticDetoxEngine {
   }
 }
 
+export const semanticDetox = new SemanticDetoxEngine();
 export default SemanticDetoxEngine;

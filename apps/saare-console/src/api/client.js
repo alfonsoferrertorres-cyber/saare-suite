@@ -1,6 +1,8 @@
 // apps/saare-console/src/api/client.js
 import { SAARE_CONFIG } from '../config/saareState';
 
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
+
 function readStorageItem(key = '') {
   if (typeof window === 'undefined' || !key) return '';
   try {
@@ -8,6 +10,16 @@ function readStorageItem(key = '') {
   } catch {
     return '';
   }
+}
+
+function normalizeTenant(id = '') {
+  return String(id || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 32);
 }
 
 function buildTargetUrl(endpoint = '') {
@@ -32,61 +44,99 @@ function buildTargetUrl(endpoint = '') {
   return `${normalizedBase}${prefixedEndpoint}`;
 }
 
-export async function saareFetch(endpoint, options = {}) {
-  let session = {};
+function readStoredSession() {
   try {
     const rawSession = readStorageItem('saare_session');
     const parsedSession = rawSession ? JSON.parse(rawSession) : {};
-    session = parsedSession && typeof parsedSession === 'object' ? parsedSession : {};
+    return parsedSession && typeof parsedSession === 'object' ? parsedSession : {};
   } catch {
-    session = {};
+    return {};
   }
+}
 
-  const token = String(
-    session.token ||
-      readStorageItem('saare_auth_token') ||
-      readStorageItem('saare_token') ||
-      ''
-  )
-    .replace(/^Bearer\s+/i, '')
-    .trim();
+export async function saareFetch(endpoint, options = {}) {
+  const {
+    overrideTenant,
+    overrideRole,
+    headers: customHeaders = {},
+    ...fetchOptions
+  } = options || {};
 
-  const tenant = String(
-    options.overrideTenant ??
-      session.tenantId ??
-      session.tenant ??
-      readStorageItem('saare_tenant_domain') ??
-      readStorageItem('saare_tenant') ??
-      SAARE_CONFIG?.DEFAULT_TENANT ??
-      ''
-  ).trim();
+  const isLoggedOut = readStorageItem(LOGGED_OUT_FLAG_KEY) === '1';
+  const session = isLoggedOut ? {} : readStoredSession();
+
+  const token = isLoggedOut
+    ? ''
+    : String(
+        session.token ||
+          readStorageItem('saare_auth_token') ||
+          readStorageItem('saare_token') ||
+          ''
+      )
+        .replace(/^Bearer\s+/i, '')
+        .trim();
+
+  const rawTenant =
+    overrideTenant !== undefined
+      ? overrideTenant
+      : isLoggedOut
+        ? ''
+        : (session.tenantId ??
+          session.tenant ??
+          readStorageItem('saare_tenant_domain') ??
+          readStorageItem('saare_tenant') ??
+          SAARE_CONFIG?.DEFAULT_TENANT ??
+          '');
+
+  const tenant = normalizeTenant(rawTenant);
 
   const role = String(
-    options.overrideRole ??
-      session.role ??
-      readStorageItem('saare_user_role') ??
-      SAARE_CONFIG?.DEFAULT_ROLE ??
-      ''
+    overrideRole !== undefined
+      ? overrideRole
+      : isLoggedOut
+        ? ''
+        : (session.role ?? readStorageItem('saare_user_role') ?? SAARE_CONFIG?.DEFAULT_ROLE ?? '')
   ).trim();
 
   const targetUrl = buildTargetUrl(endpoint);
-  const { overrideTenant, overrideRole, headers: customHeaders, ...fetchOptions } = options;
+  const isFormData =
+    typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
+
+  const mergedCustomHeaders = Object.fromEntries(
+    Object.entries(customHeaders || {}).filter(([, val]) => val !== undefined && val !== null)
+  );
 
   const headers = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(tenant ? { 'x-saare-tenant': tenant } : {}),
     ...(role ? { 'x-saare-role': role } : {}),
-    ...(customHeaders || {})
+    ...mergedCustomHeaders
   };
 
-  const response = await fetch(targetUrl, {
-    ...fetchOptions,
-    headers
-  });
+  let response;
+  try {
+    response = await fetch(targetUrl, {
+      ...fetchOptions,
+      headers
+    });
+  } catch (err) {
+    const networkMsg = err?.message || 'Error de red o conexión con el Control Plane.';
+    return {
+      ok: false,
+      status: 0,
+      error: networkMsg,
+      message: networkMsg,
+      data: {},
+      rawText: ''
+    };
+  }
 
   if (response.status === 401 || response.status === 403) {
-    console.warn('[SAARE Security] Sesión o tenant no autorizados');
+    console.warn('[SAARE Security] Sesión o tenant no autorizados', {
+      status: response.status,
+      tenant: tenant || 'sin-tenant'
+    });
   }
 
   const rawText = await response.text().catch(() => '');

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "deps:master": "npm install && bash ./scripts/master-deps.sh",
+    "typecheck": "tsc --noEmit",
+    "deps:master": "npm ci && bash ./scripts/master-deps.sh",
     "build:master": "npm run deps:master && npm run build"
   },
   "dependencies": {

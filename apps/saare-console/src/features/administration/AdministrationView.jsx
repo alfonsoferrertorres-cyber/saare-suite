@@ -16,10 +16,11 @@ const RBAC_ROLE_OPTIONS = [
 ];
 
 function buildDefaultSeatsForTenant(cleanTenant = '', currentEmail = '') {
-  const ownerEmail = String(currentEmail || 'alfonsosb1@gmail.com').trim() || 'alfonsosb1@gmail.com';
+  const ownerEmail =
+    String(currentEmail || '').trim().toLowerCase() || 'operador@saare.local';
   return [
     {
-      id: `owner-${cleanTenant || 'DEFAULT'}`,
+      id: `owner-${cleanTenant || 'GLOBAL_ORG'}`,
       name: 'Operador Principal',
       email: ownerEmail,
       role: 'CISO ADMIN (NIVEL 4)',
@@ -34,7 +35,7 @@ function readSeatsForTenant(cleanTenant = '', currentEmail = '') {
   if (typeof window === 'undefined') {
     return buildDefaultSeatsForTenant(cleanTenant, currentEmail);
   }
-  const key = `${SEATS_STORAGE_PREFIX}${cleanTenant || 'DEFAULT'}`;
+  const key = `${SEATS_STORAGE_PREFIX}${cleanTenant || 'GLOBAL_ORG'}`;
   try {
     const raw =
       window.sessionStorage?.getItem(key) ||
@@ -55,7 +56,7 @@ function readSeatsForTenant(cleanTenant = '', currentEmail = '') {
 
 function writeSeatsForTenant(cleanTenant = '', seats = []) {
   if (typeof window === 'undefined') return;
-  const key = `${SEATS_STORAGE_PREFIX}${cleanTenant || 'DEFAULT'}`;
+  const key = `${SEATS_STORAGE_PREFIX}${cleanTenant || 'GLOBAL_ORG'}`;
   try {
     const serialized = JSON.stringify(Array.isArray(seats) ? seats : []);
     window.localStorage?.setItem(key, serialized);
@@ -70,6 +71,37 @@ function maskCredentialRef(rawRef = '') {
   if (!clean) return 'No disponible';
   if (clean.length <= 8) return `${clean.slice(0, 2)}***`;
   return `${clean.slice(0, 6)}...${clean.slice(-4)}`;
+}
+
+async function parseFetchPayload(res) {
+  if (!res || typeof res !== 'object') {
+    return { ok: false, status: 0, data: null, rawText: '', error: '' };
+  }
+  if (res.data && typeof res.data === 'object') {
+    return {
+      ok: Boolean(res.ok),
+      status: res.status || 0,
+      data: res.data,
+      rawText: typeof res.rawText === 'string' ? res.rawText : JSON.stringify(res.data),
+      error: res.error || ''
+    };
+  }
+  const rawText = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
+  let data = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = null;
+    }
+  }
+  return {
+    ok: Boolean(res.ok),
+    status: res.status || 0,
+    data,
+    rawText,
+    error: res.error || ''
+  };
 }
 
 export default function AdministrationView({
@@ -120,7 +152,7 @@ export default function AdministrationView({
   const [apiTokensList, setApiTokensList] = useState([]);
 
   const activeTenant = sanitizeTenantCode(tenantId || '');
-  const tenantLabel = activeTenant || 'Sin asignar';
+  const tenantLabel = activeTenant || 'GLOBAL_ORG';
 
   const [seatsPanelOpen, setSeatsPanelOpen] = useState(false);
   const [seatsList, setSeatsList] = useState(() => readSeatsForTenant(activeTenant, userEmail));
@@ -137,10 +169,10 @@ export default function AdministrationView({
   }, [activeTenant, userEmail]);
 
   useEffect(() => {
-    if (userEmail && !loginEmail) {
-      setLoginEmail(userEmail);
+    if (userEmail) {
+      setLoginEmail((prev) => prev || userEmail);
     }
-  }, [userEmail, loginEmail]);
+  }, [userEmail]);
 
   const effectiveTokenPresent = Boolean(
     hasSessionToken ||
@@ -186,6 +218,11 @@ export default function AdministrationView({
 
   const handleAssignSeat = (e) => {
     e.preventDefault();
+    if (!can(CONSOLE_ACTIONS.MANAGE_TENANTS) && !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)) {
+      setFeedback('Permiso denegado para asignar asientos en el organigrama.', 'error');
+      return;
+    }
+
     const cleanMail = String(newSeatEmail || '').trim().toLowerCase();
     const cleanName = String(newSeatName || '').trim() || cleanMail.split('@')[0] || 'Operador';
     if (!cleanMail || !cleanMail.includes('@')) {
@@ -220,6 +257,11 @@ export default function AdministrationView({
   };
 
   const handleRevokeSeat = (seatId) => {
+    if (!can(CONSOLE_ACTIONS.MANAGE_TENANTS) && !can(CONSOLE_ACTIONS.MANAGE_CREDENTIALS)) {
+      setFeedback('Permiso denegado para retirar asientos del organigrama.', 'error');
+      return;
+    }
+
     const target = seatsList.find((s) => s.id === seatId);
     if (!target) return;
     if (target.isOwner) {
@@ -556,18 +598,20 @@ export default function AdministrationView({
     setFeedback(`Verificando credencial y licencia para ${tenantLabel}...`, 'info');
 
     try {
-      const res = await saareFetch('/auth/verifylicense', {
+      const rawRes = await saareFetch('/auth/verifylicense', {
         method: 'POST',
         overrideTenant: activeTenant || undefined,
         body: JSON.stringify({ purpose: 'AUDIT_TOKEN' })
       });
-      const data = res?.data && typeof res.data === 'object' ? res.data : res || {};
-      if (!res?.ok) {
+      const parsed = await parseFetchPayload(rawRes);
+      const data = parsed.data && typeof parsed.data === 'object' ? parsed.data : {};
+
+      if (!parsed.ok) {
         const defaultMsg =
-          res?.status === 401
+          parsed.status === 401
             ? 'Sesión no autorizada o token inválido (HTTP 401).'
-            : `Error HTTP ${res?.status || 'desconocido'}`;
-        throw new Error(data?.message || data?.error || res?.error || defaultMsg);
+            : `Error HTTP ${parsed.status || 'desconocido'}`;
+        throw new Error(data?.message || data?.error || parsed.error || defaultMsg);
       }
 
       const summary = {
@@ -656,24 +700,27 @@ export default function AdministrationView({
         return;
       }
 
-      const res = await saareFetch('/forensics/manifest', {
+      const rawRes = await saareFetch('/forensics/manifest', {
         method: 'GET',
         overrideTenant: activeTenant || undefined
       });
-      const rawText = typeof res?.rawText === 'string' ? res.rawText : '';
-      const parsedData = res?.data && typeof res.data === 'object' ? res.data : null;
+      const parsed = await parseFetchPayload(rawRes);
 
-      if (!res?.ok) {
+      if (!parsed.ok) {
         const defaultMsg =
-          res?.status === 401
+          parsed.status === 401
             ? 'Sesión no autorizada o token inválido (HTTP 401).'
-            : `Error HTTP ${res?.status || 'desconocido'}`;
-        throw new Error(parsedData?.message || parsedData?.error || res?.error || defaultMsg);
+            : `Error HTTP ${parsed.status || 'desconocido'}`;
+        throw new Error(
+          parsed.data?.message || parsed.data?.error || parsed.error || defaultMsg
+        );
       }
 
       if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-        const fileSlug = activeTenant || 'CONTEXTO';
-        const contentToSave = parsedData ? JSON.stringify(parsedData, null, 2) : rawText || '{}';
+        const fileSlug = activeTenant || 'GLOBAL_ORG';
+        const contentToSave = parsed.data
+          ? JSON.stringify(parsed.data, null, 2)
+          : parsed.rawText || '{}';
         const blob = new Blob([contentToSave], {
           type: 'application/json;charset=utf-8'
         });
@@ -730,19 +777,24 @@ export default function AdministrationView({
       if (typeof onGenerateAuditToken === 'function') {
         await onGenerateAuditToken();
       } else {
-        const res = await saareFetch('/auth/audit-token', {
+        const rawRes = await saareFetch('/auth/audit-token', {
           method: 'POST',
           overrideTenant: activeTenant || undefined,
           body: JSON.stringify({ purpose: 'AUDIT_TOKEN' })
         });
-        const data = res?.data && typeof res.data === 'object' ? res.data : res || {};
-        if (!res?.ok) {
+        const parsed = await parseFetchPayload(rawRes);
+        const data = parsed.data && typeof parsed.data === 'object' ? parsed.data : {};
+
+        if (!parsed.ok) {
           throw new Error(
-            data?.message || data?.error || res?.error || `Error HTTP ${res?.status || 'desconocido'}`
+            data?.message ||
+              data?.error ||
+              parsed.error ||
+              `Error HTTP ${parsed.status || 'desconocido'}`
           );
         }
         if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-          const fileSlug = activeTenant || 'CONTEXTO';
+          const fileSlug = activeTenant || 'GLOBAL_ORG';
           const blob = new Blob([JSON.stringify(data, null, 2)], {
             type: 'application/json;charset=utf-8'
           });
@@ -794,7 +846,11 @@ export default function AdministrationView({
         ? UI_THEME.green
         : UI_THEME.blue;
   const bannerBg =
-    statusTone === 'error' ? UI_THEME.redBg : statusTone === 'success' ? UI_THEME.greenBg : UI_THEME.blueBg;
+    statusTone === 'error'
+      ? UI_THEME.redBg
+      : statusTone === 'success'
+        ? UI_THEME.greenBg
+        : UI_THEME.blueBg;
   const bannerBorder =
     statusTone === 'error'
       ? UI_THEME.redBorder
@@ -838,7 +894,7 @@ export default function AdministrationView({
     borderRadius: '8px',
     background: UI_THEME.secondaryBtnBg,
     color: disabled ? UI_THEME.textMuted : UI_THEME.secondaryBtnText,
-    border: `1px solid ${UI_THEME.borderStrong}`,
+    border: `1px solid ${disabled ? UI_THEME.border : UI_THEME.borderStrong}`,
     fontSize: '0.73rem',
     fontWeight: '600',
     cursor: disabled ? 'not-allowed' : 'pointer'
@@ -865,9 +921,14 @@ export default function AdministrationView({
       >
         <div style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={labelStyle}>Tenant activo</span>
-            <StatusPill tone={activeTenant ? 'teal' : 'neutral'} mono size="xs" style={{ fontWeight: '700' }}>
-              {activeTenant ? 'AISLADO' : 'VACÍO'}
+            <span style={labelStyle}>Tenant / Organigrama</span>
+            <StatusPill
+              tone={activeTenant ? 'teal' : 'neutral'}
+              mono
+              size="xs"
+              style={{ fontWeight: '700' }}
+            >
+              {activeTenant ? 'AISLADO' : 'GLOBAL'}
             </StatusPill>
           </div>
           <strong
@@ -877,7 +938,7 @@ export default function AdministrationView({
             {tenantLabel}
           </strong>
           <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
-            {activeTenant ? 'Contexto aislado por tenant' : 'Sin tenant seleccionado'}
+            {activeTenant ? 'Contexto de organigrama activo' : 'Sin tenant de organigrama asignado'}
           </span>
         </div>
 
@@ -982,7 +1043,7 @@ export default function AdministrationView({
 
       <section style={cardStyle} aria-label="Cambio de contexto de tenant">
         <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
-          Contexto de Tenant
+          Contexto de Tenant / Organigrama
         </h3>
         <form
           onSubmit={handleApplyTenantContext}
@@ -992,7 +1053,7 @@ export default function AdministrationView({
             type="text"
             value={tenantDraft}
             onChange={(e) => setTenantDraft(e.target.value)}
-            placeholder="Identificador de tenant (ej. TENANT_DEMO)"
+            placeholder="Identificador de organigrama o tenant (ej. ORG_GRC)"
             aria-label="Identificador de tenant"
             style={{ ...inputStyle, minWidth: '220px', flex: '1 1 220px' }}
           />

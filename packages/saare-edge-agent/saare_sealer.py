@@ -2,9 +2,48 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def normalize_decision(decision: Any) -> str:
+    val = str(decision or "").strip().upper()
+    if val in {"DENY", "BLOCK", "BLOCKED", "RECHAZADO", "REJECTED"}:
+        return "DENY"
+    if val in {"SANITIZED", "REDACT", "REDACTED"}:
+        return "SANITIZED"
+    return "ALLOW"
+
+
+def decision_to_ledger_verdict(decision: Any) -> str:
+    norm = normalize_decision(decision)
+    return "RECHAZADO" if norm == "DENY" else "VALIDADO"
+
+
+def _canonical_entry_bytes(entry: Any) -> bytes:
+    if isinstance(entry, (dict, list)):
+        serialized = json.dumps(
+            entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        return serialized.encode("utf-8")
+    return str(entry).encode("utf-8")
+
+
+def _parse_secret_bytes(raw_secret: Any) -> bytes:
+    raw = str(raw_secret or "").strip()
+    if not raw:
+        raise ValueError("Clave secreta vacía.")
+    if len(raw) == 64 and all(c in "0123456789abcdefABCDEF" for c in raw):
+        return bytes.fromhex(raw)
+    return raw.encode("utf-8")
+
+
+def _sanitize_tenant(raw_tenant: Any) -> str:
+    clean = re.sub(r"[^A-Z0-9_-]", "_", str(raw_tenant or "").strip().upper())
+    clean = re.sub(r"_+", "_", clean).strip("_")[:32]
+    return clean if len(clean) >= 2 else "DEFAULT_TENANT"
 
 
 def compute_merkle_root_hex(log_entries: List[Any]) -> str:
@@ -12,7 +51,7 @@ def compute_merkle_root_hex(log_entries: List[Any]) -> str:
         return hashlib.sha256(b"").hexdigest()
 
     current_level = [
-        hashlib.sha256(str(entry).encode("utf-8")).digest()
+        hashlib.sha256(_canonical_entry_bytes(entry)).digest()
         for entry in log_entries
     ]
 
@@ -28,29 +67,28 @@ def compute_merkle_root_hex(log_entries: List[Any]) -> str:
     return current_level[0].hex()
 
 
-def _resolve_secret_bytes(secret_key_hex: Optional[str] = None) -> tuple[bytes, str, str]:
+def _resolve_secret_bytes(
+    secret_key_hex: Optional[str] = None,
+) -> Tuple[bytes, str, str, bool]:
     env_secret = os.environ.get("SAARE_HMAC_SECRET_KEY", "").strip()
-    if secret_key_hex:
-        clean_hex = secret_key_hex.strip()
-        secret_bytes = (
-            bytes.fromhex(clean_hex)
-            if len(clean_hex) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in clean_hex)
-            else clean_hex.encode("utf-8")
-        )
+    if secret_key_hex is not None and str(secret_key_hex).strip():
+        secret_bytes = _parse_secret_bytes(secret_key_hex)
         key_source = "EXPLICIT_ARGUMENT"
+        is_ephemeral = False
     elif env_secret:
-        secret_bytes = (
-            bytes.fromhex(env_secret)
-            if len(env_secret) == 64 and all(c in "0123456789abcdefABCDEF" for c in env_secret)
-            else env_secret.encode("utf-8")
-        )
+        secret_bytes = _parse_secret_bytes(env_secret)
         key_source = "ENV:SAARE_HMAC_SECRET_KEY"
+        is_ephemeral = False
     else:
         secret_bytes = secrets.token_bytes(32)
         key_source = "EPHEMERAL_RUNTIME_32B"
+        is_ephemeral = True
+        print(
+            "[!] Aviso: SAARE_HMAC_SECRET_KEY no definida. Sello firmado con clave efimera no persistente."
+        )
 
     key_id = hashlib.sha256(secret_bytes).hexdigest()[:16]
-    return secret_bytes, key_source, key_id
+    return secret_bytes, key_source, key_id, is_ephemeral
 
 
 def generate_saare_seal(
@@ -62,7 +100,9 @@ def generate_saare_seal(
 ) -> Dict[str, Any]:
     print("[*] Ejecutando motor criptografico nativo S.A.A.R.E. MS3V...")
 
-    secret_bytes, key_source, key_id = _resolve_secret_bytes(secret_key_hex)
+    secret_bytes, key_source, key_id, is_ephemeral = _resolve_secret_bytes(
+        secret_key_hex
+    )
     root_merkle = compute_merkle_root_hex(log_entries)
     signature_hex = hmac.new(
         secret_bytes,
@@ -70,31 +110,33 @@ def generate_saare_seal(
         hashlib.sha256,
     ).hexdigest()
 
-    resolved_dossier = (
+    raw_dossier = (
         str(dossier_id).strip()
         if dossier_id
         else os.environ.get("SAARE_DOSSIER_ID", "MS3V-RECON-VALID-2026-ALF-0521").strip()
     )
-    resolved_order = (
+    raw_order = (
         str(audit_order).strip()
         if audit_order
         else os.environ.get("SAARE_AUDIT_ORDER", "SEC-EMP-MONOPOLIO-2026-X9").strip()
     )
-    tenant_context = (
+    raw_tenant = (
         str(tenant_id).strip()
         if tenant_id
         else os.environ.get("SAARE_TENANT_ID", "DEFAULT_TENANT").strip()
     )
 
     return {
-        "tenant_id": tenant_context,
-        "expediente": resolved_dossier,
-        "orden_auditoria": resolved_order,
+        "tenant_id": _sanitize_tenant(raw_tenant),
+        "expediente": raw_dossier,
+        "orden_auditoria": raw_order,
         "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "estado": "INTEGRO_VERIFICABLE",
+        "estado": "EFIMERO_NO_VERIFICABLE_EXTERNO" if is_ephemeral else "INTEGRO_VERIFICABLE",
         "algoritmo_firma": "HMAC-SHA256",
+        "key_id": key_id,
         "key_id_sha256_prefix": key_id,
         "key_source": key_source,
+        "entries_count": len(log_entries) if log_entries else 0,
         "root_merkle_bound": root_merkle,
         "firma_digital_hex": signature_hex,
         "capa_ejecucion": "L7 (Application Layer Interception)",
@@ -108,23 +150,25 @@ def generate_saare_seal(
     }
 
 
-def verify_saare_seal(seal_certificate: Dict[str, Any], secret_key_hex_or_str: str) -> bool:
+def verify_saare_seal(
+    seal_certificate: Dict[str, Any], secret_key_hex_or_str: Any
+) -> bool:
     if not isinstance(seal_certificate, dict):
         return False
     root_merkle = str(seal_certificate.get("root_merkle_bound", "") or "").strip()
     expected_sig = str(seal_certificate.get("firma_digital_hex", "") or "").strip()
-    raw = str(secret_key_hex_or_str or "").strip()
-    if not root_merkle or not expected_sig or not raw:
+    if not root_merkle or not expected_sig:
         return False
 
-    secret_bytes = (
-        bytes.fromhex(raw)
-        if len(raw) == 64 and all(c in "0123456789abcdefABCDEF" for c in raw)
-        else raw.encode("utf-8")
-    )
+    try:
+        secret_bytes = _parse_secret_bytes(secret_key_hex_or_str)
+        merkle_bytes = bytes.fromhex(root_merkle)
+    except ValueError:
+        return False
+
     computed_sig = hmac.new(
         secret_bytes,
-        bytes.fromhex(root_merkle),
+        merkle_bytes,
         hashlib.sha256,
     ).hexdigest()
     return hmac.compare_digest(computed_sig.lower(), expected_sig.lower())

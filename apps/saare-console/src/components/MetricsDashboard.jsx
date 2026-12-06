@@ -2,9 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { SAARE_CONFIG } from '../config/saareState';
 
+const normalizeTenantCode = (val = '') =>
+  String(val || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 32);
+
 export const MetricsDashboard = ({ tenantId: propTenantId }) => {
   const { token, tenantId: authTenantId } = useAuth();
-  const activeTenantId = String(propTenantId || authTenantId || '').trim();
+  const activeTenantId = normalizeTenantCode(propTenantId || authTenantId || '');
 
   const [metrics, setMetrics] = useState({
     total_prompts: 0,
@@ -32,6 +41,7 @@ export const MetricsDashboard = ({ tenantId: propTenantId }) => {
 
       try {
         const rawBase =
+          SAARE_CONFIG?.CONTROL_PLANE_URL ||
           SAARE_CONFIG?.API_BASE_URL ||
           (typeof import.meta !== 'undefined' && import.meta.env?.VITE_CONTROL_PLANE_URL) ||
           (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ||
@@ -45,13 +55,17 @@ export const MetricsDashboard = ({ tenantId: propTenantId }) => {
           .replace(/\/v1$/i, '');
 
         const headers = {
+          'Content-Type': 'application/json',
           'x-saare-tenant': activeTenantId
         };
         if (token) {
-          headers.Authorization = `Bearer ${token}`;
+          headers.Authorization = `Bearer ${String(token).replace(/^Bearer\s+/i, '').trim()}`;
         }
 
-        const response = await fetch(`${baseUrl}/v1/metrics/tenants`, { headers });
+        const response = await fetch(
+          `${baseUrl}/api/v1/metrics/tenants?tenant=${encodeURIComponent(activeTenantId)}`,
+          { headers }
+        );
         if (!response.ok) {
           throw new Error(`Error HTTP ${response.status}`);
         }
@@ -59,16 +73,15 @@ export const MetricsDashboard = ({ tenantId: propTenantId }) => {
         const data = await response.json();
 
         if (!cancelled) {
-          if (data?.success && Array.isArray(data.data)) {
-            const currentTenantMetric = data.data.find((t) => t.tenant_id === activeTenantId) || {
-              total_prompts: 0,
-              aprobados: 0,
-              bloqueados_pii: 0
-            };
-            setMetrics(currentTenantMetric);
-          } else {
-            setMetrics({ total_prompts: 0, aprobados: 0, bloqueados_pii: 0 });
-          }
+          const rows = Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+          const currentTenantMetric = rows.find(
+            (t) => normalizeTenantCode(t?.tenant_id || t?.tenantId) === activeTenantId
+          ) || {
+            total_prompts: 0,
+            aprobados: 0,
+            bloqueados_pii: 0
+          };
+          setMetrics(currentTenantMetric);
         }
       } catch (err) {
         if (!cancelled) {

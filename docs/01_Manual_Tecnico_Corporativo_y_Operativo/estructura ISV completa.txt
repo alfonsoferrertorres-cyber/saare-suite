@@ -1,0 +1,104 @@
+CLOUD_ISV_DESARROLLO_AGOSTO/
+│
+├── .github/                      # Automatizaciones CI/CD
+├── runtime/                      # NÚCLEO AGENTE EXTENSIÓN (RAM L7)
+│   ├── manifest.json             # Manifiesto MV3 con permisos storage y match LLMs
+│   ├── inject.js                 # Interceptor L7 en RAM (fetch / XMLHttpRequest hook)
+│   ├── content.js                # Puente DOM, modal de bloqueo y extractor de cuenta
+│   ├── background.js             # Telemetría, resolución de identidad y envío a KV
+│   ├── popup.html / popup.js     # Interfaz de estado y sincronización con el vault
+│   └── storage_managed.json      # Políticas corporativas inyectadas
+│
+├── control-plane/                # API GATEWAY & VAULT BACKEND (Cloudflare Worker)
+│   ├── server.js                 # Núcleo API L7 (/auth, /runs, /custom-rules, /verify)
+│   ├── wrangler.toml             # Bindings de Cloudflare KV (SAARE_VAULT_KV)
+│   └── package.json
+│
+├── saare-suite/                  # PORTAL CORPORATIVO (saare.es)
+│   ├── src/
+│   │   ├── App.jsx               # Landing comercial, calculadora Stripe, Auth/Reset y descargas
+│   │   ├── main.jsx / index.css  # Punto de montaje Vite
+│   │   └── ...
+│   ├── public/
+│   │   ├── saare-runtime-v8.2.zip # Archivo empaquetado para distribución directa
+│   │   └── certificado_integridad.png
+│   ├── package.json / vite.config.js
+│   └── wrangler.toml
+│
+├── saare-console/                # CONSOLA FORENSE GRC (console.saare.es)
+│   ├── src/
+│   │   ├── App.jsx               # Monitor RUNLIVE, panel de auditoría y métricas ISO 42001
+│   │   ├── main.jsx / index.css
+│   │   └── ...
+│   ├── package.json / vite.config.js
+│   └── wrangler.toml
+│
+├── pnpm-workspace.yaml           # Configuración de monorepositorio
+├── package.json                  # Scripts globales de ejecución
+└── .gitignore                    # Filtro de node_modules, dist y variables de entorno
+Organización
+Correo Electrónico
+Contraseña
+Rol
+API Keysaare 
+
+
+alfonel.abuelo.del.punk@gmail.com
+
+AlfonMaster2026!
+
+CISO / Global Admin
+
+sk_saare_admin_abuelo_2607076315021
+
+-------------------------------------------
+
+PATRI
+
+pmaiquess@gmail.com
+
+PatriMaster2026!
+
+CISO / Global Admin
+
+sk_saare_admin_patri_2607076315022
+
+----------------------------------------------------
+
+
+### 1. Auditoría de las Carpetas del Proyecto
+
+Las cuatro carpetas operativas muestran una estructura completamente limpia y sin archivos conflictivos:
+
+* **`runtime/` (9 elementos):** Contiene exclusivamente el agente L7 (`background.js`, `content.js`, `inject.js`, `popup.html`, `manifest.json`, `install_silent.bat`) y su configuración sincronizada `saare_config.json`. Sin código muerto.
+* **`control-plane/` (7 elementos):** Se han eliminado todos los archivos residuales de Express/Node. Solo conserva `src/index.js`, `wrangler.toml`, `.env`, dependencias y la caché local de Wrangler.
+* **`saare-suite/` (16 elementos):** Landing comercial y monorepo unificado. Posee su pipeline completo (`src/`, `public/`, `dist/`, Tailwind, PostCSS, Vite y Wrangler Pages). Sin duplicidades de variables locales ni carpetas `.github` redundantes.
+* **`saare-console/` (9 elementos):** Consola forense depurada. Solo contiene `src/` (con el cockpit de doble rol y gatekeeper de Bóveda KV), `public/`, `dist/`, `index.html` y configs de Vite/Wrangler.
+
+
+
+---
+
+### 2. Estado Actual del Proyecto: Fase de Operación Comercial y Producción Activa
+
+El proyecto se encuentra en **Estado 100% Operativo y Desplegado en Producción (Release v7.0 PRO / v6.0.0 API)**:
+
+1. **Gobernanza y Aislamiento L7:** El cortafuegos de memoria (*Zero-Submission*) valida peticiones en caliente y protege buffers con latencia $p95 = 0.0326\text{ ms}$.
+2. **Bóveda KV:** La persistencia temporal (TTL de 7 días) aprovisiona credenciales para empresas y bloquea claves no autorizadas o caducadas con código de redirección a Stripe.
+3. **Gobierno Delegado B2B2B:** Los auditores y consultoras disponen de generación de mandatos criptográficos y selector de clientes (*Tenant Switcher*), mientras que las empresas operan con sus puestos y monitorización DORA.
+
+
+4. **Distribución del Agente:** El paquete descargable `saare-sdk.zip` se compila y entrega dinámicamente desde el portal.
+
+---
+
+### 3. Mapa de URLs de Despliegue en Producción
+
+| Módulo | Dominio / URL de Producción | Función Principal |
+| --- | --- | --- |
+| **Landing & Embudo** | **`[https://saare.es](https://saare.es)`** | Portal comercial, calculadora de asientos, solicitud de Sandbox de 7 días, validación del expediente pericial de 10 pasos y login de clientes. |
+| **Consola Forense GRC** | **`[https://console.saare.es](https://console.saare.es)`** | Cockpit privado protegido por Gatekeeper. Modo Empresa (telemetría SLA DORA y buffer RAM) y Modo Auditor (mandatos B2B2B y peritaje multicliente).
+
+ |
+| **API Gateway L7** | **`[https://api.saare.es](https://api.saare.es)`** | Cloudflare Worker perimetral stateless: endpoints `/api/v1/health`, `/api/v1/auth/*`, `/api/v1/delegation/*` y `/api/v1/intercept`. |
+| **Control de Versiones** | **`[https://github.com/alfonsoferrertorres-cyber/saare-suite](https://github.com/alfonsoferrertorres-cyber/saare-suite)`** | Repositorio GitHub con todo el código fuente sincronizado y sellado en la rama `main`. |

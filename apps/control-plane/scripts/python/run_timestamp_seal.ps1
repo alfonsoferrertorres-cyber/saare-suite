@@ -1,12 +1,7 @@
-<#
-.SYNOPSIS
-    Motor de sellado criptográfico y sellado temporal RFC 3161 para S.A.A.R.E.
-.DESCRIPTION
-    Calcula el digest SHA-256 del archivo o hash indicado, genera 00_MANIFIESTO_SELLO_TEMPORAL.json,
-    actualiza root_digest.sha256 y, si se indica -TsaUrl y OpenSSL está disponible, solicita
-    y guarda la respuesta binaria RFC 3161 (.tsr).
-#>
 param(
+    [Parameter(Mandatory = $true)]
+    [string]$TenantId,
+    [string]$EntityName = "",
     [string]$TargetFile = ".\00_MANIFIESTO_CRIPTOGRAFICO_SHA256.txt",
     [string]$TsHash = "",
     [string]$TsaUrl = "",
@@ -15,6 +10,12 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+$cleanTenant = ($TenantId.Trim().ToUpperInvariant() -replace '[^A-Z0-9_-]', '_') -replace '_+', '_'
+$cleanTenant = $cleanTenant.Trim('_')
+if ($cleanTenant.Length -lt 2) {
+    throw "TENANT_REQUIRED: Indique un -TenantId valido (minimo 2 caracteres)."
+}
 
 if (-not (Test-Path -Path $OutDir)) {
     New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
@@ -33,7 +34,7 @@ if (-not [string]::IsNullOrWhiteSpace($TsHash)) {
     throw "No se encontro el archivo '$TargetFile' ni se suministro un -TsHash valido."
 }
 
-$rootDigestPath = Join-Path $resolvedOutDir "root_digest.sha256"
+$rootDigestPath = Join-Path $resolvedOutDir "root_digest_$cleanTenant.sha256"
 Set-Content -Path $rootDigestPath -Value "$computedSha256  $(Split-Path -Path $sourceArtifact -Leaf)" -Encoding UTF8
 
 $tsaStatus = "LOCAL_DIGEST_ANCHORED_PENDING_TSA"
@@ -41,8 +42,8 @@ $tsrPath = $null
 $opensslCmd = Get-Command "openssl" -ErrorAction SilentlyContinue
 
 if (-not [string]::IsNullOrWhiteSpace($TsaUrl) -and $null -ne $opensslCmd) {
-    $tsqPath = Join-Path $resolvedOutDir "00_SELLO_TEMPORAL.tsq"
-    $tsrPath = Join-Path $resolvedOutDir "00_SELLO_TEMPORAL.tsr"
+    $tsqPath = Join-Path $resolvedOutDir "00_SELLO_TEMPORAL_$cleanTenant.tsq"
+    $tsrPath = Join-Path $resolvedOutDir "00_SELLO_TEMPORAL_$cleanTenant.tsr"
 
     & $opensslCmd.Source ts -query -digest $computedSha256 -sha256 -cert -out $tsqPath
     if ($LASTEXITCODE -eq 0 -and (Test-Path -Path $tsqPath)) {
@@ -58,24 +59,21 @@ if (-not [string]::IsNullOrWhiteSpace($TsaUrl) -and $null -ne $opensslCmd) {
 }
 
 $sealRecord = [ordered]@{
-    expediente                   = "MS3V-RECON-VALID-2026-ALF-0521"
-    orden_auditoria              = "IA-2026-VAL-AUD-8842-XF"
-    titular                      = "Alfonso Ferrer Torres (48553065L)"
-    entidad                      = "MS3V S.A.A.R.E. SL"
-    timestamp_emision_utc        = $timestampIso
-    artefacto_origen             = $sourceArtifact
-    sha256_digest                = $computedSha256
-    root_digest_file             = $rootDigestPath
-    rfc3161_tsa_url              = if ([string]::IsNullOrWhiteSpace($TsaUrl)) { $null } else { $TsaUrl }
-    rfc3161_tsr_file             = $tsrPath
-    estado_sellado_temporal      = $tsaStatus
-    estado_custodia              = "CUSTODIA_INMUTABLE_LEY_1_2019"
-    validez_procesal             = "Art_326_LEC"
+    tenant_id               = $cleanTenant
+    entidad                 = if ([string]::IsNullOrWhiteSpace($EntityName)) { $cleanTenant } else { $EntityName.Trim() }
+    public_key_ref          = "AFT-X9"
+    timestamp_emision_utc   = $timestampIso
+    artefacto_origen        = $sourceArtifact
+    sha256_digest           = $computedSha256
+    root_digest_file        = $rootDigestPath
+    rfc3161_tsa_url         = if ([string]::IsNullOrWhiteSpace($TsaUrl)) { $null } else { $TsaUrl }
+    rfc3161_tsr_file        = $tsrPath
+    estado_sellado_temporal = $tsaStatus
+    estado_custodia         = "CUSTODIA_INMUTABLE_LEY_1_2019"
+    validez_procesal        = "Art_326_LEC"
 }
 
-$manifestPath = Join-Path $resolvedOutDir "00_MANIFIESTO_SELLO_TEMPORAL.json"
+$manifestPath = Join-Path $resolvedOutDir "00_MANIFIESTO_SELLO_TEMPORAL_$cleanTenant.json"
 $sealRecord | ConvertTo-Json -Depth 5 | Set-Content -Path $manifestPath -Encoding UTF8
 
-Write-Host "[+] Manifiesto de sello generado en: $manifestPath" -ForegroundColor Green
-Write-Host "[+] SHA-256 vinculado: $computedSha256" -ForegroundColor Yellow
-Write-Host "[+] Estado RFC 3161: $tsaStatus" -ForegroundColor Cyan
+Write-Host "[+] Manifiesto [$cleanTenant] generado en: $manifestPath" -ForegroundColor Green

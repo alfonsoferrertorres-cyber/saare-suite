@@ -1,6 +1,7 @@
 // apps/control-plane/src/engines/evidenceVaultEngine.js — S.A.A.R.E. Evidence Vault Engine (SGP 1.0 + RFC 8785 JCS)
 
-const DEFAULT_EXPEDIENTE_REF = "MS3V-SGP1.0-MASTER-2026";
+const DEFAULT_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
+const DEFAULT_TENANT_REF = "DEFAULT";
 
 export function canonicalizeRfc8785(val) {
   if (val === null || typeof val !== "object") {
@@ -13,11 +14,15 @@ export function canonicalizeRfc8785(val) {
     return "[" + val.map((item) => canonicalizeRfc8785(item)).join(",") + "]";
   }
   const keys = Object.keys(val).sort();
-  return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalizeRfc8785(val[k])).join(",") + "}";
+  return (
+    "{" +
+    keys.map((k) => JSON.stringify(k) + ":" + canonicalizeRfc8785(val[k])).join(",") +
+    "}"
+  );
 }
 
-function normalizeTenantId(rawTenant) {
-  if (!rawTenant || typeof rawTenant !== "string") return "DEFAULT_TENANT";
+export function normalizeTenantId(rawTenant, fallback = DEFAULT_TENANT_REF) {
+  if (!rawTenant || typeof rawTenant !== "string") return fallback;
   return (
     rawTenant
       .trim()
@@ -25,7 +30,7 @@ function normalizeTenantId(rawTenant) {
       .replace(/[^A-Z0-9_-]/g, "_")
       .replace(/_+/g, "_")
       .replace(/^_|_$/g, "")
-      .slice(0, 32) || "DEFAULT_TENANT"
+      .slice(0, 32) || fallback
   );
 }
 
@@ -41,9 +46,11 @@ export class EvidenceVaultEngine {
   constructor(env) {
     this.env = env;
     this.trustAnchor = env?.TRUST_ANCHOR || "UNCONFIGURED_TRUST_ANCHOR";
-    this.primaryNodeId = env?.SAFE_CREATIVE_DICTAMEN_ID || env?.SAFE_CREATIVE_ID || "NODE_L7_PRIMARY";
+    this.primaryNodeId =
+      env?.SAFE_CREATIVE_DICTAMEN_ID || env?.SAFE_CREATIVE_ID || "NODE_L7_PRIMARY";
     this.expediente = env?.EXPEDIENTE_ID || env?.EIDAS_EXPEDIENTE_ID || DEFAULT_EXPEDIENTE_REF;
-    this.allowFallbackVault = String(env?.ALLOW_FALLBACK_VAULT ?? "true").toLowerCase() !== "false";
+    this.allowFallbackVault =
+      String(env?.ALLOW_FALLBACK_VAULT ?? "true").toLowerCase() !== "false";
   }
 
   _getKv() {
@@ -61,8 +68,10 @@ export class EvidenceVaultEngine {
             tenant_id TEXT NOT NULL,
             user_email TEXT NOT NULL DEFAULT '',
             final_evaluator_node TEXT NOT NULL DEFAULT 'EDGE_WORKER_PEP_L7',
+            decision TEXT NOT NULL DEFAULT 'ALLOW',
             final_decision TEXT NOT NULL DEFAULT 'ALLOW',
             final_action TEXT NOT NULL DEFAULT 'ALLOWED',
+            risk_score REAL NOT NULL DEFAULT 0,
             execution_latency_ms REAL DEFAULT 0.0,
             timestamp TEXT NOT NULL DEFAULT (datetime('now')),
             created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -71,7 +80,8 @@ export class EvidenceVaultEngine {
             verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
             anchored INTEGER DEFAULT 0,
             ms3v_hash TEXT DEFAULT '',
-            ms3v_timestamp_ns TEXT DEFAULT ''
+            ms3v_timestamp_ns TEXT DEFAULT '',
+            governance_json TEXT
           )
         `),
         this.env.DB.prepare(`
@@ -83,9 +93,10 @@ export class EvidenceVaultEngine {
             decision TEXT NOT NULL DEFAULT 'ALLOW',
             verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
             user TEXT NOT NULL DEFAULT 'anonymous',
-            tenant TEXT NOT NULL DEFAULT 'DEFAULT_TENANT',
+            tenant TEXT NOT NULL DEFAULT 'DEFAULT',
             prompt TEXT DEFAULT '',
             responseOutput TEXT DEFAULT '',
+            governance_json TEXT,
             payload_json TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
           )
@@ -96,14 +107,18 @@ export class EvidenceVaultEngine {
         "ALTER TABLE consolidated_traces ADD COLUMN ms3v_hash TEXT DEFAULT ''",
         "ALTER TABLE consolidated_traces ADD COLUMN ms3v_timestamp_ns TEXT DEFAULT ''",
         "ALTER TABLE consolidated_traces ADD COLUMN sanitized_payload TEXT DEFAULT ''",
-        "ALTER TABLE consolidated_traces ADD COLUMN verdict TEXT NOT NULL DEFAULT 'PERMITIDO'"
+        "ALTER TABLE consolidated_traces ADD COLUMN verdict TEXT NOT NULL DEFAULT 'PERMITIDO'",
+        "ALTER TABLE consolidated_traces ADD COLUMN decision TEXT NOT NULL DEFAULT 'ALLOW'",
+        "ALTER TABLE consolidated_traces ADD COLUMN risk_score REAL NOT NULL DEFAULT 0",
+        "ALTER TABLE consolidated_traces ADD COLUMN governance_json TEXT",
+        "ALTER TABLE runs ADD COLUMN governance_json TEXT"
       ];
 
       for (const sql of alterStatements) {
         try {
           await this.env.DB.prepare(sql).run();
         } catch (_altErr) {
-          // Columna ya existe
+          // Columna ya existente
         }
       }
 
@@ -116,7 +131,8 @@ export class EvidenceVaultEngine {
   }
 
   async recordNodeEvidence(tracePayload = {}) {
-    const safePayload = tracePayload && typeof tracePayload === "object" ? tracePayload : {};
+    const safePayload =
+      tracePayload && typeof tracePayload === "object" ? tracePayload : {};
     const resolvedExpediente =
       safePayload.expediente ||
       safePayload.expedienteId ||
@@ -124,21 +140,40 @@ export class EvidenceVaultEngine {
       DEFAULT_EXPEDIENTE_REF;
     const timestamp = safePayload.timestamp || new Date().toISOString();
     const parsedDate = new Date(timestamp);
-    const year = !Number.isNaN(parsedDate.getTime()) ? parsedDate.getUTCFullYear() : new Date().getUTCFullYear();
+    const year = !Number.isNaN(parsedDate.getTime())
+      ? parsedDate.getUTCFullYear()
+      : new Date().getUTCFullYear();
 
-    const traceId = safePayload.trace_id || `tr_${Date.now()}_${crypto.randomUUID().substring(0, 8)}`;
+    const traceId =
+      safePayload.trace_id ||
+      `tr_${Date.now()}_${crypto.randomUUID().substring(0, 8)}`;
     const evidenceId = safePayload.evidence_id || `EV-L7-${Date.now()}`;
-    const verdictId = safePayload.verdictId || `VRD-${year}-${String(evidenceId).replace(/^EV-L7-/i, "")}`;
+    const verdictId =
+      safePayload.verdictId ||
+      `VRD-${year}-${String(evidenceId).replace(/^EV-L7-/i, "")}`;
     const tenantId = normalizeTenantId(safePayload.tenant_id || safePayload.tenant);
     const user = safePayload.user || "anonymous";
 
-    const decision = safePayload.decision || (safePayload.verdict_data?.action === "BLOCKED" ? "DENY" : "ALLOW");
-    const verdict = safePayload.verdict || safePayload.verdict_data?.verdict || (decision === "DENY" ? "RECHAZADO" : "PERMITIDO");
-    const sanitizedPayloadText = safePayload.sanitized_payload || safePayload.responseOutput || "";
+    const decision =
+      safePayload.decision ||
+      (safePayload.verdict_data?.action === "BLOCKED" ? "DENY" : "ALLOW");
+    const verdict =
+      safePayload.verdict ||
+      safePayload.verdict_data?.verdict ||
+      (decision === "DENY" ? "RECHAZADO" : "PERMITIDO");
+    const sanitizedPayloadText =
+      safePayload.sanitized_payload || safePayload.responseOutput || "";
+    const riskScore = Number.isFinite(Number(safePayload.risk_score))
+      ? Number(safePayload.risk_score)
+      : decision === "DENY"
+        ? 1.0
+        : 0.05;
 
     const payloadHash =
       safePayload.payload_hash ||
-      (await computeWebSha256(safePayload.prompt || sanitizedPayloadText || traceId));
+      (await computeWebSha256(
+        safePayload.prompt || sanitizedPayloadText || traceId
+      ));
 
     const providedHash =
       safePayload.verdict_data?.merkleRoot ||
@@ -163,15 +198,29 @@ export class EvidenceVaultEngine {
     const canonicalJcsSha256 = await computeWebSha256(canonicalPayloadJcs);
 
     const ms3vHash = String(providedHash).trim() || canonicalJcsSha256;
-    const ms3vTimestampNs = safePayload.verdict_data?.ms3vTimestampNs || `${Date.now()}000000`;
+    const ms3vTimestampNs =
+      safePayload.verdict_data?.ms3vTimestampNs || `${Date.now()}000000`;
 
-    const finalEvaluatorNode = typeof safePayload.evaluator_chain === "object"
-      ? (safePayload.evaluator_chain?.final_evaluator || "EDGE_WORKER_PEP_L7")
-      : String(safePayload.evaluator_chain || "EDGE_WORKER_PEP_L7");
+    const finalEvaluatorNode =
+      typeof safePayload.evaluator_chain === "object"
+        ? safePayload.evaluator_chain?.final_evaluator || "EDGE_WORKER_PEP_L7"
+        : String(safePayload.evaluator_chain || "EDGE_WORKER_PEP_L7");
 
-    const latencyMs = Number.isFinite(Number(safePayload.latency ?? safePayload.metrics?.latency_ms))
+    const latencyMs = Number.isFinite(
+      Number(safePayload.latency ?? safePayload.metrics?.latency_ms)
+    )
       ? parseFloat(safePayload.latency ?? safePayload.metrics?.latency_ms)
       : 1.12;
+
+    const governanceJson = safePayload.governance_json
+      ? typeof safePayload.governance_json === "string"
+        ? safePayload.governance_json
+        : canonicalizeRfc8785(safePayload.governance_json)
+      : canonicalizeRfc8785({
+          expediente: resolvedExpediente,
+          compliance: safePayload.compliance || null,
+          evaluator_chain: safePayload.evaluator_chain || null
+        });
 
     const fullRecord = {
       ...safePayload,
@@ -189,6 +238,7 @@ export class EvidenceVaultEngine {
       responseOutput: safePayload.responseOutput || sanitizedPayloadText,
       decision,
       verdict,
+      risk_score: riskScore,
       timestamp,
       payload_hash: payloadHash,
       canonical_jcs_sha256: canonicalJcsSha256,
@@ -196,7 +246,10 @@ export class EvidenceVaultEngine {
       merkleRoot: ms3vHash,
       ms3v_timestamp_ns: ms3vTimestampNs,
       verdict_data: {
-        ...(safePayload.verdict_data && typeof safePayload.verdict_data === "object" ? safePayload.verdict_data : {}),
+        ...(safePayload.verdict_data &&
+        typeof safePayload.verdict_data === "object"
+          ? safePayload.verdict_data
+          : {}),
         verdict,
         action: decision === "DENY" ? "BLOCKED" : "ALLOWED",
         ms3vHash,
@@ -215,47 +268,57 @@ export class EvidenceVaultEngine {
         await this.env.DB.prepare(`
           INSERT OR REPLACE INTO consolidated_traces (
             trace_id, tenant_id, user_email, final_evaluator_node,
-            final_decision, final_action, execution_latency_ms,
-            timestamp, created_at, prompt, sanitized_payload, verdict, anchored,
-            ms3v_hash, ms3v_timestamp_ns
+            decision, final_decision, final_action, risk_score,
+            execution_latency_ms, timestamp, created_at, prompt,
+            sanitized_payload, verdict, anchored, ms3v_hash,
+            ms3v_timestamp_ns, governance_json
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-        `).bind(
-          traceId,
-          tenantId,
-          user,
-          finalEvaluatorNode,
-          decision,
-          decision === "DENY" ? "BLOCKED" : "ALLOWED",
-          latencyMs,
-          timestamp,
-          timestamp,
-          safePayload.prompt || "",
-          sanitizedPayloadText,
-          verdict,
-          ms3vHash,
-          ms3vTimestampNs
-        ).run();
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+        `)
+          .bind(
+            traceId,
+            tenantId,
+            user,
+            finalEvaluatorNode,
+            decision,
+            decision,
+            decision === "DENY" ? "BLOCKED" : "ALLOWED",
+            riskScore,
+            latencyMs,
+            timestamp,
+            timestamp,
+            safePayload.prompt || "",
+            sanitizedPayloadText,
+            verdict,
+            ms3vHash,
+            ms3vTimestampNs,
+            governanceJson
+          )
+          .run();
 
         await this.env.DB.prepare(`
           INSERT OR REPLACE INTO runs (
             evidence_id, trace_id, verdictId, decision, verdict,
-            user, tenant, prompt, responseOutput, payload_json, created_at
+            user, tenant, prompt, responseOutput, governance_json,
+            payload_json, created_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).bind(
-          evidenceId,
-          traceId,
-          verdictId,
-          decision,
-          verdict,
-          user,
-          tenantId,
-          safePayload.prompt || "",
-          safePayload.responseOutput || sanitizedPayloadText,
-          serializedFullRecord,
-          timestamp
-        ).run();
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+          .bind(
+            evidenceId,
+            traceId,
+            verdictId,
+            decision,
+            verdict,
+            user,
+            tenantId,
+            safePayload.prompt || "",
+            safePayload.responseOutput || sanitizedPayloadText,
+            governanceJson,
+            serializedFullRecord,
+            timestamp
+          )
+          .run();
       } catch (err) {
         console.warn("[Vault Engine] Fallo en escritura D1 SQL:", err.message);
         if (!this.allowFallbackVault) throw err;
@@ -266,11 +329,16 @@ export class EvidenceVaultEngine {
     if (kv && (this.allowFallbackVault || !this.env?.DB)) {
       try {
         const kvKey = `trace:${tenantId}:${traceId}`;
-        await kv.put(kvKey, serializedFullRecord, { expirationTtl: 86400 * 90 });
+        await kv.put(kvKey, serializedFullRecord, {
+          expirationTtl: 86400 * 90
+        });
 
         const runsKey = `runs_${tenantId}`;
         const existingKv = (await kv.get(runsKey, "json")) || [];
-        const updatedKv = [fullRecord, ...(Array.isArray(existingKv) ? existingKv : [])].slice(0, 100);
+        const updatedKv = [
+          fullRecord,
+          ...(Array.isArray(existingKv) ? existingKv : [])
+        ].slice(0, 100);
         await kv.put(runsKey, canonicalizeRfc8785(updatedKv));
       } catch (err) {
         console.error("[Vault Engine] Error guardando en KV:", err.message);
@@ -278,11 +346,10 @@ export class EvidenceVaultEngine {
       }
     }
 
-    const localNodeSeal = `ed25519:${ms3vHash.substring(0, 32)}`;
     const custodyRecord = {
       primaryNode: {
         nodeId: this.primaryNodeId,
-        seal: localNodeSeal,
+        digestRef: `sha256_prefix:${ms3vHash.substring(0, 32)}`,
         timestamp
       },
       secondaryAnchor: {
@@ -355,7 +422,9 @@ export class EvidenceVaultEngine {
         canonicalizeRfc8785({
           trace_id: traceId,
           evidence_id: base.evidence_id || base.id || "",
-          tenant: normalizeTenantId(base.tenant || base.tenant_id || cleanFallback),
+          tenant: normalizeTenantId(
+            base.tenant || base.tenant_id || cleanFallback
+          ),
           user: base.user || "anonymous",
           decision: base.decision || "ALLOW",
           verdict: base.verdict || "PERMITIDO",
@@ -367,7 +436,9 @@ export class EvidenceVaultEngine {
       );
     }
 
-    const resolvedTenant = normalizeTenantId(base.tenant || base.tenant_id || cleanFallback);
+    const resolvedTenant = normalizeTenantId(
+      base.tenant || base.tenant_id || cleanFallback
+    );
 
     return {
       ...base,
@@ -399,7 +470,9 @@ export class EvidenceVaultEngine {
         try {
           const { results: traceHashes } = await this.env.DB.prepare(`
             SELECT trace_id, ms3v_hash FROM consolidated_traces WHERE tenant_id = ? ORDER BY rowid DESC LIMIT ?
-          `).bind(cleanTenant, safeLimit).all();
+          `)
+            .bind(cleanTenant, safeLimit)
+            .all();
 
           if (Array.isArray(traceHashes)) {
             for (const row of traceHashes) {
@@ -412,11 +485,15 @@ export class EvidenceVaultEngine {
 
         const { results } = await this.env.DB.prepare(`
           SELECT * FROM runs WHERE tenant = ? ORDER BY id DESC LIMIT ?
-        `).bind(cleanTenant, safeLimit).all();
+        `)
+          .bind(cleanTenant, safeLimit)
+          .all();
 
         if (results && results.length > 0) {
           return await Promise.all(
-            results.map((item) => this.normalizeTraceItem(item, cleanTenant, d1HashMap))
+            results.map((item) =>
+              this.normalizeTraceItem(item, cleanTenant, d1HashMap)
+            )
           );
         }
       } catch (err) {
@@ -431,7 +508,11 @@ export class EvidenceVaultEngine {
         const kvData = await kv.get(`runs_${cleanTenant}`, "json");
         if (Array.isArray(kvData)) {
           return await Promise.all(
-            kvData.slice(0, safeLimit).map((item) => this.normalizeTraceItem(item, cleanTenant, d1HashMap))
+            kvData
+              .slice(0, safeLimit)
+              .map((item) =>
+                this.normalizeTraceItem(item, cleanTenant, d1HashMap)
+              )
           );
         }
       } catch (err) {

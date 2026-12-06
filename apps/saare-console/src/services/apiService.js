@@ -71,27 +71,33 @@ function sanitizeTokenValue(rawToken = '') {
   return clean;
 }
 
+function readSingleStorage(key = '') {
+  if (!key || typeof window === 'undefined') return '';
+  try {
+    const fromSession = window.sessionStorage?.getItem(key);
+    if (fromSession && String(fromSession).trim()) return String(fromSession).trim();
+    const fromLocal = window.localStorage?.getItem(key);
+    if (fromLocal && String(fromLocal).trim()) return String(fromLocal).trim();
+  } catch {
+    // Ignorar restricciones de almacenamiento del navegador
+  }
+  return '';
+}
+
 function readStorage(keys = []) {
-  if (typeof window === 'undefined') return '';
   for (const key of keys) {
-    try {
-      const fromSession = window.sessionStorage?.getItem(key);
-      if (fromSession && String(fromSession).trim()) return String(fromSession).trim();
-      const fromLocal = window.localStorage?.getItem(key);
-      if (fromLocal && String(fromLocal).trim()) return String(fromLocal).trim();
-    } catch {
-      // Ignorar restricciones de almacenamiento del navegador
-    }
+    const val = readSingleStorage(key);
+    if (val) return val;
   }
   return '';
 }
 
 function isExplicitlyLoggedOut() {
-  return readStorage([LOGGED_OUT_FLAG_KEY]) === '1';
+  return readSingleStorage(LOGGED_OUT_FLAG_KEY) === '1';
 }
 
 function writeStorage(key, value) {
-  if (typeof window === 'undefined') return;
+  if (!key || typeof window === 'undefined') return;
   try {
     const cleanVal = String(value || '').trim();
     if (cleanVal) {
@@ -161,7 +167,7 @@ export function getAuthContext() {
   const token = sanitizeTokenValue(readStorage(TOKEN_KEYS));
   const rawTenant = readStorage(TENANT_KEYS);
   const tenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
-  const user = readStorage(USER_KEYS).trim();
+  const user = readStorage(USER_KEYS).trim().toLowerCase();
   const role = readStorage(ROLE_KEYS).trim();
 
   return { token, tenant, user, role, baseUrl, cleanRoot };
@@ -215,7 +221,9 @@ export async function saareFetch(endpoint, options = {}) {
 
   const activeUser = String(
     options.overrideUser !== undefined ? options.overrideUser : user
-  ).trim();
+  )
+    .trim()
+    .toLowerCase();
   const activeRole = String(
     options.overrideRole !== undefined ? options.overrideRole : role
   ).trim();
@@ -287,12 +295,14 @@ export const apiService = {
       this.setTenant(tenant);
     }
     if (email !== undefined) {
-      if (String(email || '').trim()) writeStorage(LOGGED_OUT_FLAG_KEY, '');
-      writeStorageKeys(USER_KEYS, String(email || '').trim().toLowerCase());
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      if (cleanEmail) writeStorage(LOGGED_OUT_FLAG_KEY, '');
+      writeStorageKeys(USER_KEYS, cleanEmail);
     }
     if (role !== undefined) {
-      if (String(role || '').trim()) writeStorage(LOGGED_OUT_FLAG_KEY, '');
-      writeStorageKeys(ROLE_KEYS, String(role || '').trim());
+      const cleanRole = String(role || '').trim();
+      if (cleanRole) writeStorage(LOGGED_OUT_FLAG_KEY, '');
+      writeStorageKeys(ROLE_KEYS, cleanRole);
     }
   },
 
@@ -517,7 +527,9 @@ export const apiService = {
       .trim()
       .toLowerCase();
     const preservedRole = isExplicitlyLoggedOut() ? '' : readStorage(ROLE_KEYS).trim();
-    const resolvedRole = String(data?.user?.role || data?.role || explicitRole || preservedRole || '').trim();
+    const resolvedRole = String(
+      data?.user?.role || data?.role || explicitRole || preservedRole || ''
+    ).trim();
 
     writeStorage(LOGGED_OUT_FLAG_KEY, '');
     if (token) writeStorageKeys(TOKEN_KEYS, token);

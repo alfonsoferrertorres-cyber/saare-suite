@@ -1,17 +1,71 @@
+# 01-ip-manifest-configmap.yaml
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: saare-ip-manifest
   namespace: saare-system
 data:
-  TITULAR_INVENTOR: "Alfonso Ferrer Torres (NIF: 48553065L)"
+  TITULAR_AUTOR: "Alfonso Ferrer Torres"
+  PUBLIC_KEY_REF: "AFT-X9"
   REGISTRO_B2B: "MS3V-SGP1.0-SOFTWARE-2026"
   REGISTRO_RPI: "RPI-2026-SAARE-0914X"
   AISLAMIENTO: "Zero-Disk RAM (mlock)"
+  FAIL_CLOSED: "true"
   HUELLA_RAIZ_SHA256: "9a364b25d96058d4f618f3d967836872a9c017b773e522289c0b5fd04b0c2ca7"
-  
-  # MAPEO DIRECTO 1:1 CON ARCHIVOS REGISTRADOS
   CAPA_1_FILE: "IP_01_PROT_VAL-AUD_IA.pdf"
   CAPA_2_FILE: "NEGOCIO_01_TOKEN_AAAS.pdf"
   CAPA_3_FILE: "LEGAL_01_BLINDAJE_PATENTES.pdf"
   CAPA_4_FILE: "BD_01_ALIANZA_SHURE_B2B.pdf"
+---
+# 02-deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: saare-l7-control-plane
+  namespace: saare-system
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: saare-l7-node
+  template:
+    metadata:
+      labels:
+        app: saare-l7-node
+    spec:
+      containers:
+      - name: control-plane-node
+        image: saare-control-plane:v12.1
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        envFrom:
+        - configMapRef:
+            name: saare-ip-manifest
+        livenessProbe:
+          httpGet:
+            path: /api/v1/health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 15
+        readinessProbe:
+          httpGet:
+            path: /api/v1/health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "1"
+        volumeMounts:
+        - mountPath: /dev/shm
+          name: ram-lock-volume
+      volumes:
+      - name: ram-lock-volume
+        emptyDir:
+          medium: Memory

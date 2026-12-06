@@ -1,4 +1,4 @@
-# Dependencias y caché
+# Dependencias y cachés
 node_modules/
 .pnpm-store/
 .vite/
@@ -13,11 +13,22 @@ build/
 vite.config.js.timestamp-*
 *.timestamp-*.mjs
 
-# Variables de entorno y credenciales locales
+# Variables de entorno y secretos locales
+.env
+.env.*
 .env.local
 .env.*.local
 .dev.vars
+!.env.example
 
-# Registros temporales y volcados
+# Claves y certificados
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+
+# Registros y archivos locales
 *.log
 .DS_Store

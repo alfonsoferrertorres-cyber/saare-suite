@@ -1,0 +1,27 @@
+================================================================================
+DOCUMENTACIÓN COMPLEMENTARIA PARA AUDITORÍA EXTERNA ISO/IEC 42001:2023
+Referencia: MS3V RECON VALID 2026 ALF 0521 | Sistema de Gestión de Inteligencia Artificial (SGIA)
+================================================================================
+
+1. OBJETO Y ALCANCE
+--------------------------------------------------------------------------------
+Este dossier provee al auditor externo las evidencias técnicas relativas a los controles operacionales de la norma ISO/IEC 42001 en la Arquitectura SAARE v7 PRO, titularidad de Alfonso Ferrer Torres (NIF 48553065L).
+
+2. ASIGNACIÓN DE CONTROLES OPERATIVOS Y EVIDENCIAS EJECUTABLES
+--------------------------------------------------------------------------------
+* CONTROL A.6: Gobernanza de Datos para Sistemas de IA
+  - Evidencia: El flujo de datos está regido por serialización canónica conforme a RFC 8785 y firmado asimétricamente mediante Ed25519. No existe almacenamiento persistente intermedio, garantizando la integridad de los sets de datos.
+
+* CONTROL A.8: Ciclo de Vida del Sistema de IA
+  - Evidencia: La mitigación mediante interceptor de Capa 7 (STAT_STATELESS_L7) asegura que la fase de inferencia y consumo del modelo opera en entornos deterministas controlados, eliminando alucinaciones y desviaciones no autorizadas.
+
+* CONTROL A.9: Trazabilidad y Registro Operativo
+  - Evidencia: Sustitución completa de logs tradicionales por registros estructurados basados en Árboles de Merkle con sellado de tiempo externo certificado bajo RFC 3161. Los registros se almacenan en modo WORM inmutable mediante triggers relacionales.
+
+3. DISPOSICIÓN LEGAL Y PROPIEDAD INDUSTRIAL
+--------------------------------------------------------------------------------
+Toda la lógica de control SAARE v7 PRO se halla blindada como secreto industrial en cumplimiento estricto con la Directiva UE 2016/943, salvaguardando la propiedad intelectual frente al escrutinio externo sin comprometer la verificabilidad matemática de las huellas criptográficas aportadas.
+
+
+---
+*Nota: Este documento ha sido generado de manera automatizada como Compliance as Code dentro de la Arquitectura SAARE v7 PRO. Código de verificación criptográfica: SHA-256 195cd0b59b7fb67b5d17d27e588def368ded68c15f54f2c891b049c7e0fbb019*

@@ -142,6 +142,22 @@ const writeStorageItem = (key = '', value = '') => {
   }
 };
 
+const syncUrlTenantParam = (nextTenant = '') => {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const url = new URL(window.location.href);
+    const clean = normalizeTenantId(nextTenant);
+    if (clean) {
+      url.searchParams.set('tenant', clean);
+    } else {
+      url.searchParams.delete('tenant');
+    }
+    window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // Ignorar errores de historial en entornos restringidos
+  }
+};
+
 const getRulesEnabledStorageKey = (tenant = '') => {
   const clean = normalizeTenantId(tenant);
   return `saare_rules_enabled_${clean || 'default'}`;
@@ -341,6 +357,9 @@ const triggerBase64Download = (base64Data, filename, mimeType = 'application/tim
 };
 
 const computeSha256Hex = async (text = '') => {
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    return 'SHA256_UNAVAILABLE_IN_CONTEXT';
+  }
   const data = new TextEncoder().encode(String(text || ''));
   const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
   return Array.from(new Uint8Array(hashBuffer))
@@ -370,6 +389,8 @@ function SaareConsoleInner() {
     setUserEmail,
     role,
     setRole,
+    applySession,
+    clearSession,
     pushActivity,
     bridgeEvidenceTraces = []
   } = useConsole();
@@ -473,6 +494,7 @@ function SaareConsoleInner() {
   const toastTimerRef = useRef(null);
   const loggedOutRef = useRef(readStorageItem(LOGGED_OUT_FLAG_KEY) === '1');
   const lastFetchedRulesTenantRef = useRef('');
+  const lastSyncedTenantRef = useRef('');
   const hydratedInitialTenantRef = useRef(false);
   const handledUrlModeRef = useRef(false);
 
@@ -570,28 +592,33 @@ function SaareConsoleInner() {
   ]);
 
   useEffect(() => {
-    if (isExplicitlyLoggedOut()) return;
-    if (urlTenant && isValidTenantId(urlTenant) && urlTenant !== tenantId) {
-      selectTenant(urlTenant);
-    }
+    if (hydratedInitialTenantRef.current) return;
+    hydratedInitialTenantRef.current = true;
+
     if (urlRole) {
       setRole(urlRole);
     }
-  }, [urlTenant, urlRole, tenantId, selectTenant, setRole, isExplicitlyLoggedOut]);
 
-  useEffect(() => {
-    if (hydratedInitialTenantRef.current) return;
-    hydratedInitialTenantRef.current = true;
     if (isExplicitlyLoggedOut()) return;
 
     const storedTenant = normalizeTenantId(
       readStorageItem('saare_tenant_domain') || readStorageItem('saare_tenant') || ''
     );
-    const initialCandidate = urlTenant || tenantId || storedTenant;
-    if (initialCandidate && isValidTenantId(initialCandidate) && initialCandidate !== tenantId) {
-      selectTenant(initialCandidate);
+    const initialCandidate = urlTenant || normalizeTenantId(tenantId || '') || storedTenant;
+
+    if (initialCandidate && isValidTenantId(initialCandidate)) {
+      writeStorageItem('saare_tenant_domain', initialCandidate);
+      writeStorageItem('saare_tenant', initialCandidate);
+      if (initialCandidate !== normalizeTenantId(tenantId || '')) {
+        selectTenant(initialCandidate);
+      }
+      setAvailableTenants((prev) =>
+        prev.some((t) => t.id === initialCandidate)
+          ? prev
+          : [{ id: initialCandidate, name: initialCandidate }, ...prev]
+      );
     }
-  }, [urlTenant, tenantId, selectTenant, isExplicitlyLoggedOut]);
+  }, [urlTenant, urlRole, tenantId, selectTenant, setRole, isExplicitlyLoggedOut]);
 
   const persistSessionData = useCallback(
     ({ token, tenant, email, role: nextRole, planId, apiKey, companyName, isVerified }) => {
@@ -613,7 +640,7 @@ function SaareConsoleInner() {
       if (cleanTenant && isValidTenantId(cleanTenant)) {
         writeStorageItem('saare_tenant_domain', cleanTenant);
         writeStorageItem('saare_tenant', cleanTenant);
-        selectTenant(cleanTenant);
+        syncUrlTenantParam(cleanTenant);
         setTenantRulesEnabled(readStoredRulesEnabled(cleanTenant));
         setProtocolCommandsEnabled(readStoredProtocolCommands(cleanTenant));
         setAvailableTenants((prev) =>
@@ -631,12 +658,10 @@ function SaareConsoleInner() {
 
       if (cleanEmail) {
         writeStorageItem('saare_user_email', cleanEmail);
-        setUserEmail(cleanEmail);
       }
 
       if (cleanRole) {
         writeStorageItem('saare_user_role', cleanRole);
-        setRole(cleanRole);
       }
 
       if (planId) {
@@ -652,6 +677,21 @@ function SaareConsoleInner() {
         writeStorageItem('saare_email_verified', String(isVerified));
       }
 
+      if (typeof applySession === 'function') {
+        applySession({
+          token: cleanToken || undefined,
+          tenantId: cleanTenant || undefined,
+          email: cleanEmail || undefined,
+          role: cleanRole || undefined,
+          apiKey: cleanApiKey || undefined,
+          planId: planId || undefined
+        });
+      } else {
+        if (cleanTenant) selectTenant(cleanTenant);
+        if (cleanEmail) setUserEmail(cleanEmail);
+        if (cleanRole) setRole(cleanRole);
+      }
+
       if (typeof apiService?.setSession === 'function') {
         apiService.setSession({
           token: cleanToken || undefined,
@@ -663,7 +703,7 @@ function SaareConsoleInner() {
 
       return { cleanToken, cleanTenant, cleanEmail, cleanRole };
     },
-    [selectTenant, setUserEmail, setRole]
+    [applySession, selectTenant, setUserEmail, setRole]
   );
 
   const handleLinkL7Node = useCallback(
@@ -680,7 +720,7 @@ function SaareConsoleInner() {
       )
         .trim()
         .toLowerCase();
-      const activeGateway = customOverrides.gatewayUrl || getApiEndpoint('/v1/chat/completions');
+      const activeGateway = customOverrides.gatewayUrl || getApiEndpoint('/api/v1/chat/completions');
 
       if (!activeTenant) {
         triggerGovernance('Carga una sesión o Tenant ID antes de vincular el Nodo L7.');
@@ -860,29 +900,11 @@ function SaareConsoleInner() {
         if (ackTenant === currentTenant) {
           triggerGovernance(`Nodo L7 sincronizado y activo para [${ackTenant}].`);
         }
-      } else if (
-        event.data?.type === 'SAARE_EVIDENCE_TRACES_STATE' &&
-        Array.isArray(event.data?.traces) &&
-        event.data.traces.length > 0
-      ) {
-        const msgTenant = normalizeTenantId(event.data?.tenantId || '');
-        if (msgTenant && msgTenant === currentTenant) {
-          const mapped = mapEvidences(event.data.traces, currentTenant);
-          setEvidences((prev) => {
-            const map = new Map();
-            prev.forEach((item) => map.set(String(item.evidenceId || item.id), item));
-            mapped.forEach((item) => {
-              const k = String(item.evidenceId || item.id);
-              if (!map.has(k)) map.set(k, item);
-            });
-            return Array.from(map.values());
-          });
-        }
       }
     };
     window.addEventListener('message', onExtensionMessage);
     return () => window.removeEventListener('message', onExtensionMessage);
-  }, [tenantId, triggerGovernance, mapEvidences]);
+  }, [tenantId, triggerGovernance]);
 
   const fetchBillingUsage = useCallback(
     async (overrideTenant = null, overrideToken = null) => {
@@ -984,7 +1006,11 @@ function SaareConsoleInner() {
       return fetch(getApiEndpoint('/api/v1/custom-rules'), {
         method: 'POST',
         headers: buildTenantHeaders({ tenant: targetTenant, token: authToken }),
-        body: JSON.stringify(payloadBody)
+        body: JSON.stringify({
+          tenantId: targetTenant,
+          tenant_id: targetTenant,
+          ...payloadBody
+        })
       });
     },
     [authToken]
@@ -1301,8 +1327,11 @@ function SaareConsoleInner() {
         const rawRows = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
         const isGlobalPlatformAdmin = activeRole === 'PLATFORM_ADMIN' && Boolean(activeTok);
         const cleanRows = rawRows
-          .filter((row) => isValidTenantId(row?.tenant_id))
-          .map((row) => ({ ...row, tenant_id: normalizeTenantId(row.tenant_id) }))
+          .filter((row) => isValidTenantId(row?.tenant_id || row?.tenantId))
+          .map((row) => ({
+            ...row,
+            tenant_id: normalizeTenantId(row.tenant_id || row.tenantId)
+          }))
           .filter((row) => isGlobalPlatformAdmin || row.tenant_id === targetTenant);
 
         setTenantMetrics(cleanRows);
@@ -1447,7 +1476,7 @@ function SaareConsoleInner() {
         return;
       }
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
       }
@@ -1688,7 +1717,7 @@ function SaareConsoleInner() {
           })
         });
 
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         const valid = Boolean(res.ok && data?.verified);
         setInclusionStatusByEvidence((prev) => ({
           ...prev,
@@ -1708,12 +1737,19 @@ function SaareConsoleInner() {
 
   const handleTenantChange = useCallback(
     (rawTenant) => {
-      const newTenant = normalizeTenantId(rawTenant);
+      const trimmed = String(rawTenant || '').trim();
+      const newTenant = trimmed && isValidTenantId(trimmed) ? normalizeTenantId(trimmed) : '';
+
       if (newTenant) {
         loggedOutRef.current = false;
         writeStorageItem(LOGGED_OUT_FLAG_KEY, '');
+        setAvailableTenants((prev) =>
+          prev.some((t) => t.id === newTenant) ? prev : [{ id: newTenant, name: newTenant }, ...prev]
+        );
       }
+
       selectTenant(newTenant);
+      syncUrlTenantParam(newTenant);
       setTenantRulesEnabled(readStoredRulesEnabled(newTenant));
       setProtocolCommandsEnabled(readStoredProtocolCommands(newTenant));
       setTestResult(null);
@@ -1734,8 +1770,10 @@ function SaareConsoleInner() {
         if (typeof apiService?.setSession === 'function') {
           apiService.setSession({ tenant: newTenant });
         }
-        fetchTelemetryDirectFromVault(newTenant);
+        lastSyncedTenantRef.current = `${newTenant}:${authToken ? 'auth' : 'anon'}`;
+        fetchTelemetryDirectFromVault(newTenant, authToken);
       } else {
+        lastSyncedTenantRef.current = '';
         writeStorageItem('saare_tenant_domain', '');
         writeStorageItem('saare_tenant', '');
         if (typeof apiService?.setSession === 'function') {
@@ -1744,41 +1782,55 @@ function SaareConsoleInner() {
         setEvidences([]);
       }
     },
-    [selectTenant, fetchTelemetryDirectFromVault]
+    [selectTenant, authToken, fetchTelemetryDirectFromVault]
   );
 
-  const handleLogout = () => {
+  useEffect(() => {
+    const cleanTenant = isValidTenantId(tenantId) ? normalizeTenantId(tenantId) : '';
+    if (isExplicitlyLoggedOut()) return;
+
+    if (!cleanTenant) {
+      lastSyncedTenantRef.current = '';
+      return;
+    }
+
+    writeStorageItem('saare_tenant_domain', cleanTenant);
+    writeStorageItem('saare_tenant', cleanTenant);
+    syncUrlTenantParam(cleanTenant);
+    setAvailableTenants((prev) =>
+      prev.some((t) => t.id === cleanTenant) ? prev : [{ id: cleanTenant, name: cleanTenant }, ...prev]
+    );
+
+    const syncKey = `${cleanTenant}:${authToken ? 'auth' : 'anon'}`;
+    if (lastSyncedTenantRef.current !== syncKey) {
+      lastSyncedTenantRef.current = syncKey;
+      setTenantRulesEnabled(readStoredRulesEnabled(cleanTenant));
+      setProtocolCommandsEnabled(readStoredProtocolCommands(cleanTenant));
+      setForensicBatch(null);
+      setInclusionStatusByEvidence({});
+      fetchTelemetryDirectFromVault(cleanTenant, authToken);
+    }
+  }, [tenantId, authToken, fetchTelemetryDirectFromVault, isExplicitlyLoggedOut]);
+
+  const handleLogout = useCallback(() => {
     loggedOutRef.current = true;
     lastFetchedRulesTenantRef.current = '';
-    writeStorageItem(LOGGED_OUT_FLAG_KEY, '1');
+    lastSyncedTenantRef.current = '';
 
-    [
-      'saare_token',
-      'saare_auth_token',
-      'saare_api_key',
-      'saare_plan_id',
-      'saare_tenant_domain',
-      'saare_tenant',
-      'saare_user_email',
-      'saare_user_role',
-      'saare_email_verified',
-      'saare_session',
-      'saare_consent_accepted',
-      'saare_linked_node_payload',
-      'saare_node_config'
-    ].forEach((k) => {
-      writeStorageItem(k, '');
-    });
-
+    writeStorageItem('saare_email_verified', '');
     if (typeof apiService?.clearSession === 'function') {
       apiService.clearSession();
+    }
+    if (typeof clearSession === 'function') {
+      clearSession('Sesión cerrada. Consola restablecida.');
+    } else {
+      selectTenant('');
+      setUserEmail('');
+      setRole('READ_ONLY');
     }
 
     setAuthToken('');
     setEmailVerified(true);
-    setUserEmail('');
-    setRole('READ_ONLY');
-    selectTenant('');
     setAvailableTenants([]);
     setEvidences([]);
     setTenantMetrics([]);
@@ -1809,12 +1861,13 @@ function SaareConsoleInner() {
       navigateTo(routes.OVERVIEW);
     }
     triggerGovernance('Sesión cerrada. Consola restablecida.');
-  };
+  }, [clearSession, selectTenant, setUserEmail, setRole, routes, navigateTo, triggerGovernance]);
 
   useEffect(() => {
     if (checkoutStatus === 'success' && urlTenant && !isExplicitlyLoggedOut()) {
       writeStorageItem('saare_tenant_domain', urlTenant);
       writeStorageItem('saare_tenant', urlTenant);
+      syncUrlTenantParam(urlTenant);
       selectTenant(urlTenant);
       triggerGovernance(`Suscripción activada para [${urlTenant}].`);
       window.history.replaceState({}, document.title, window.location.pathname);
@@ -1827,13 +1880,6 @@ function SaareConsoleInner() {
     const intervalClock = setInterval(updateClock, 1000);
     return () => clearInterval(intervalClock);
   }, []);
-
-  useEffect(() => {
-    if (isExplicitlyLoggedOut()) return;
-    if (tenantId) {
-      fetchTelemetryDirectFromVault(tenantId, authToken);
-    }
-  }, [tenantId, authToken, fetchTelemetryDirectFromVault, isExplicitlyLoggedOut]);
 
   useEffect(() => {
     if (isExplicitlyLoggedOut() || !tenantId) return;
@@ -1954,6 +2000,7 @@ function SaareConsoleInner() {
           isVerified: true
         });
 
+        lastSyncedTenantRef.current = `${cleanTenant}:${cleanToken ? 'auth' : 'anon'}`;
         setShowAuthModal(false);
         setAuthForm((prev) => ({ ...prev, token: '', password: '' }));
         triggerGovernance(`Token cargado para [${cleanTenant}].`);
@@ -1973,6 +2020,9 @@ function SaareConsoleInner() {
           selectedRole: authForm.role || DEFAULT_PLG_ROLE
         });
 
+        if (sessionTenant) {
+          lastSyncedTenantRef.current = `${sessionTenant}:${sessionToken ? 'auth' : 'anon'}`;
+        }
         setShowAuthModal(false);
         setAuthForm((prev) => ({ ...prev, password: '', token: '' }));
         triggerGovernance(`Sesión iniciada${sessionTenant ? ` en [${sessionTenant}]` : ''}.`);
@@ -2056,6 +2106,9 @@ function SaareConsoleInner() {
         });
       }
 
+      if (provisionedTenant) {
+        lastSyncedTenantRef.current = `${provisionedTenant}:${resolvedToken ? 'auth' : 'anon'}`;
+      }
       setShowAuthModal(false);
       setAuthNotice('');
       setAuthForm((prev) => ({ ...prev, password: '', token: '' }));
@@ -2191,7 +2244,7 @@ function SaareConsoleInner() {
       // Continuar con plantilla local sin credenciales embebidas
     }
 
-    const gateway = getApiEndpoint('/v1/chat/completions');
+    const gateway = getApiEndpoint('/api/v1/chat/completions');
     const trustAnchor = SAARE_CONFIG?.TRUST_ANCHOR || '';
     const extensionId = String(SAARE_CONFIG?.EXTENSION_ID || '').trim();
     const safeTenant = tenantId || 'UNASSIGNED';
@@ -2238,7 +2291,7 @@ function SaareConsoleInner() {
         '  namespace: saare-system',
         'data:',
         `  TENANT_ID: "${tenantId || 'UNASSIGNED'}"`,
-        `  GATEWAY_URL: "${getApiEndpoint('/v1/chat/completions')}"`
+        `  GATEWAY_URL: "${getApiEndpoint('/api/v1/chat/completions')}"`
       ].join('\n') + '\n';
 
     triggerBlobDownload(
@@ -2576,7 +2629,7 @@ function SaareConsoleInner() {
   );
 
   const handleExecuteTestExAnte = async (customPrompt = null) => {
-    const promptToRun = customPrompt || testPrompt;
+    const promptToRun = typeof customPrompt === 'string' ? customPrompt : testPrompt;
     if (!promptToRun.trim()) return;
 
     setIsEvaluating(true);
@@ -2637,7 +2690,7 @@ function SaareConsoleInner() {
   const isUnconfiguredClient = !authToken && !tenantId;
 
   const detailPanel =
-    activeRoute?.id === routes.EVIDENCE.id && activeInspectedTrace ? (
+    activeRoute?.id === routes?.EVIDENCE?.id && activeInspectedTrace ? (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '0.75rem' }}>
         <div
           style={{
@@ -2790,7 +2843,7 @@ function SaareConsoleInner() {
           tenantId={tenantId}
           onBack={() => {
             setSecondaryMode('');
-            navigateTo(routes.GOVERNANCE);
+            if (routes?.GOVERNANCE) navigateTo(routes.GOVERNANCE);
           }}
         />
       );
@@ -2804,7 +2857,7 @@ function SaareConsoleInner() {
               type="button"
               onClick={() => {
                 setSecondaryMode('');
-                navigateTo(routes.OVERVIEW);
+                if (routes?.OVERVIEW) navigateTo(routes.OVERVIEW);
               }}
               style={{
                 padding: '7px 13px',
@@ -2972,20 +3025,20 @@ function SaareConsoleInner() {
     };
 
     switch (activeRoute?.id) {
-      case routes.RUNTIME.id:
+      case routes?.RUNTIME?.id:
         return <RuntimeView {...sharedActionProps} />;
-      case routes.EVIDENCE.id:
+      case routes?.EVIDENCE?.id:
         return (
           <EvidenceView
             {...sharedActionProps}
             onSelectEvidence={(ev) => setSelectedEvidenceDetail(ev || null)}
           />
         );
-      case routes.GOVERNANCE.id:
+      case routes?.GOVERNANCE?.id:
         return <GovernanceView {...sharedActionProps} />;
-      case routes.ADMINISTRATION.id:
+      case routes?.ADMINISTRATION?.id:
         return <AdministrationView {...sharedActionProps} />;
-      case routes.OVERVIEW.id:
+      case routes?.OVERVIEW?.id:
       default:
         return <OverviewView {...sharedActionProps} />;
     }
@@ -3279,6 +3332,8 @@ function SaareConsoleInner() {
 
       {showAuthModal && (
         <div
+          role="dialog"
+          aria-modal="true"
           style={{
             position: 'fixed',
             inset: 0,

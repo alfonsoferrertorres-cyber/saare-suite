@@ -1,6 +1,6 @@
 -- ============================================================================
 -- ESQUEMA UNIFICADO PARA CLOUDFLARE D1 (SQLITE) - PRODUCCIÓN MULTITENANT
--- Alineado con schema_3.sql y worker_3.js (SGP 1.0 / MS3V / Control Plane + HITL)
+-- Alineado con worker.js (SGP 1.0 / MS3V / Control Plane + HITL + Forensics)
 -- ============================================================================
 
 PRAGMA foreign_keys = OFF;
@@ -228,6 +228,9 @@ CREATE INDEX IF NOT EXISTS idx_runs_tenant_created
 
 CREATE INDEX IF NOT EXISTS idx_runs_tenant_hitl
   ON runs(tenant, hitl_status, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_runs_trace_id
+  ON runs(trace_id);
 
 CREATE INDEX IF NOT EXISTS idx_merkle_anchors_tenant_created
   ON merkle_anchors(tenant_id, created_at);

@@ -62,6 +62,8 @@ export function normalizeConsoleTenantId(id = '') {
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
     .slice(0, 32);
 }
 
@@ -426,7 +428,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
     };
 
     const onWindowMessage = (event) => {
-      if (event.source !== window) return;
+      if (event.source !== window || event.origin !== window.location.origin) return;
       handleBridgeMessage(event.data);
     };
     const onCustomEvent = (event) => handleBridgeMessage(event?.detail);
@@ -504,6 +506,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
       setTenantId(cleanTenant);
       setUserEmailState(cleanEmail);
       setRoleState(normRole);
+      setRouteModeState(
+        toSafeText(apiService?.getRouteMode ? apiService.getRouteMode() : 'CLOUD_EDGE', 'CLOUD_EDGE')
+      );
 
       if (cleanTenant) {
         dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: cleanTenant });
@@ -653,8 +658,10 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
     syncApiTenant(reqTenant);
 
     if (!reqTenant || !hasToken) {
-      setNodeStatus(normalizeNodeStatus({ status: 'NO_DISPONIBLE', healthy: false }, reqTenant));
-      setLoadingNode(false);
+      if (seq === nodeRequestSeqRef.current) {
+        setNodeStatus(normalizeNodeStatus({ status: 'NO_DISPONIBLE', healthy: false }, reqTenant));
+        setLoadingNode(false);
+      }
       return null;
     }
 

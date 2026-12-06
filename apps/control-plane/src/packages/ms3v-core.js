@@ -56,9 +56,11 @@ export async function engineBlockLogic(instruction, approvedParams = [], env = {
       ? approvedParams.map((p) => String(p).trim().toUpperCase()).filter(Boolean)
       : [];
 
-    const isApproved = normalizedApproved.some(
-      (param) => upperData === param || upperData.includes(param)
-    );
+    const isApproved = normalizedApproved.some((param) => {
+  if (param.length < 3) return upperData === param;
+  const escaped = param.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^A-Z0-9_])${escaped}([^A-Z0-9_]|$)`, "i").test(upperData);
+});
 
     const executedCommand = isApproved ? upperData : "LOGIC_SAFE_STATE";
     const hashTarget = isApproved ? upperData : trimmedRaw;

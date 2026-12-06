@@ -7,7 +7,8 @@
   "host_permissions": [
     "https://console.saare.es/*",
     "https://app.saare.es/*",
-    "https://api.saare.es/*"
+    "https://api.saare.es/*",
+    "https://gemini.google.com/*"
   ],
   "background": {
     "service_worker": "src/background/background.js",
@@ -39,6 +40,11 @@
         "http://localhost:3000/*"
       ],
       "js": ["contentScript.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["src/content/geminiInterceptor.js"],
       "run_at": "document_idle"
     }
   ]

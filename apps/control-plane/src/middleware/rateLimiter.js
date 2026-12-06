@@ -1,4 +1,17 @@
 // rateLimiter.js — Limitador de Tasa Distribuido por Isolates
+function normalizeTenantKey(rawTenant) {
+  if (!rawTenant || typeof rawTenant !== "string") return "DEFAULT";
+  return (
+    rawTenant
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "")
+      .slice(0, 32) || "DEFAULT"
+  );
+}
+
 export class DistributedRateLimiter {
   constructor(windowMs = 60000, defaultMaxRequests = 100) {
     this.windowMs = Math.max(1000, Number(windowMs) || 60000);
@@ -21,15 +34,16 @@ export class DistributedRateLimiter {
     const now = Date.now();
     this._pruneExpired(now);
 
-    const cleanTenant = tenantId ? String(tenantId).trim().toUpperCase() : "DEFAULT";
+    const cleanTenant = normalizeTenantKey(tenantId);
     const limit = Math.max(1, Number(maxRequests) || this.defaultMaxRequests);
-
     const timestamps = this.requests.get(cleanTenant) || [];
 
     if (timestamps.length >= limit) {
       this.requests.set(cleanTenant, timestamps);
       return {
         allowed: false,
+        tenantId: cleanTenant,
+        limit,
         remaining: 0,
         resetInMs: Math.max(0, this.windowMs - (now - timestamps[0])),
         reason: "429 Too Many Requests: Cuota de Tenant excedida (Noisy Neighbor Protection)"
@@ -41,6 +55,8 @@ export class DistributedRateLimiter {
 
     return {
       allowed: true,
+      tenantId: cleanTenant,
+      limit,
       remaining: Math.max(0, limit - timestamps.length),
       resetInMs: this.windowMs
     };

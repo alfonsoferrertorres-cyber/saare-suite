@@ -25,12 +25,28 @@ function extractEvidenceHash(ev) {
   return (
     ev.hash ||
     ev.merkleRoot ||
+    ev.merkle_root ||
     ev.leafHash ||
     ev.ms3v_hash ||
     ev.rawJson?.ms3v_hash ||
     ev.rawJson?.hash ||
     ev.rawJson?.merkleRoot ||
+    ev.rawJson?.merkle_root ||
     ''
+  );
+}
+
+function extractEvidenceTenant(ev, fallbackTenant = '') {
+  if (!ev) return fallbackTenant;
+  return (
+    cleanTenantValue(
+      ev.tenant ||
+        ev.tenantId ||
+        ev.tenant_id ||
+        ev.rawJson?.tenant_id ||
+        ev.rawJson?.tenantId ||
+        ev.rawJson?.tenant
+    ) || fallbackTenant
   );
 }
 
@@ -49,14 +65,24 @@ function extractEvidenceReason(ev) {
   );
 }
 
+function resolveBatchMetadata(batch) {
+  if (!batch || typeof batch !== 'object') {
+    return { batchId: '', merkleRoot: '', sealStatus: '', isSealed: false };
+  }
+  const batchId = String(batch.batchId || batch.batch_id || batch.id || '').trim();
+  const merkleRoot = String(
+    batch.merkleRoot || batch.merkle_root || batch.rootHash || batch.root || ''
+  ).trim();
+  const sealStatus = String(
+    batch.timestampSeal?.status || batch.timestamp_seal?.status || batch.tsaStatus || ''
+  ).trim();
+  const isSealed = Boolean(batchId || merkleRoot || sealStatus.toUpperCase() === 'SEALED');
+
+  return { batchId, merkleRoot, sealStatus, isSealed };
+}
+
 function normalizeBridgeTraceItem(item, fallbackTenant = '') {
   if (!item || typeof item !== 'object') return null;
-  const itemTenant = cleanTenantValue(
-    item.tenant || item.tenantId || item.tenant_id || item.raw?.tenant_id || fallbackTenant
-  );
-  if (fallbackTenant && itemTenant && itemTenant !== fallbackTenant) {
-    return null;
-  }
 
   const id = String(item.id || item.evidence_id || item.trace_id || '').trim();
   if (!id) return null;
@@ -68,10 +94,14 @@ function normalizeBridgeTraceItem(item, fallbackTenant = '') {
     : parsedDate.toLocaleTimeString();
 
   const decision = String(
-    item.decision || (String(item.verdict || '').toUpperCase().includes('RECHAZ') ? 'DENY' : 'ALLOW')
+    item.decision ||
+      (String(item.verdict || '').toUpperCase().includes('RECHAZ') ? 'DENY' : 'ALLOW')
   )
     .trim()
     .toUpperCase();
+
+  const itemTenant = extractEvidenceTenant(item, fallbackTenant);
+  const resolvedHash = item.ms3v_hash || item.merkleRoot || item.merkle_root || item.hash || '';
 
   return {
     id,
@@ -82,9 +112,9 @@ function normalizeBridgeTraceItem(item, fallbackTenant = '') {
     prompt: item.prompt || item.sanitizedPrompt || '(Sin instrucción)',
     verdict: item.verdict || decision,
     decision,
-    tenant: itemTenant || fallbackTenant,
-    merkleRoot: item.ms3v_hash || item.merkleRoot || item.hash || '',
-    hash: item.hash || item.ms3v_hash || item.merkleRoot || '',
+    tenant: itemTenant,
+    merkleRoot: resolvedHash,
+    hash: resolvedHash,
     rawJson: item.rawJson || item.raw || item
   };
 }
@@ -140,6 +170,7 @@ export default function EvidenceView({
   const [actionNotice, setActionNotice] = useState('');
   const [bridgeTraces, setBridgeTraces] = useState([]);
   const [localInclusionMap, setLocalInclusionMap] = useState({});
+  const [verifyingId, setVerifyingId] = useState('');
 
   const onSelectEvidenceRef = useRef(onSelectEvidence);
   useEffect(() => {
@@ -150,11 +181,11 @@ export default function EvidenceView({
   const canVerify = can(CONSOLE_ACTIONS.VERIFY_SIGNATURE) || can(CONSOLE_ACTIONS.SYNC_VAULT);
 
   const requestBridgeTraces = useCallback((targetTenant) => {
-    if (!targetTenant || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
     const msg = {
       source: 'SAARE_CONSOLE_WEB',
       type: 'SAARE_GET_EVIDENCE_TRACES',
-      payload: { tenantId: targetTenant }
+      payload: targetTenant ? { tenantId: targetTenant } : {}
     };
     try {
       window.postMessage(msg, window.location.origin);
@@ -169,11 +200,7 @@ export default function EvidenceView({
   }, []);
 
   useEffect(() => {
-    setBridgeTraces([]);
-    setLocalInclusionMap({});
-    if (cleanTenant) {
-      requestBridgeTraces(cleanTenant);
-    }
+    requestBridgeTraces(cleanTenant);
   }, [cleanTenant, requestBridgeTraces]);
 
   useEffect(() => {
@@ -181,17 +208,18 @@ export default function EvidenceView({
 
     const ingestTracesPayload = (detail) => {
       if (!detail || detail.source !== 'SAARE_L7_EXTENSION') return;
-      if (detail.type !== 'SAARE_EVIDENCE_TRACES_STATE' && detail.type !== 'SAARE_INSPECT_PROMPT_RESULT') {
+      if (
+        detail.type !== 'SAARE_EVIDENCE_TRACES_STATE' &&
+        detail.type !== 'SAARE_INSPECT_PROMPT_RESULT'
+      ) {
         return;
       }
 
-      const msgTenant = cleanTenantValue(detail.tenantId || '');
-      if (cleanTenant && msgTenant && msgTenant !== cleanTenant) return;
-
       const incomingList = Array.isArray(detail.traces) ? detail.traces : [];
       if (incomingList.length > 0) {
+        const msgTenant = cleanTenantValue(detail.tenantId || '');
         const normalized = incomingList
-          .map((item) => normalizeBridgeTraceItem(item, cleanTenant))
+          .map((item) => normalizeBridgeTraceItem(item, msgTenant || cleanTenant))
           .filter(Boolean);
 
         setBridgeTraces((prev) => {
@@ -201,7 +229,7 @@ export default function EvidenceView({
             const key = item.evidenceId || item.id;
             if (!map.has(key)) map.set(key, item);
           });
-          return Array.from(map.values()).slice(0, 200);
+          return Array.from(map.values()).slice(0, 300);
         });
       }
     };
@@ -231,38 +259,37 @@ export default function EvidenceView({
     [inclusionStatusByEvidence, localInclusionMap]
   );
 
-  const scopedBatch = useMemo(() => {
-    if (!forensicBatch || !cleanTenant) return null;
-    const batchTenant = cleanTenantValue(
-      forensicBatch?.tenant || forensicBatch?.tenantId || forensicBatch?.tenant_id || ''
-    );
-    if (batchTenant && batchTenant !== cleanTenant) {
-      return null;
-    }
-    return forensicBatch;
-  }, [forensicBatch, cleanTenant]);
+  const activeBatch = forensicBatch || null;
+  const batchMeta = useMemo(() => resolveBatchMetadata(activeBatch), [activeBatch]);
 
-  const scopedEvidences = useMemo(() => {
-    if (!cleanTenant) return [];
+  // Muestra todas las evidencias disponibles sin exigir coincidencia de tenant
+  const allEvidences = useMemo(() => {
     const primaryList = Array.isArray(evidences) ? evidences : [];
     const mergedMap = new Map();
 
-    primaryList.forEach((item) => {
-      const itemTenant = cleanTenantValue(
-        item?.tenant || item?.tenantId || item?.tenant_id || item?.rawJson?.tenant_id || ''
-      );
-      if (!itemTenant || itemTenant !== cleanTenant) return;
-      const key = String(item.evidenceId || item.id || '').trim();
-      if (key) mergedMap.set(key, item);
+    bridgeTraces.forEach((item, idx) => {
+      const key = String(item.evidenceId || item.id || `bridge_${idx}`).trim();
+      if (key) {
+        mergedMap.set(key, {
+          ...item,
+          id: String(item.id || key).trim(),
+          evidenceId: String(item.evidenceId || key).trim(),
+          tenant: extractEvidenceTenant(item, cleanTenant)
+        });
+      }
     });
 
-    bridgeTraces.forEach((item) => {
-      const itemTenant = cleanTenantValue(item?.tenant || '');
-      if (itemTenant && itemTenant !== cleanTenant) return;
-      const key = String(item.evidenceId || item.id || '').trim();
-      if (key && !mergedMap.has(key)) {
-        mergedMap.set(key, item);
-      }
+    primaryList.forEach((item, idx) => {
+      if (!item || typeof item !== 'object') return;
+      const key = String(item.evidenceId || item.id || `ev_${idx}`).trim();
+      const evTenant = extractEvidenceTenant(item, cleanTenant);
+      mergedMap.set(key, {
+        ...(mergedMap.get(key) || {}),
+        ...item,
+        id: String(item.id || key).trim(),
+        evidenceId: String(item.evidenceId || key).trim(),
+        tenant: evTenant
+      });
     });
 
     return Array.from(mergedMap.values());
@@ -270,7 +297,7 @@ export default function EvidenceView({
 
   const filteredEvidences = useMemo(() => {
     const q = String(searchQuery || '').trim().toLowerCase();
-    return scopedEvidences.filter((ev) => {
+    return allEvidences.filter((ev) => {
       const decision = normalizeDecision(ev);
       if (decisionFilter !== 'ALL' && decision !== decisionFilter) {
         return false;
@@ -282,6 +309,7 @@ export default function EvidenceView({
         ev?.cat,
         ev?.prompt,
         ev?.verdict,
+        ev?.tenant,
         ev?.merkleRoot,
         extractEvidenceHash(ev)
       ]
@@ -290,17 +318,7 @@ export default function EvidenceView({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [scopedEvidences, decisionFilter, searchQuery]);
-
-  useEffect(() => {
-    setSelectedId('');
-    setShowRawJson(false);
-    setCopiedHash(false);
-    setActionNotice('');
-    if (typeof onSelectEvidenceRef.current === 'function') {
-      onSelectEvidenceRef.current(null);
-    }
-  }, [cleanTenant]);
+  }, [allEvidences, decisionFilter, searchQuery]);
 
   useEffect(() => {
     if (selectedId && !filteredEvidences.some((ev) => ev.id === selectedId)) {
@@ -310,31 +328,27 @@ export default function EvidenceView({
   }, [filteredEvidences, selectedId]);
 
   const deniedCount = useMemo(
-    () => scopedEvidences.filter((ev) => normalizeDecision(ev) === 'DENY').length,
-    [scopedEvidences]
+    () => allEvidences.filter((ev) => normalizeDecision(ev) === 'DENY').length,
+    [allEvidences]
   );
 
   const allowedCount = useMemo(
-    () => scopedEvidences.filter((ev) => normalizeDecision(ev) === 'ALLOW').length,
-    [scopedEvidences]
+    () => allEvidences.filter((ev) => normalizeDecision(ev) === 'ALLOW').length,
+    [allEvidences]
   );
 
   const verifiedCount = useMemo(() => {
-    const scopedIds = new Set(scopedEvidences.map((ev) => ev.id));
+    const ids = new Set(allEvidences.map((ev) => ev.id));
     return Object.entries(effectiveInclusionMap).filter(
-      ([id, status]) => scopedIds.has(id) && status === 'VERIFIED'
+      ([id, status]) => ids.has(id) && status === 'VERIFIED'
     ).length;
-  }, [effectiveInclusionMap, scopedEvidences]);
+  }, [effectiveInclusionMap, allEvidences]);
 
-  const hasBatch = Boolean(
-    scopedBatch?.batchId ||
-      scopedBatch?.merkleRoot ||
-      scopedBatch?.timestampSeal?.status === 'SEALED'
-  );
-  const canSealBatch = Boolean(cleanTenant) && scopedEvidences.length > 0 && !isSealingBatch;
+  const hasBatch = batchMeta.isSealed;
+  const canSealBatch = allEvidences.length > 0 && !isSealingBatch;
 
   const verificationPct =
-    scopedEvidences.length > 0 ? Math.round((verifiedCount / scopedEvidences.length) * 100) : 0;
+    allEvidences.length > 0 ? Math.round((verifiedCount / allEvidences.length) * 100) : 0;
 
   const selectedEvidence = useMemo(
     () => filteredEvidences.find((ev) => ev.id === selectedId) || null,
@@ -379,15 +393,17 @@ export default function EvidenceView({
   };
 
   const handleSyncVaultClick = () => {
-    if (!cleanTenant) return;
     requestBridgeTraces(cleanTenant);
     if (typeof onSyncVault === 'function') {
-      onSyncVault(cleanTenant);
+      onSyncVault(cleanTenant || undefined);
     }
   };
 
   const handleVerifyClick = async (ev) => {
-    if (!canVerify || !hasBatch || typeof onVerifyEvidenceInclusion !== 'function') return;
+    if (!canVerify || !hasBatch || typeof onVerifyEvidenceInclusion !== 'function' || verifyingId) {
+      return;
+    }
+    setVerifyingId(ev.id);
     setActionNotice(`Verificando prueba de inclusión Merkle para ${ev.id}...`);
     try {
       const res = await onVerifyEvidenceInclusion(ev);
@@ -404,6 +420,8 @@ export default function EvidenceView({
       }
     } catch (err) {
       setActionNotice(err?.message || `Error al verificar la inclusión de ${ev.id}.`);
+    } finally {
+      setVerifyingId('');
     }
   };
 
@@ -468,7 +486,7 @@ export default function EvidenceView({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Evidencias registradas</span>
             <StatusPill tone="teal" mono size="xs" style={{ fontWeight: '700' }}>
-              {scopedEvidences.length} TOTAL
+              {allEvidences.length} TOTAL
             </StatusPill>
           </div>
           <strong
@@ -479,7 +497,7 @@ export default function EvidenceView({
               fontVariantNumeric: 'tabular-nums'
             }}
           >
-            {scopedEvidences.length}
+            {allEvidences.length}
           </strong>
           <span
             style={{
@@ -491,7 +509,7 @@ export default function EvidenceView({
             Permitidas: {allowedCount} · Denegadas: {deniedCount}
           </span>
           <ProgressBar
-            value={scopedEvidences.length > 0 ? Math.round((allowedCount / scopedEvidences.length) * 100) : 0}
+            value={allEvidences.length > 0 ? Math.round((allowedCount / allEvidences.length) * 100) : 0}
             color={UI_THEME.teal}
           />
         </div>
@@ -500,7 +518,7 @@ export default function EvidenceView({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Verificaciones de integridad</span>
             <StatusPill
-              tone={verificationPct === 100 && scopedEvidences.length > 0 ? 'green' : 'blue'}
+              tone={verificationPct === 100 && allEvidences.length > 0 ? 'green' : 'blue'}
               mono
               size="xs"
               style={{ fontWeight: '700' }}
@@ -516,10 +534,10 @@ export default function EvidenceView({
               fontVariantNumeric: 'tabular-nums'
             }}
           >
-            {verifiedCount} / {scopedEvidences.length}
+            {verifiedCount} / {allEvidences.length}
           </strong>
           <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
-            {verifiedCount === 0 && scopedEvidences.length > 0
+            {verifiedCount === 0 && allEvidences.length > 0
               ? 'Sin verificaciones ejecutadas aún'
               : 'Pruebas verificadas en sesión'}
           </span>
@@ -542,7 +560,7 @@ export default function EvidenceView({
             className="saare-mono"
             style={{ fontSize: '1rem', color: UI_THEME.textPrimary }}
           >
-            {hasBatch ? scopedBatch.batchId : 'SIN_LOTE'}
+            {hasBatch ? batchMeta.batchId || 'LOTE_ACTIVO' : 'SIN_LOTE'}
           </strong>
           <span
             className="saare-mono"
@@ -554,8 +572,8 @@ export default function EvidenceView({
               whiteSpace: 'nowrap'
             }}
           >
-            {scopedBatch?.merkleRoot
-              ? `Raíz: ${scopedBatch.merkleRoot}`
+            {batchMeta.merkleRoot
+              ? `Raíz: ${batchMeta.merkleRoot}`
               : 'Sin lote consolidado aún (pendiente de sellado)'}
           </span>
           <ProgressBar value={hasBatch ? 100 : 20} color={UI_THEME.green} />
@@ -565,21 +583,21 @@ export default function EvidenceView({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={labelStyle}>Sellado temporal TSA</span>
             <StatusPill
-              tone={scopedBatch?.timestampSeal?.status ? 'green' : 'neutral'}
+              tone={batchMeta.sealStatus ? 'green' : 'neutral'}
               mono
               size="xs"
               style={{ fontWeight: '700' }}
             >
-              {scopedBatch?.timestampSeal?.status || scopedBatch?.assuranceLevel || 'PENDIENTE'}
+              {batchMeta.sealStatus || activeBatch?.assuranceLevel || 'PENDIENTE'}
             </StatusPill>
           </div>
           <strong style={{ fontSize: '0.92rem', color: UI_THEME.textPrimary }}>
-            RFC 3161 · {cleanTenant || 'Sin asignar'}
+            RFC 3161 · {cleanTenant || 'Global / Bóveda'}
           </strong>
           <span style={{ fontSize: '0.72rem', color: UI_THEME.textSecondary }}>
             {SAARE_CONFIG.MERKLE_ROOT_VERSION} · Cadena de custodia forense
           </span>
-          <ProgressBar value={scopedBatch?.timestampSeal?.status ? 100 : 35} color={UI_THEME.blue} />
+          <ProgressBar value={batchMeta.sealStatus ? 100 : 35} color={UI_THEME.blue} />
         </div>
       </section>
 
@@ -600,7 +618,7 @@ export default function EvidenceView({
         </div>
       )}
 
-      {scopedEvidences.length > 0 && (!hasBatch || verifiedCount === 0) && (
+      {allEvidences.length > 0 && (!hasBatch || verifiedCount === 0) && (
         <div
           role="note"
           style={{
@@ -613,8 +631,8 @@ export default function EvidenceView({
             lineHeight: 1.45
           }}
         >
-          <strong>Estado inicial normal:</strong> {scopedEvidences.length} evidencia(s) en bóveda
-          sin lote Merkle sellado ni pruebas de inclusión verificadas todavía. Sella el lote Merkle para
+          <strong>Estado inicial normal:</strong> {allEvidences.length} evidencia(s) en bóveda sin
+          lote Merkle sellado ni pruebas de inclusión verificadas todavía. Sella el lote Merkle para
           habilitar la verificación individual y la exportación de expedientes.
         </div>
       )}
@@ -634,25 +652,23 @@ export default function EvidenceView({
           </h3>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            {(typeof onSyncVault === 'function' || cleanTenant) && (
-              <button
-                type="button"
-                disabled={isFetchingVault || !cleanTenant}
-                onClick={handleSyncVaultClick}
-                style={{
-                  ...secondaryBtnStyle(isFetchingVault || !cleanTenant),
-                  cursor: isFetchingVault ? 'wait' : !cleanTenant ? 'not-allowed' : 'pointer'
-                }}
-              >
-                {isFetchingVault ? 'Sincronizando...' : 'Sincronizar bóveda'}
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={isFetchingVault}
+              onClick={handleSyncVaultClick}
+              style={{
+                ...secondaryBtnStyle(isFetchingVault),
+                cursor: isFetchingVault ? 'wait' : 'pointer'
+              }}
+            >
+              {isFetchingVault ? 'Sincronizando...' : 'Sincronizar bóveda'}
+            </button>
 
             {typeof onSealForensicBatch === 'function' && (
               <button
                 type="button"
                 disabled={!canSealBatch}
-                onClick={() => onSealForensicBatch(cleanTenant)}
+                onClick={() => onSealForensicBatch(cleanTenant || undefined)}
                 style={{
                   ...primaryBtnStyle(!canSealBatch),
                   cursor: isSealingBatch ? 'wait' : !canSealBatch ? 'not-allowed' : 'pointer'
@@ -662,13 +678,13 @@ export default function EvidenceView({
               </button>
             )}
 
-            {scopedBatch && typeof onDownloadForensicBatchBundle === 'function' && (
+            {activeBatch && typeof onDownloadForensicBatchBundle === 'function' && (
               <button type="button" onClick={onDownloadForensicBatchBundle} style={secondaryBtnStyle(false)}>
                 Descargar lote JSON
               </button>
             )}
 
-            {scopedBatch?.timestampSeal?.tsrBase64 && typeof onDownloadTsaToken === 'function' && (
+            {activeBatch?.timestampSeal?.tsrBase64 && typeof onDownloadTsaToken === 'function' && (
               <button type="button" onClick={onDownloadTsaToken} style={secondaryBtnStyle(false)}>
                 Descargar sello (.tsr)
               </button>
@@ -704,7 +720,7 @@ export default function EvidenceView({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar por ID, categoría, veredicto o hash..."
+            placeholder="Buscar por ID, categoría, veredicto, organización o hash..."
             style={{
               padding: '7px 12px',
               borderRadius: '8px',
@@ -720,9 +736,7 @@ export default function EvidenceView({
 
         {filteredEvidences.length === 0 ? (
           <div style={{ fontSize: '0.76rem', color: UI_THEME.textSecondary, padding: '8px 0' }}>
-            {!cleanTenant
-              ? 'Selecciona un tenant activo para consultar las evidencias.'
-              : 'No hay evidencias que coincidan con el filtro actual.'}
+            No hay evidencias que coincidan con el filtro actual.
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
@@ -756,6 +770,8 @@ export default function EvidenceView({
                   const isSelected = selectedId === ev.id;
                   const inclusionState = effectiveInclusionMap?.[ev.id];
                   const isVerified = inclusionState === 'VERIFIED';
+                  const isRowVerifying = verifyingId === ev.id;
+                  const rowVerifyDisabled = !canVerify || !hasBatch || Boolean(verifyingId);
 
                   return (
                     <tr
@@ -849,12 +865,25 @@ export default function EvidenceView({
                           {typeof onVerifyEvidenceInclusion === 'function' && (
                             <button
                               type="button"
-                              disabled={!canVerify || !hasBatch}
-                              title={!hasBatch ? 'Sella primero un lote Merkle para verificar inclusión' : 'Verificar prueba de inclusión'}
+                              disabled={rowVerifyDisabled}
+                              title={
+                                !canVerify
+                                  ? 'Permiso insuficiente para verificar evidencias'
+                                  : !hasBatch
+                                    ? 'Sella primero un lote Merkle para verificar inclusión'
+                                    : 'Verificar prueba de inclusión'
+                              }
                               onClick={() => handleVerifyClick(ev)}
-                              style={secondaryBtnStyle(!canVerify || !hasBatch)}
+                              style={{
+                                ...secondaryBtnStyle(rowVerifyDisabled),
+                                cursor: isRowVerifying
+                                  ? 'wait'
+                                  : rowVerifyDisabled
+                                    ? 'not-allowed'
+                                    : 'pointer'
+                              }}
                             >
-                              Verificar
+                              {isRowVerifying ? 'Verificando...' : 'Verificar'}
                             </button>
                           )}
 
@@ -933,6 +962,12 @@ export default function EvidenceView({
               <strong style={{ color: UI_THEME.textPrimary }}>Veredicto:</strong>{' '}
               <span className="saare-mono">
                 {selectedEvidence.verdict || selectedEvidence.decision || 'N/A'}
+              </span>
+            </div>
+            <div>
+              <strong style={{ color: UI_THEME.textPrimary }}>Organismo / Contexto:</strong>{' '}
+              <span className="saare-mono">
+                {selectedEvidence.tenant || cleanTenant || 'Global'}
               </span>
             </div>
             <div>

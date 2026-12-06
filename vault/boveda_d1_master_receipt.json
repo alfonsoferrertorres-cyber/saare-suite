@@ -1,0 +1,22 @@
+{
+    "expediente": "MS3V-RECON-VALID-2026-ALF-0521",
+    "merkle_root_sha256": "316f21a95de60f02aa8d7541bbb6a0ad1d5d697c066cd7008538e5b7d9ac2373",
+    "total_receipts": 2,
+    "status": "READY_FOR_SAFE_CREATIVE_ANCHOR",
+    "safe_creative_anchor": {
+        "status": "ANCHORED_SIMULATED",
+        "registry_code": "SC-SIM-2026-1796433984",
+        "timestamp_utc": "2026-12-05T01:26:24Z",
+        "sha256_root": "316f21a95de60f02aa8d7541bbb6a0ad1d5d697c066cd7008538e5b7d9ac2373"
+    },
+    "tsa_eidas_anchor": {
+        "status": "ANCHORED_RFC3161_VERIFIED",
+        "tsa_server": "http://timestamp.digicert.com",
+        "sha256_root": "316f21a95de60f02aa8d7541bbb6a0ad1d5d697c066cd7008538e5b7d9ac2373",
+        "tsr_file": "sellos\\sello_eidas_rfc3161.tsr",
+        "tsr_bytes": 5995,
+        "anchored_at_utc": "2026-12-05T01:26:23Z",
+        "protocol": "RFC 3161 Timestamp"
+    },
+    "generated_at_utc": "2026-12-05T01:26:22Z"
+}

@@ -11,7 +11,6 @@ export const DEPLOYMENT_STATES = {
   STOPPED: "STOPPED"
 };
 
-// Matriz estricta de transiciones de estado permitidas (Gobernanza Fail-Closed)
 const ALLOWED_TRANSITIONS = {
   [DEPLOYMENT_STATES.DRAFT]: [DEPLOYMENT_STATES.VALIDATING, DEPLOYMENT_STATES.FAILED],
   [DEPLOYMENT_STATES.VALIDATING]: [DEPLOYMENT_STATES.READY, DEPLOYMENT_STATES.FAILED],
@@ -51,22 +50,26 @@ export class DeploymentManager {
     this.specVersion = "SGP-1.0";
   }
 
+  canTransitionTo(nextState) {
+    const validNextStates = ALLOWED_TRANSITIONS[this.state] || [];
+    return validNextStates.includes(nextState);
+  }
+
   /**
    * Transiciona el estado verificando la validez en la matriz de gobernanza.
+   * Si la transición no está permitida, conserva el estado actual y registra el rechazo.
    */
   transitionTo(nextState, reason = "") {
-    const validNextStates = ALLOWED_TRANSITIONS[this.state] || [];
-
-    if (!validNextStates.includes(nextState)) {
+    if (!this.canTransitionTo(nextState)) {
       const errorMsg = `[STATE_MACHINE_ERROR] Transición inválida: de ${this.state} a ${nextState}`;
       console.warn(errorMsg);
       this.logs.push({
         from: this.state,
-        to: DEPLOYMENT_STATES.FAILED,
+        to: this.state,
+        rejectedTarget: nextState,
         timestamp: new Date().toISOString(),
         reason: errorMsg
       });
-      this.state = DEPLOYMENT_STATES.FAILED;
       return this.state;
     }
 
@@ -81,9 +84,6 @@ export class DeploymentManager {
     return this.state;
   }
 
-  /**
-   * Preflight Check resiliente a fallos de objeto nulo y alineado con SGP 1.0.
-   */
   async runPreflightCheck(runtimeHealth) {
     this.transitionTo(
       DEPLOYMENT_STATES.VALIDATING,
@@ -116,9 +116,6 @@ export class DeploymentManager {
     return false;
   }
 
-  /**
-   * Ejecuta el ciclo completo de activación en producción Edge / Workers.
-   */
   async executeDeployment() {
     if (this.state !== DEPLOYMENT_STATES.READY) {
       throw new Error(
@@ -126,26 +123,29 @@ export class DeploymentManager {
       );
     }
 
-    this.transitionTo(DEPLOYMENT_STATES.DEPLOYING, "Transfiriendo artefactos a Edge Workers");
+    this.transitionTo(
+      DEPLOYMENT_STATES.DEPLOYING,
+      "Transfiriendo artefactos a Edge Workers"
+    );
     if (this.state !== DEPLOYMENT_STATES.DEPLOYING) return this.state;
 
-    this.transitionTo(DEPLOYMENT_STATES.STARTING, "Inicializando Bóveda Dual y proxies RAM");
+    this.transitionTo(
+      DEPLOYMENT_STATES.STARTING,
+      "Inicializando Bóveda Dual y proxies RAM"
+    );
     if (this.state !== DEPLOYMENT_STATES.STARTING) return this.state;
 
-    this.transitionTo(DEPLOYMENT_STATES.ACTIVE, "Servicio S.A.A.R.E. activo en producción");
+    this.transitionTo(
+      DEPLOYMENT_STATES.ACTIVE,
+      "Servicio S.A.A.R.E. activo en producción"
+    );
     return this.state;
   }
 
-  /**
-   * Apagado controlado del servicio.
-   */
   stop(reason = "Detención manual solicitada") {
     return this.transitionTo(DEPLOYMENT_STATES.STOPPED, reason);
   }
 
-  /**
-   * Exporta la estructura completa a JSON para persistencia.
-   */
   toJSON() {
     return {
       id: this.id,
@@ -157,9 +157,6 @@ export class DeploymentManager {
     };
   }
 
-  /**
-   * Reconstruye una instancia activa desde datos JSON guardados.
-   */
   static fromJSON(data) {
     if (!data || typeof data !== "object") return new DeploymentManager();
     const instance = new DeploymentManager(data.id, data.state);
@@ -173,9 +170,6 @@ export class DeploymentManager {
     return instance;
   }
 
-  /**
-   * Guarda el estado actual de la máquina de estados en Cloudflare KV.
-   */
   async saveToKV(env) {
     if (!env || !env.SAARE_VAULT_KV) return false;
     try {
@@ -190,9 +184,6 @@ export class DeploymentManager {
     }
   }
 
-  /**
-   * Carga una máquina de estados previamente persistida en Cloudflare KV.
-   */
   static async loadFromKV(deploymentId, env) {
     if (!env || !env.SAARE_VAULT_KV || !deploymentId) return null;
     try {

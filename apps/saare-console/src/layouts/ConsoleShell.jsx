@@ -156,13 +156,17 @@ export default function ConsoleShell({
     setLogoLoadFailed(false);
   }, [logoSrc]);
 
-  const applyTenantValue = (rawVal) => {
+  const applyTenantValue = async (rawVal) => {
     const trimmed = toSafeText(rawVal).trim();
     if (!trimmed) {
       setManualTenantInput('');
       setTenantInputError('');
       if (typeof selectTenant === 'function') {
-        selectTenant('');
+        try {
+          await selectTenant('');
+        } catch (err) {
+          setTenantInputError(toSafeText(err?.message, 'No se pudo limpiar el tenant.'));
+        }
       }
       return;
     }
@@ -176,7 +180,11 @@ export default function ConsoleShell({
     setManualTenantInput(normalized);
     setTenantInputError('');
     if (typeof selectTenant === 'function') {
-      selectTenant(normalized);
+      try {
+        await selectTenant(normalized);
+      } catch (err) {
+        setTenantInputError(toSafeText(err?.message, 'No se pudo aplicar el tenant.'));
+      }
     }
   };
 
@@ -210,6 +218,15 @@ export default function ConsoleShell({
       setRouteError(toSafeText(err?.message, `No se pudo activar ${nextMode}.`));
     } finally {
       setRouteBusy(false);
+    }
+  };
+
+  const handleLogoutClick = () => {
+    if (typeof setMobileNavOpen === 'function') {
+      setMobileNavOpen(false);
+    }
+    if (typeof onLogout === 'function') {
+      onLogout();
     }
   };
 
@@ -524,7 +541,7 @@ export default function ConsoleShell({
           {typeof onLogout === 'function' && (
             <button
               type="button"
-              onClick={onLogout}
+              onClick={handleLogoutClick}
               style={{
                 padding: '6px 10px',
                 borderRadius: '6px',

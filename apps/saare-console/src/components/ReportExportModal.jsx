@@ -42,18 +42,18 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
   const [preparedSnapshot, setPreparedSnapshot] = useState(null);
 
   const safeEvidences = Array.isArray(evidences) ? evidences : [];
-  const safeTenantName = tenantId || 'NO_DEFINIDO';
+  const safeTenantName = String(tenantId || '').trim() || 'NO_DEFINIDO';
 
   const buildEnrichedEvidences = async () => {
     const enriched = await Promise.all(
-      safeEvidences.map(async (e) => {
+      safeEvidences.map(async (e, idx) => {
         const merkleRoot = await resolveEvidenceIntegrityHash(e);
         const decision = e?.decision || (e?.verdict === 'RECHAZADO' ? 'DENY' : 'ALLOW');
         const timestamp = e?.rawTimestamp || e?.timestamp || e?.time || '';
         const category = e?.cat || e?.category || e?.type || 'AUDITORIA_CONFORME';
 
         return {
-          id: e?.id || e?.evidence_id || e?.trace_id || '',
+          id: e?.id || e?.evidence_id || e?.trace_id || `EV-${idx + 1}`,
           timestamp,
           user: e?.user || e?.user_email || 'operator_anonymous',
           decision,
@@ -82,7 +82,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
     try {
       const { enriched, bundleMerkleRoot } = await buildEnrichedEvidences();
       const exportTimestamp = new Date().toISOString();
-      const fileSlug = String(safeTenantName).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const fileSlug = safeTenantName.replace(/[^a-zA-Z0-9_-]/g, '_');
 
       if (exportFormat === 'JSON') {
         const reportData = {
@@ -148,7 +148,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
     }
   };
 
-  const pdfEvidences = preparedSnapshot?.evidences || [];
+  const pdfSourceList = preparedSnapshot?.evidences || safeEvidences;
   const pdfBundleRoot = preparedSnapshot?.bundleMerkleRoot || 'PENDIENTE_CALCULO_SHA256';
   const pdfIssuedAt = preparedSnapshot?.exportTimestamp
     ? new Date(preparedSnapshot.exportTimestamp).toLocaleString()
@@ -383,13 +383,13 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
           <h3>Resumen Ejecutivo de Inspección Ex-Ante</h3>
           <ul>
             <li>
-              Total Eventos Inspeccionados: <strong>{safeEvidences.length}</strong>
+              Total Eventos Inspeccionados: <strong>{pdfSourceList.length}</strong>
             </li>
             <li>
               Amenazas y Fugas Bloqueadas (DENY):{' '}
               <strong>
                 {
-                  safeEvidences.filter(
+                  pdfSourceList.filter(
                     (e) => e.decision === 'DENY' || e.verdict === 'RECHAZADO'
                   ).length
                 }
@@ -399,14 +399,14 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
               Tráfico Conforme Permitido (ALLOW):{' '}
               <strong>
                 {
-                  safeEvidences.filter(
+                  pdfSourceList.filter(
                     (e) => e.decision === 'ALLOW' || e.verdict === 'PERMITIDO'
                   ).length
                 }
               </strong>
             </li>
           </ul>
-          {pdfEvidences.length > 0 && (
+          {preparedSnapshot?.evidences?.length > 0 && (
             <>
               <h3>Hashes de Integridad por Traza</h3>
               <table
@@ -431,7 +431,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
                   </tr>
                 </thead>
                 <tbody>
-                  {pdfEvidences.map((ev, idx) => (
+                  {preparedSnapshot.evidences.map((ev, idx) => (
                     <tr key={`${ev.id || 'ev'}-${idx}`}>
                       <td style={{ borderBottom: '1px solid #e2e8f0', padding: '6px' }}>{ev.id}</td>
                       <td style={{ borderBottom: '1px solid #e2e8f0', padding: '6px' }}>{ev.decision}</td>

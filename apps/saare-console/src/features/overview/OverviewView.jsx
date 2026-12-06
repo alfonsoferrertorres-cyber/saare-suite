@@ -1,14 +1,20 @@
 // saare-console/src/features/overview/OverviewView.jsx
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useConsole } from '../../context/ConsoleContext';
-import { apiService, sanitizeTenantCode } from '../../services/apiService';
+import { apiService, saareFetch, sanitizeTenantCode } from '../../services/apiService';
 import { CONSOLE_ACTIONS, EXECUTION_STATUS } from '../../domain/contracts';
 import StatusPill from '../../components/StatusPill';
 import { UI_THEME } from '../../config/uiTheme';
 
 function extractItemTenant(item) {
   return sanitizeTenantCode(
-    item?.tenant || item?.tenantId || item?.tenant_id || item?.rawJson?.tenant_id || ''
+    item?.tenant ||
+      item?.tenantId ||
+      item?.tenant_id ||
+      item?.rawJson?.tenant_id ||
+      item?.rawJson?.tenantId ||
+      item?.rawJson?.tenant ||
+      ''
   );
 }
 
@@ -90,7 +96,7 @@ export default function OverviewView({
   const [loadingKpis, setLoadingKpis] = useState(false);
   const [bridgeTraces, setBridgeTraces] = useState([]);
 
-  // Estado para gestión directa de asientos y retirada
+  // Estado para gestión directa de asientos y retirada por tenant (organigrama de gobernanza)
   const [seatsOpen, setSeatsOpen] = useState(false);
   const [seatsList, setSeatsList] = useState([]);
   const [loadingSeats, setLoadingSeats] = useState(false);
@@ -99,11 +105,11 @@ export default function OverviewView({
   const [seatFeedback, setSeatFeedback] = useState(null);
 
   const requestBridgeTraces = useCallback((targetTenant) => {
-    if (!targetTenant || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
     const msg = {
       source: 'SAARE_CONSOLE_WEB',
       type: 'SAARE_GET_EVIDENCE_TRACES',
-      payload: { tenantId: targetTenant }
+      payload: targetTenant ? { tenantId: targetTenant } : {}
     };
     try {
       window.postMessage(msg, window.location.origin);
@@ -118,10 +124,7 @@ export default function OverviewView({
   }, []);
 
   useEffect(() => {
-    setBridgeTraces([]);
-    if (cleanTenant) {
-      requestBridgeTraces(cleanTenant);
-    }
+    requestBridgeTraces(cleanTenant);
   }, [cleanTenant, requestBridgeTraces]);
 
   useEffect(() => {
@@ -129,19 +132,27 @@ export default function OverviewView({
 
     const handleBridgePayload = (detail) => {
       if (!detail || detail.source !== 'SAARE_L7_EXTENSION') return;
-      if (detail.type !== 'SAARE_EVIDENCE_TRACES_STATE' && detail.type !== 'SAARE_INSPECT_PROMPT_RESULT') {
+      if (
+        detail.type !== 'SAARE_EVIDENCE_TRACES_STATE' &&
+        detail.type !== 'SAARE_INSPECT_PROMPT_RESULT'
+      ) {
         return;
       }
-      const msgTenant = sanitizeTenantCode(detail.tenantId || '');
-      if (cleanTenant && msgTenant && msgTenant !== cleanTenant) return;
 
       const list = Array.isArray(detail.traces) ? detail.traces : [];
       if (list.length > 0) {
-        const filtered = list.filter((item) => {
-          const itemTenant = extractItemTenant(item);
-          return !itemTenant || itemTenant === cleanTenant;
+        setBridgeTraces((prev) => {
+          const map = new Map();
+          list.forEach((item, idx) => {
+            const key = String(item?.evidence_id || item?.evidenceId || item?.id || `b_${idx}`).trim();
+            if (key) map.set(key, item);
+          });
+          prev.forEach((item, idx) => {
+            const key = String(item?.evidence_id || item?.evidenceId || item?.id || `p_${idx}`).trim();
+            if (key && !map.has(key)) map.set(key, item);
+          });
+          return Array.from(map.values()).slice(0, 300);
         });
-        setBridgeTraces(filtered);
       }
     };
 
@@ -157,7 +168,7 @@ export default function OverviewView({
       window.removeEventListener('message', onMessage);
       window.removeEventListener('saare:extension:bridge', onCustom);
     };
-  }, [cleanTenant]);
+  }, []);
 
   const loadSeatsForTenant = useCallback(async (targetTenant) => {
     const resolvedTenant = sanitizeTenantCode(targetTenant || '');
@@ -172,12 +183,29 @@ export default function OverviewView({
       let rows = [];
       if (typeof apiService?.getExecutiveSeats === 'function') {
         const res = await apiService.getExecutiveSeats(resolvedTenant);
-        rows = Array.isArray(res?.seats) ? res.seats : Array.isArray(res) ? res : [];
-      } else if (typeof apiService?.request === 'function') {
-        const res = await apiService.request(
-          `/api/v1/executive/seats?tenant=${encodeURIComponent(resolvedTenant)}`
+        rows = Array.isArray(res?.users)
+          ? res.users
+          : Array.isArray(res?.seats)
+            ? res.seats
+            : Array.isArray(res)
+              ? res
+              : [];
+      } else {
+        const res = await saareFetch(
+          `/api/v1/executive/seats?tenant=${encodeURIComponent(resolvedTenant)}`,
+          {
+            method: 'GET',
+            overrideTenant: resolvedTenant
+          }
         );
-        rows = Array.isArray(res?.seats) ? res.seats : Array.isArray(res) ? res : [];
+        const data = res && res.ok ? await res.json().catch(() => ({})) : {};
+        rows = Array.isArray(data?.users)
+          ? data.users
+          : Array.isArray(data?.seats)
+            ? data.seats
+            : Array.isArray(data)
+              ? data
+              : [];
       }
 
       const normalized = rows
@@ -189,20 +217,20 @@ export default function OverviewView({
         .filter((r) => r.email);
 
       setSeatsList(normalized);
-      if (normalized.length > 0 && !seatEmailToRevoke) {
-        setSeatEmailToRevoke(normalized[0].email);
+      if (normalized.length > 0) {
+        setSeatEmailToRevoke((prev) => prev || normalized[0].email);
       }
     } catch {
       setSeatsList([]);
     } finally {
       setLoadingSeats(false);
     }
-  }, [seatEmailToRevoke]);
+  }, []);
 
   const handleRevokeSeatSubmit = async (overrideEmail = null) => {
-    const emailTarget = String(overrideEmail || seatEmailToRevoke || '').trim();
+    const emailTarget = String(overrideEmail ?? seatEmailToRevoke ?? '').trim();
     if (!cleanTenant) {
-      setSeatFeedback({ type: 'error', text: 'Selecciona primero un tenant activo.' });
+      setSeatFeedback({ type: 'error', text: 'Selecciona primero un tenant de gobernanza.' });
       return;
     }
     if (!emailTarget || !emailTarget.includes('@')) {
@@ -220,11 +248,16 @@ export default function OverviewView({
         await onRevokeSeat({ tenant: cleanTenant, email: emailTarget });
       } else if (typeof apiService?.revokeExecutiveSeat === 'function') {
         await apiService.revokeExecutiveSeat(cleanTenant, emailTarget);
-      } else if (typeof apiService?.request === 'function') {
-        await apiService.request('/api/v1/executive/seats/revoke', {
+      } else {
+        const res = await saareFetch('/api/v1/executive/seats/revoke', {
           method: 'POST',
+          overrideTenant: cleanTenant,
           body: JSON.stringify({ tenant: cleanTenant, email: emailTarget })
         });
+        const data = res ? await res.json().catch(() => ({})) : {};
+        if (!res || !res.ok) {
+          throw new Error(data?.message || data?.error || `Error HTTP ${res?.status || 'red'}`);
+        }
       }
 
       setSeatFeedback({
@@ -243,54 +276,39 @@ export default function OverviewView({
     }
   };
 
-  const loadOverviewMetrics = useCallback(async () => {
+  const combinedLocalTraces = useMemo(() => {
     const list = Array.isArray(evidences) ? evidences : [];
-    const matchingEvidences = cleanTenant
-      ? list.filter((item) => extractItemTenant(item) === cleanTenant)
-      : [];
+    const map = new Map();
+    list.forEach((item, idx) => {
+      const key = String(item?.evidenceId || item?.id || `ev_${idx}`).trim();
+      if (key) map.set(key, item);
+    });
+    bridgeTraces.forEach((item, idx) => {
+      const key = String(item?.evidence_id || item?.evidenceId || item?.id || `br_${idx}`).trim();
+      if (key && !map.has(key)) map.set(key, item);
+    });
+    return Array.from(map.values());
+  }, [evidences, bridgeTraces]);
 
-    const combinedLocal = (() => {
-      const map = new Map();
-      matchingEvidences.forEach((item) => {
-        const key = String(item?.evidenceId || item?.id || '').trim();
-        if (key) map.set(key, item);
-      });
-      bridgeTraces.forEach((item) => {
-        const key = String(item?.evidence_id || item?.evidenceId || item?.id || '').trim();
-        if (key && !map.has(key)) map.set(key, item);
-      });
-      return Array.from(map.values());
-    })();
-
-    const fallbackCounts = computeTraceCounts(combinedLocal);
-
-    if (!cleanTenant) {
-      setKpis({
-        totalInterceptions: 0,
-        allowedActions: 0,
-        deniedActions: 0,
-        pendingConsolidation: 0
-      });
-      setHasLoadedOnce(true);
-      return;
-    }
+  const loadOverviewMetrics = useCallback(async () => {
+    const fallbackCounts = computeTraceCounts(combinedLocalTraces);
 
     setLoadingKpis(true);
     try {
       const [kpiRes, traces] = await Promise.all([
         typeof apiService?.getKpis === 'function'
-          ? apiService.getKpis(undefined, undefined, cleanTenant)
+          ? apiService.getKpis(undefined, undefined, cleanTenant || undefined)
           : Promise.resolve(null),
         typeof apiService?.getTelemetryTraces === 'function'
-          ? apiService.getTelemetryTraces({ tenant: cleanTenant, limit: 100 })
+          ? apiService.getTelemetryTraces({
+              ...(cleanTenant ? { tenant: cleanTenant } : {}),
+              limit: 100
+            })
           : Promise.resolve([])
       ]);
 
-      const remoteList = Array.isArray(traces)
-        ? traces.filter((item) => extractItemTenant(item) === cleanTenant)
-        : [];
-
-      const sourceTraces = remoteList.length > 0 ? remoteList : combinedLocal;
+      const remoteList = Array.isArray(traces) ? traces : [];
+      const sourceTraces = remoteList.length > 0 ? remoteList : combinedLocalTraces;
       const traceCounts = computeTraceCounts(sourceTraces);
 
       const hasValidKpi =
@@ -333,7 +351,7 @@ export default function OverviewView({
       setLoadingKpis(false);
       setHasLoadedOnce(true);
     }
-  }, [cleanTenant, evidences, bridgeTraces]);
+  }, [cleanTenant, combinedLocalTraces]);
 
   useEffect(() => {
     loadOverviewMetrics();
@@ -346,12 +364,10 @@ export default function OverviewView({
   }, [seatsOpen, cleanTenant, loadSeatsForTenant]);
 
   const handleRefreshAll = async () => {
-    if (cleanTenant) {
-      requestBridgeTraces(cleanTenant);
-    }
+    requestBridgeTraces(cleanTenant);
     const tasks = [refreshNodeStatus(), loadOverviewMetrics()];
-    if (typeof onSyncVault === 'function' && cleanTenant) {
-      tasks.push(onSyncVault(cleanTenant));
+    if (typeof onSyncVault === 'function') {
+      tasks.push(onSyncVault(cleanTenant || undefined));
     }
     if (seatsOpen && cleanTenant) {
       tasks.push(loadSeatsForTenant(cleanTenant));
@@ -499,9 +515,9 @@ export default function OverviewView({
               wordBreak: 'break-word'
             }}
           >
-            Tenant:{' '}
+            Organigrama / Tenant:{' '}
             <strong style={{ color: UI_THEME.textPrimary }}>
-              {cleanTenant || 'Sin tenant vinculado'}
+              {cleanTenant || 'Global (sin filtro de organigrama)'}
             </strong>{' '}
             · Ruta: <strong style={{ color: UI_THEME.textPrimary }}>{routeMode}</strong>
             {billingInfo?.planId ? ` · Plan: ${billingInfo.planId}` : ''}
@@ -544,6 +560,11 @@ export default function OverviewView({
                   setSeatsOpen(true);
                   if (seatEmailToRevoke) {
                     handleRevokeSeatSubmit(seatEmailToRevoke);
+                  } else {
+                    setSeatFeedback({
+                      type: 'info',
+                      text: 'Selecciona o introduce el correo del asiento a retirar.'
+                    });
                   }
                 }}
                 style={dangerBtnStyle(revokingSeat)}
@@ -695,9 +716,25 @@ export default function OverviewView({
               style={{
                 padding: '9px 12px',
                 borderRadius: '8px',
-                background: seatFeedback.type === 'success' ? UI_THEME.greenBg : UI_THEME.redBg,
-                border: `1px solid ${seatFeedback.type === 'success' ? UI_THEME.greenBorder : UI_THEME.redBorder}`,
-                color: seatFeedback.type === 'success' ? UI_THEME.green : UI_THEME.red,
+                background:
+                  seatFeedback.type === 'success'
+                    ? UI_THEME.greenBg
+                    : seatFeedback.type === 'error'
+                      ? UI_THEME.redBg
+                      : UI_THEME.blueBg,
+                border: `1px solid ${
+                  seatFeedback.type === 'success'
+                    ? UI_THEME.greenBorder
+                    : seatFeedback.type === 'error'
+                      ? UI_THEME.redBorder
+                      : UI_THEME.blueBorder
+                }`,
+                color:
+                  seatFeedback.type === 'success'
+                    ? UI_THEME.green
+                    : seatFeedback.type === 'error'
+                      ? UI_THEME.red
+                      : UI_THEME.blue,
                 fontSize: '0.74rem',
                 fontWeight: '600'
               }}

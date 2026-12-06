@@ -32,7 +32,7 @@ export function evaluateControlReadiness(control, context = {}) {
     hasMerkleSeal = false
   } = context;
 
-  switch (control.controlId) {
+  switch (control?.controlId) {
     case 'SAARE-GRC-01':
       return hasActivePolicies ? 'VERIFICADO' : 'PENDIENTE_POLITICA';
     case 'SAARE-GRC-02':

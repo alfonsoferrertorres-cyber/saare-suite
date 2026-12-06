@@ -1,7 +1,7 @@
 // packages/merkle-eidas/forensicBatchService.js — Orquestador Merkle + eIDAS + Custodia 2-de-3 + RFC 8785 JCS + HITL Multitenant
-import { buildMerkleBatch, verifyMerkleProof } from "./merkleTree.js";
-import { timestampMerkleRoot } from "./eidasTimestamping.js";
-import { encryptWith2of3Key, decryptWith2of3Key } from "../shamir-custody/shamir2of3.js";
+import { buildMerkleBatch, verifyMerkleProof } from "../../../../packages/merkle-eidas/merkleTree.js";
+import { timestampMerkleRoot } from "../../../../packages/merkle-eidas/eidasTimestamping.js";
+import { encryptWith2of3Key, decryptWith2of3Key } from "../../../../packages/shamir-custody/shamir2of3.js";
 
 const DEFAULT_EXPEDIENTE_REF = "MS3V-SGP1.0-MASTER-2026";
 const DEFAULT_RESPONSIBILITY_CHAIN = [
