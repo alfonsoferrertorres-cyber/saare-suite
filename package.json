@@ -4,11 +4,10 @@
   "type": "module",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
+    "deploy": "powershell -ExecutionPolicy Bypass -File ./deploy-saare-v9.4.2.ps1",
     "dev": "pnpm --parallel --if-present run dev",
     "build": "pnpm -r --if-present run build",
-    "preview": "pnpm --filter saare-console preview",
-    "deploy": "powershell -ExecutionPolicy Bypass -File ./deploy-saare-master-v9.4.0.ps1",
-    "deploy": "powershell -ExecutionPolicy Bypass -File ./deploy-saare-v9.4.2.ps1"
+    "preview": "pnpm --filter saare-console preview"
   },
   "devDependencies": {
     "wrangler": "^4.168.0"
