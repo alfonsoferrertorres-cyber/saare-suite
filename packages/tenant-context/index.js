@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 
 const tenantStorage = new AsyncLocalStorage();
 
@@ -53,7 +54,7 @@ export function resolveTenantContext({
     ok: true,
     context: {
       tenantId: effectiveTenant,
-      traceId: typeof traceId === "string" && traceId.trim() ? traceId.trim() : crypto.randomUUID(),
+      traceId: typeof traceId === "string" && traceId.trim() ? traceId.trim() : randomUUID(),
       actorId,
       timestampUtc
     }

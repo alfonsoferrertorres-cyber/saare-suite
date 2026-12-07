@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { StatusPill } from '../../components/SharedUI';
 
 export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
@@ -7,6 +7,34 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
   const [blockSelfHarmAndGrooming, setBlockSelfHarmAndGrooming] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    async function loadCurrentPolicy() {
+      if (typeof saareFetch !== 'function' || !tenantId) return;
+      try {
+        const res = await saareFetch(
+          `/api/v1/parental/policy?tenant=${encodeURIComponent(tenantId)}`
+        );
+        if (!active || !res) return;
+        if (typeof res.strictMinorMode === 'boolean') {
+          setStrictMinorMode(res.strictMinorMode);
+        }
+        if (res.ageThreshold !== undefined && res.ageThreshold !== null) {
+          setAgeThreshold(String(res.ageThreshold));
+        }
+        if (typeof res.blockSelfHarmAndGrooming === 'boolean') {
+          setBlockSelfHarmAndGrooming(res.blockSelfHarmAndGrooming);
+        }
+      } catch {
+        // Conserva valores por defecto si no hay conexión al backend
+      }
+    }
+    loadCurrentPolicy();
+    return () => {
+      active = false;
+    };
+  }, [tenantId, saareFetch]);
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
@@ -25,9 +53,9 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
           }),
         });
       }
-      setStatusMessage('Reglas de protecciÃƒÂ³n de menores guardadas y propagadas al nodo L7.');
+      setStatusMessage('Reglas de protección de menores guardadas y propagadas al nodo L7.');
     } catch (err) {
-      setStatusMessage(err?.message || 'Error al guardar la configuraciÃƒÂ³n de protecciÃƒÂ³n.');
+      setStatusMessage(err?.message || 'Error al guardar la configuración de protección.');
     } finally {
       setSaving(false);
     }
@@ -37,16 +65,19 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
     <form
       onSubmit={handleSaveSettings}
       className="space-y-5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5"
-      aria-label="ConfiguraciÃƒÂ³n de Gobernanza Parental y ProtecciÃƒÂ³n de Menores"
+      aria-label="Configuración de Gobernanza Parental y Protección de Menores"
     >
       <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
         <div>
           <h3 className="font-semibold text-white">Salvaguarda Determinista de Menores</h3>
           <p className="text-xs text-zinc-400">
-            InterceptaciÃƒÂ³n local en Capa 7 antes de enviar prompts a modelos generativos externos.
+            Interceptación local en Capa 7 antes de enviar prompts a modelos generativos externos.
           </p>
         </div>
-        <StatusPill status={strictMinorMode ? 'ACTIVE' : 'WARNING'} label={strictMinorMode ? 'PROTEGIDO' : 'ESTÃƒÂNDAR'} />
+        <StatusPill
+          status={strictMinorMode ? 'ACTIVE' : 'WARNING'}
+          label={strictMinorMode ? 'PROTEGIDO' : 'ESTÁNDAR'}
+        />
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
@@ -59,8 +90,10 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
             className="mt-1 h-4 w-4 accent-red-600"
           />
           <label htmlFor="parental-strict-mode" className="text-xs text-zinc-200">
-            <span className="block font-semibold text-white">Modo Estricto de Entorno Educativo / Familiar</span>
-            Bloquea generaciÃƒÂ³n NSFW, violencia explÃƒÂ­cita y manipulaciÃƒÂ³n emocional en tiempo real.
+            <span className="block font-semibold text-white">
+              Modo Estricto de Entorno Educativo / Familiar
+            </span>
+            Bloquea generación NSFW, violencia explícita y manipulación emocional en tiempo real.
           </label>
         </div>
 
@@ -73,8 +106,8 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
             className="mt-1 h-4 w-4 accent-red-600"
           />
           <label htmlFor="parental-safety-filter" className="text-xs text-zinc-200">
-            <span className="block font-semibold text-white">Escudo Anti-AutolesiÃƒÂ³n y Grooming</span>
-            Cortafuegos determinista inmediato con registro de auditorÃƒÂ­a local sin fuga de datos.
+            <span className="block font-semibold text-white">Escudo Anti-Autolesión y Grooming</span>
+            Cortafuegos determinista inmediato con registro de auditoría local sin fuga de datos.
           </label>
         </div>
       </div>
@@ -89,15 +122,18 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
           onChange={(e) => setAgeThreshold(e.target.value)}
           className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100"
         >
-          <option value="13">13 aÃƒÂ±os (EstÃƒÂ¡ndar COPPA)</option>
-          <option value="14">14 aÃƒÂ±os (LOPDGDD EspaÃƒÂ±a)</option>
-          <option value="16">16 aÃƒÂ±os (EstÃƒÂ¡ndar UE GDPR)</option>
-          <option value="18">18 aÃƒÂ±os (MayorÃƒÂ­a de edad)</option>
+          <option value="13">13 años (Estándar COPPA)</option>
+          <option value="14">14 años (LOPDGDD España)</option>
+          <option value="16">16 años (Estándar UE GDPR)</option>
+          <option value="18">18 años (Mayoría de edad)</option>
         </select>
       </div>
 
       {statusMessage && (
-        <div role="status" className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-3 text-xs text-emerald-300">
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-3 text-xs text-emerald-300"
+        >
           {statusMessage}
         </div>
       )}

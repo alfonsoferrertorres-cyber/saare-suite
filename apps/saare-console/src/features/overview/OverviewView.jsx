@@ -67,10 +67,10 @@ export default function OverviewView({
     <section className="space-y-6" aria-label="Resumen Ejecutivo y Estado del Nodo L7">
       <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center">
         <div>
-          <h2 className="text-xl font-bold text-white">Centro de Control Ejecutivo Â· L7</h2>
+          <h2 className="text-xl font-bold text-white">Centro de Control Ejecutivo · L7</h2>
           <p className="text-sm text-zinc-400">
-            Tenant: <span className="font-mono text-zinc-200">{normalizedTenant}</span> Â·
-            Ãšltima sincronizaciÃ³n bridge:{' '}
+            Tenant: <span className="font-mono text-zinc-200">{normalizedTenant}</span> ·
+            Última sincronización bridge:{' '}
             <span className="font-mono text-zinc-300">
               {lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString() : 'Pendiente'}
             </span>
@@ -80,7 +80,7 @@ export default function OverviewView({
         <div className="flex flex-wrap items-center gap-2">
           <StatusPill
             status={extensionConnected ? 'ONLINE' : 'PENDING'}
-            label={extensionConnected ? 'ExtensiÃ³n L7 Conectada' : 'Bridge en Espera'}
+            label={extensionConnected ? 'Extensión L7 Conectada' : 'Bridge en Espera'}
           />
           <button
             type="button"
@@ -97,7 +97,7 @@ export default function OverviewView({
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
           <div className="text-xs uppercase text-zinc-400">Eventos Interceptados</div>
           <div className="mt-2 text-2xl font-bold text-white">{totalIntercepted}</div>
-          <p className="mt-1 text-xs text-zinc-400">EvaluaciÃ³n determinista en RAM</p>
+          <p className="mt-1 text-xs text-zinc-400">Evaluación determinista en RAM</p>
         </div>
 
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
@@ -109,7 +109,7 @@ export default function OverviewView({
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
           <div className="text-xs uppercase text-zinc-400">Datos PII Anonimizados</div>
           <div className="mt-2 text-2xl font-bold text-amber-300">{redactedCount}</div>
-          <p className="mt-1 text-xs text-zinc-400">Saneamiento local automÃ¡tico</p>
+          <p className="mt-1 text-xs text-zinc-400">Saneamiento local automático</p>
         </div>
 
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
@@ -125,7 +125,7 @@ export default function OverviewView({
         {/* Retirada segura de asientos */}
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5">
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-white">RevocaciÃ³n RÃ¡pida de Asiento</h3>
+            <h3 className="font-semibold text-white">Revocación Rápida de Asiento</h3>
             <span className="font-mono text-xs text-zinc-400">
               {seats.length}/{seatsLimit} plazas
             </span>
@@ -178,11 +178,11 @@ export default function OverviewView({
           )}
         </div>
 
-        {/* Accesos rÃ¡pidos */}
+        {/* Accesos rápidos */}
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5">
           <h3 className="font-semibold text-white">Operaciones Inmediatas</h3>
           <p className="text-xs text-zinc-400">
-            Accede directamente a la inspecciÃ³n forense, al estado de runtime o a los marcos GRC.
+            Accede directamente a la inspección forense, al estado de runtime o a los marcos GRC.
           </p>
           <div className="flex flex-wrap gap-2">
             <button

@@ -1,5 +1,5 @@
 # ==============================================================================
-# SCRIPT MAESTRO DE PRODUCCION INTEGRAL S.A.A.R.E. Enterprise (v9.4.0)
+# SCRIPT MAESTRO DE PRODUCCION INTEGRAL S.A.A.R.E. Enterprise (v9.4.1)
 # ==============================================================================
 param(
     [string[]]$SmokeTenants = @("ENTERPRISE", "PRO", "STARTER"),
@@ -9,7 +9,7 @@ param(
     [string]$TestBearerToken = "",
     [string]$CrossTenantProbeId = "TENANT_ISOLATION_PROBE",
     [string]$PublicKeyOutputPath = "saare_ed25519_public.pem",
-    [string]$CommitMessage = "chore(release): despliegue maestro v9.4.0",
+    [string]$CommitMessage = "chore(release): despliegue maestro v9.4.1",
     [int]$MaxHealthRetries = 8,
     [int]$HealthRetryIntervalSeconds = 2,
     [switch]$DryRun,
@@ -23,7 +23,8 @@ param(
     [switch]$SkipGitPush,
     [switch]$SkipNativeDeps,
     [switch]$SkipPythonDeps,
-    [switch]$SkipPackageInstall
+    [switch]$SkipPackageInstall,
+    [switch]$ExcludeGeneratedFromGit
 )
 
 $ErrorActionPreference = "Stop"
@@ -224,7 +225,7 @@ function Invoke-TenantChatProbe {
         "Content-Type"            = "application/json"
         "x-saare-tenant"          = $HeaderTenant
         "x-saare-browser-profile" = "AUDIT_PROBE"
-        "x-saare-client-profile"  = "DEPLOY_PIPELINE_V9_4_0"
+        "x-saare-client-profile"  = "DEPLOY_PIPELINE_V9_4_1"
     }
     if (-not [string]::IsNullOrWhiteSpace($Token)) {
         $headers["Authorization"] = "Bearer $Token"
@@ -378,7 +379,6 @@ try {
     }
 
     Write-Host "`n==> [2/8] Validando paquetes internos y sintaxis antes de compilar..." -ForegroundColor Cyan
-    # Validar paquetes compartidos (ej. @saare/tenant-context)
     if (Test-Path "packages\tenant-context\index.js") {
         node --check "packages\tenant-context\index.js"
         Assert-LastExitCode -FailureMessage "Error de sintaxis en packages/tenant-context/index.js"
@@ -389,7 +389,6 @@ try {
         Write-Host " -> [OK] Paquete @saare/tenant-context validado." -ForegroundColor Green
     }
 
-    # Validar sintaxis de Control Plane Worker antes de desplegar
     $controlPlanePath = if (Test-Path "control-plane") { "control-plane" } elseif (Test-Path "apps/control-plane") { "apps/control-plane" } else { $null }
     if (-not $controlPlanePath) { throw "No se encontro la carpeta del control-plane." }
     if (Test-Path "$controlPlanePath\worker.js") {
@@ -457,7 +456,7 @@ try {
             pnpm exec wrangler secret delete MASTER_TEST_PASSWORD --env production --force
             Assert-LastExitCode -FailureMessage "Fallo al eliminar MASTER_TEST_PASSWORD"
         } elseif ($ConfigureMasterTestPassword) {
-            $masterPassValue = if (-not [string]::IsNullOrWhiteSpace($SmokePassword)) { $SmokePassword } elseif (-not [string]::IsNullOrWhiteSpace($env:SAARE_MASTER_TEST_PASSWORD)) { $env:SAARE_MASTER_TEST_PASSWORD } else { "" }
+            $masterPassValue = if (-not [string]::IsNullOrWhiteSpace($env:SAARE_MASTER_TEST_PASSWORD)) { $env:SAARE_MASTER_TEST_PASSWORD } elseif (-not [string]::IsNullOrWhiteSpace($SmokePassword)) { $SmokePassword } else { "" }
             if (-not [string]::IsNullOrWhiteSpace($masterPassValue)) {
                 $masterPassValue | pnpm exec wrangler secret put MASTER_TEST_PASSWORD --env production
             } else {
@@ -499,9 +498,10 @@ try {
 
     if (-not $SkipSmokeTests) {
         $chatEndpoint = "https://api.saare.es/api/v1/chat/completions"
+        $allowedSmokeCodes = if ([string]::IsNullOrWhiteSpace($effectiveToken)) { @(400, 401, 403, 422) } else { @(400, 403, 422) }
         foreach ($t in $SmokeTenants) {
             $probe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $t -Token $effectiveToken
-            if ($probe.Ok -or ($probe.StatusCode -in @(400, 401, 403, 422))) {
+            if ($probe.Ok -or ($null -ne $probe.StatusCode -and $probe.StatusCode -in $allowedSmokeCodes)) {
                 Write-Host " -> [OK] Smoke tenant [$t] respondio (HTTP $($probe.StatusCode))." -ForegroundColor Green
             } else {
                 Write-Warning "Smoke tenant [$t] fallo: $($probe.ErrorText)"
@@ -519,10 +519,11 @@ try {
             -BodyTenant $CrossTenantProbeId `
             -Token $effectiveToken
 
-        if ($mismatchProbe.StatusCode -in @(400, 401, 403, 409, 422)) {
+        $allowedMismatchCodes = if ([string]::IsNullOrWhiteSpace($effectiveToken)) { @(400, 401, 403, 409, 422) } else { @(400, 403, 409, 422) }
+        if ($null -ne $mismatchProbe.StatusCode -and $mismatchProbe.StatusCode -in $allowedMismatchCodes) {
             Write-Host " -> [OK] Aislamiento cross-tenant verificado (HTTP $($mismatchProbe.StatusCode))." -ForegroundColor Green
         } else {
-            Write-Warning "Revision de aislamiento cross-tenant devolvio inesperado (HTTP $($mismatchProbe.StatusCode))."
+            Write-Warning "Revision de aislamiento cross-tenant devolvio inesperado (HTTP $($mismatchProbe.StatusCode)): $($mismatchProbe.ErrorText)"
             $testFailureCount++
         }
     }
@@ -535,9 +536,21 @@ try {
     $statusLines = @(git status --porcelain)
     Assert-LastExitCode -FailureMessage "Fallo al consultar git status"
     if ($statusLines.Count -gt 0) {
-        git add -A; Assert-LastExitCode -FailureMessage "Fallo en git add"
-        git commit -m $CommitMessage; Assert-LastExitCode -FailureMessage "Fallo en git commit"
-        Write-Host " -> [OK] Commit creado: $CommitMessage" -ForegroundColor Green
+        if ($ExcludeGeneratedFromGit) {
+            $generatedPaths = @("**/public/deploy/*.zip", "*.pem")
+            git add -A -- @($generatedPaths | ForEach-Object { ":!$_" })
+        } else {
+            git add -A
+        }
+        Assert-LastExitCode -FailureMessage "Fallo en git add"
+        $stagedLines = @(git diff --cached --name-only)
+        if ($stagedLines.Count -gt 0) {
+            git commit -m $CommitMessage
+            Assert-LastExitCode -FailureMessage "Fallo en git commit"
+            Write-Host " -> [OK] Commit creado: $CommitMessage" -ForegroundColor Green
+        } else {
+            Write-Host " -> [OK] No hay cambios elegibles para commit." -ForegroundColor Green
+        }
     } else {
         Write-Host " -> [OK] Arbol de trabajo limpio." -ForegroundColor Green
     }
@@ -549,7 +562,7 @@ try {
         Write-Host " -> [SKIP] git push omitido por -SkipGitPush." -ForegroundColor DarkGray
     }
 
-    Write-Host "`n[EXITO] Pipeline S.A.A.R.E. v9.4.0 completado correctamente." -ForegroundColor Green
+    Write-Host "`n[EXITO] Pipeline S.A.A.R.E. v9.4.1 completado correctamente." -ForegroundColor Green
 } catch {
     $scriptFailed = $true
     Write-Error $_

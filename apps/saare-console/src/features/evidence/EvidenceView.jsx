@@ -19,13 +19,14 @@ export default function EvidenceView({
 
   const { bridgeTraces, requestExtensionSync } = useExtensionBridge(normalizedTenant);
   const [filterDecision, setFilterDecision] = useState('ALL');
+  const [exportScheduleMode, setExportScheduleMode] = useState('MANUAL');
   const [sealing, setSealing] = useState(false);
   const [feedback, setFeedback] = useState('');
 
   const combinedTraces = useMemo(() => {
     const map = new Map();
     [...traces, ...bridgeTraces].forEach((item, idx) => {
-      const key = item?.id || item?.hash || `trace-${idx}`;
+      const key = item?.id || item?.hash || item?.trace_id || `trace-${idx}`;
       if (!map.has(key)) {
         map.set(key, item);
       }
@@ -36,7 +37,7 @@ export default function EvidenceView({
   const filteredTraces = useMemo(() => {
     if (filterDecision === 'ALL') return combinedTraces;
     return combinedTraces.filter(
-      (t) => String(t?.decision || t?.status || '').toUpperCase() === filterDecision
+      (t) => String(t?.decision || t?.status || t?.verdict || '').toUpperCase() === filterDecision
     );
   }, [combinedTraces, filterDecision]);
 
@@ -46,7 +47,7 @@ export default function EvidenceView({
     setFeedback('');
     try {
       await onSealBatch(filteredTraces, normalizedTenant);
-      setFeedback('Lote de evidencias sellado criptogrÃ¡ficamente.');
+      setFeedback('Lote de evidencias sellado criptográficamente.');
     } catch (err) {
       setFeedback(err?.message || 'Error al sellar el lote de evidencias.');
     } finally {
@@ -61,13 +62,16 @@ export default function EvidenceView({
           <h2 className="text-xl font-bold text-white">Evidencias Forenses Capa 7</h2>
           <p className="text-sm text-zinc-400">
             Trazas inmutables de <span className="font-mono text-zinc-200">{normalizedTenant}</span> (
-            {filteredTraces.length} registros)
+            {filteredTraces.length} registros) · Volcado:{' '}
+            <span className="font-mono text-zinc-300">
+              {exportScheduleMode === 'MANUAL' ? 'Bajo demanda (Manual)' : 'Programado'}
+            </span>
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <label htmlFor="evidence-filter-select" className="sr-only">
-            Filtrar trazas por decisiÃ³n
+            Filtrar trazas por decisión
           </label>
           <select
             id="evidence-filter-select"
@@ -77,8 +81,23 @@ export default function EvidenceView({
           >
             <option value="ALL">Todas las decisiones</option>
             <option value="BLOCK">Bloqueadas</option>
+            <option value="DENY">Denegadas</option>
             <option value="REDACT">Anonimizadas</option>
             <option value="ALLOW">Permitidas</option>
+          </select>
+
+          <label htmlFor="evidence-export-mode" className="sr-only">
+            Modo de volcado
+          </label>
+          <select
+            id="evidence-export-mode"
+            value={exportScheduleMode}
+            onChange={(e) => setExportScheduleMode(e.target.value)}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200"
+          >
+            <option value="MANUAL">Volcado: Manual</option>
+            <option value="DAILY">Volcado: Diario</option>
+            <option value="WEEKLY">Volcado: Semanal</option>
           </select>
 
           <button
@@ -113,7 +132,10 @@ export default function EvidenceView({
       </div>
 
       {feedback && (
-        <div role="status" className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-3 text-xs text-emerald-300">
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-3 text-xs text-emerald-300"
+        >
           {feedback}
         </div>
       )}
@@ -125,7 +147,7 @@ export default function EvidenceView({
               <th className="px-4 py-3">Timestamp</th>
               <th className="px-4 py-3">Destino / Modelo</th>
               <th className="px-4 py-3">Hash SHA-256</th>
-              <th className="px-4 py-3">DecisiÃ³n</th>
+              <th className="px-4 py-3">Decisión</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-800/80">
@@ -136,22 +158,25 @@ export default function EvidenceView({
                 </td>
               </tr>
             ) : (
-              filteredTraces.map((trace, i) => (
-                <tr key={trace.id || trace.hash || i} className="hover:bg-zinc-900/40">
-                  <td className="px-4 py-3 font-mono text-xs text-zinc-300">
-                    {trace.timestamp ? new Date(trace.timestamp).toLocaleString() : 'â€”'}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-zinc-200">
-                    {trace.provider || trace.target || 'LLM Endpoint'}
-                  </td>
-                  <td className="px-4 py-3 font-mono text-xs text-zinc-400">
-                    {trace.hash ? `${String(trace.hash).slice(0, 16)}â€¦` : 'Pendiente de hash'}
-                  </td>
-                  <td className="px-4 py-3">
-                    <StatusPill status={trace.decision || trace.status || 'ALLOW'} />
-                  </td>
-                </tr>
-              ))
+              filteredTraces.map((trace, i) => {
+                const hashVal = trace.hash || trace.canonical_jcs_sha256 || trace.merkleRoot || '';
+                return (
+                  <tr key={trace.id || trace.hash || i} className="hover:bg-zinc-900/40">
+                    <td className="px-4 py-3 font-mono text-xs text-zinc-300">
+                      {trace.timestamp ? new Date(trace.timestamp).toLocaleString() : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-zinc-200">
+                      {trace.provider || trace.target || 'LLM Endpoint'}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-zinc-400">
+                      {hashVal ? `${String(hashVal).slice(0, 16)}…` : 'Pendiente de hash'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusPill status={trace.decision || trace.status || trace.verdict || 'ALLOW'} />
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

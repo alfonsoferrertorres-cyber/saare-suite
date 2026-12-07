@@ -15,6 +15,7 @@ export default function GovernanceView({
   policies = [],
   activeRules = [],
   auditStats = {},
+  saareFetch,
   onTogglePolicy,
   onOpenRuleModal,
 }) {
@@ -66,8 +67,8 @@ export default function GovernanceView({
             Gobernanza Determinista & Matriz GRC
           </h2>
           <p className="text-sm text-zinc-400">
-            Tenant activo: <span className="font-mono text-zinc-200">{normalizedTenantId}</span> Â·
-            AlineaciÃ³n EU AI Act, ISO/IEC 42001, ENS y DORA
+            Tenant activo: <span className="font-mono text-zinc-200">{normalizedTenantId}</span> ·
+            Alineación EU AI Act, ISO/IEC 42001, ENS y DORA
           </p>
         </div>
 
@@ -96,7 +97,7 @@ export default function GovernanceView({
                 : 'border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
             }`}
           >
-            PolÃ­ticas L7 ({policies.length})
+            Políticas L7 ({policies.length})
           </button>
           <button
             type="button"
@@ -119,7 +120,7 @@ export default function GovernanceView({
           <div className="grid gap-4 md:grid-cols-3">
             <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
               <div className="text-xs uppercase tracking-wider text-zinc-400">
-                Ãndice de PreparaciÃ³n GRC
+                Índice de Preparación GRC
               </div>
               <div className="mt-2 flex items-baseline justify-between">
                 <span className="text-2xl font-bold text-white">
@@ -140,7 +141,7 @@ export default function GovernanceView({
               </div>
               <div className="mt-2 text-2xl font-bold text-white">{activeRules.length}</div>
               <p className="mt-1 text-xs text-zinc-400">
-                EjecuciÃ³n determinista en memoria RAM previa al prompt
+                Ejecución determinista en memoria RAM previa al prompt
               </p>
             </div>
 
@@ -176,7 +177,7 @@ export default function GovernanceView({
                 <tr>
                   <th className="px-4 py-3">Control</th>
                   <th className="px-4 py-3">Marco</th>
-                  <th className="px-4 py-3">Mecanismo TÃ©cnico SAARE</th>
+                  <th className="px-4 py-3">Mecanismo Técnico SAARE</th>
                   <th className="px-4 py-3">Estado</th>
                 </tr>
               </thead>
@@ -198,7 +199,7 @@ export default function GovernanceView({
                         {control.frameworkId || (control.frameworks || []).join(', ')}
                       </td>
                       <td className="px-4 py-3 text-xs text-zinc-400">
-                        {control.technicalMapping || control.description || 'InterceptaciÃ³n L7'}
+                        {control.technicalMapping || control.description || 'Interceptación L7'}
                       </td>
                       <td className="px-4 py-3">
                         <StatusPill status={control.status || 'COMPLIANT'} />
@@ -216,7 +217,7 @@ export default function GovernanceView({
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <p className="text-sm text-zinc-400">
-              Activa o desactiva polÃ­ticas de bloqueo, anonimizaciÃ³n PII y sellado forense.
+              Activa o desactiva políticas de bloqueo, anonimización PII y sellado forense.
             </p>
             {typeof onOpenRuleModal === 'function' && (
               <button
@@ -232,7 +233,7 @@ export default function GovernanceView({
           <div className="grid gap-3 md:grid-cols-2">
             {policies.length === 0 ? (
               <div className="col-span-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-6 text-center text-sm text-zinc-400">
-                No hay polÃ­ticas cargadas para este tenant.
+                No hay políticas cargadas para este tenant.
               </div>
             ) : (
               policies.map((pol) => (
@@ -246,12 +247,12 @@ export default function GovernanceView({
                   </div>
                   <button
                     type="button"
-                    aria-label={`Alternar polÃ­tica ${pol.name || pol.id}`}
+                    aria-label={`Alternar política ${pol.name || pol.id}`}
                     onClick={() => onTogglePolicy && onTogglePolicy(pol.id)}
                     className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                       pol.enabled
-                        ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
-                        : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
+                        ? 'border border-emerald-500/40 bg-emerald-600/20 text-emerald-300'
+                        : 'border border-zinc-700 bg-zinc-800 text-zinc-400'
                     }`}
                   >
                     {pol.enabled ? 'ACTIVA' : 'INACTIVA'}
@@ -263,7 +264,9 @@ export default function GovernanceView({
         </div>
       )}
 
-      {activeSubTab === 'PARENTAL' && <ParentalGovernanceTab tenantId={normalizedTenantId} />}
+      {activeSubTab === 'PARENTAL' && (
+        <ParentalGovernanceTab tenantId={normalizedTenantId} saareFetch={saareFetch} />
+      )}
     </section>
   );
 }
