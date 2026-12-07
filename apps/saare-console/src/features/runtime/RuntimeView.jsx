@@ -285,7 +285,9 @@ async function postRuntimeEvaluation({
 
   const headers = {
     'Content-Type': 'application/json',
-    'x-saare-tenant': tenant
+    'x-saare-tenant': tenant,
+    'x-saare-module': moduleId || 'MOD-01',
+    'x-saare-jurisdiction': jurisdiction || 'EU'
   };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
@@ -345,6 +347,8 @@ async function postRuntimeEvaluation({
     sanitizedPrompt: typeof sanitizedText === 'string' ? sanitizedText : JSON.stringify(sanitizedText),
     seal,
     evidenceId: data?.evidenceId || data?.trace_id || 'N/A',
+    moduleExecuted: data?.module_executed || moduleId || 'MOD-01',
+    controlsEvaluated: Array.isArray(data?.controls_evaluated) ? data.controls_evaluated : [],
     hash: data?.integrityHash || data?.proofBundle?.payloadHash || 'N/A',
     rawPayload: data,
     content: data ? JSON.stringify(data, null, 2) : ''

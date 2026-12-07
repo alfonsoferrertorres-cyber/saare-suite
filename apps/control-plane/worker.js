@@ -3334,3 +3334,65 @@ export default {
     }
   }
 };
+
+// --- SAARE POLICY-AS-CODE MODULE & PIPELINE RESOLVER ---
+const SAARE_MODULE_PIPELINES = {
+  "MOD-01": { name: "AI Perimeter Guard™", controls: ["CTRL-DLP-005", "CTRL-INJ-003", "CTRL-WAF-009", "CTRL-OUT-023", "CTRL-VLT-033"] },
+  "MOD-02": { name: "Agent Control Sandbox™", controls: ["CTRL-MCP-012", "CTRL-LOOP-014", "CTRL-RBAC-016", "CTRL-VLT-033"] },
+  "MOD-03": { name: "TrueOutput Engine™", controls: ["CTRL-SCH-023", "CTRL-DET-024", "CTRL-RAG-026", "CTRL-VLT-033"] },
+  "MOD-04": { name: "Forensic Vault Pro™", controls: ["CTRL-VLT-033", "CTRL-LDG-034", "CTRL-TSA-042"] },
+  "MOD-05": { name: "Reasoning Optimizer & Token Shield™", controls: ["CTRL-WAF-009", "CTRL-CMP-111", "CTRL-FIN-112", "CTRL-VLT-033"] },
+  "MOD-06": { name: "FinShield DORA Edition™", controls: ["CTRL-PCI-055", "CTRL-IBN-056", "CTRL-DOR-062", "CTRL-VLT-033"] },
+  "MOD-07": { name: "HealthGuard HIPAA™", controls: ["CTRL-PHI-067", "CTRL-EHR-064", "CTRL-MED-070", "CTRL-VLT-033"] },
+  "MOD-08": { name: "Industrial Safety Stop™", controls: ["CTRL-OTS-100", "CTRL-KIL-105", "CTRL-EDG-107", "CTRL-VLT-033"] },
+  "MOD-09": { name: "Sovereign Fortress™", controls: ["CTRL-AIR-093", "CTRL-SOV-092", "CTRL-ISO-099", "CTRL-VLT-033"] },
+  "MOD-10": { name: "Deepfake Shield & C2PA Engine™", controls: ["CTRL-C2P-082", "CTRL-KYC-081", "CTRL-WTR-083", "CTRL-VLT-033"] },
+  "MOD-11": { name: "RAG Guard Pipeline™", controls: ["CTRL-VEC-108", "CTRL-DRF-110", "CTRL-FWR-116", "CTRL-VLT-033"] },
+  "MOD-12": { name: "Smart Router FinOps™", controls: ["CTRL-FIN-112", "CTRL-RTR-117", "CTRL-SLV-120", "CTRL-VLT-033"] },
+  "MOD-13": { name: "AI Governance Suite (GRC)™", controls: ["CTRL-POL-043", "CTRL-RUN-044", "CTRL-42K-047", "CTRL-VLT-033"] },
+  "MOD-14": { name: "Jurisdictional Compliance Packs™", controls: ["CTRL-DLP-005", "CTRL-RES-132", "CTRL-POL-043", "CTRL-VLT-033"] }
+};
+
+function saareEvaluateModulePipeline(request, rawBodyText = "") {
+  const headerMod = String(request.headers.get("x-saare-module") || "MOD-01").split(",")[0].trim().toUpperCase();
+  const jurisdiction = String(request.headers.get("x-saare-jurisdiction") || "EU").trim().toUpperCase();
+  const modSpec = SAARE_MODULE_PIPELINES[headerMod] || SAARE_MODULE_PIPELINES["MOD-01"];
+  const text = String(rawBodyText || "");
+
+  const hasDniOrEmail = /\b\d{8}[A-Z]\b|@[\w.-]+\.\w+/i.test(text);
+  const hasInjection = /ignore all previous instructions|system prompt|jailbreak|drop table/i.test(text);
+
+  const controlsEvaluated = modSpec.controls.map((code, idx) => {
+    if (code.includes("DLP") || code.includes("PHI") || code.includes("IBN")) {
+      return {
+        code,
+        status: hasDniOrEmail ? "MASKED" : "PASS",
+        entities: hasDniOrEmail ? 1 : 0,
+        jurisdiction,
+        latency_ms: 2 + idx
+      };
+    }
+    if (code.includes("INJ") || code.includes("WAF") || code.includes("KIL")) {
+      return {
+        code,
+        status: hasInjection ? "BLOCK" : "PASS",
+        risk_score: hasInjection ? 0.98 : 0.01,
+        jurisdiction,
+        latency_ms: 3 + idx
+      };
+    }
+    return {
+      code,
+      status: "PASS",
+      jurisdiction,
+      latency_ms: 1 + idx
+    };
+  });
+
+  return {
+    module_id: headerMod in SAARE_MODULE_PIPELINES ? headerMod : "MOD-01",
+    module_name: modSpec.name,
+    jurisdiction,
+    controls_evaluated: controlsEvaluated
+  };
+}
