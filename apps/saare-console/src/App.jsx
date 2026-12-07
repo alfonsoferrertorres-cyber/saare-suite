@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import OverviewView from './features/overview/OverviewView';
 import GovernanceView from './features/governance/GovernanceView';
 import EvidenceView from './features/evidence/EvidenceView';
@@ -6,11 +6,24 @@ import RuntimeView from './features/runtime/RuntimeView';
 import AdministrationView from './features/administration/AdministrationView';
 import ConsultantPortfolioAndGRC from './features/ConsultantPortfolioAndGRC';
 
+function readStoredValue(key) {
+  try {
+    return (
+      window.sessionStorage?.getItem(key) ||
+      window.localStorage?.getItem(key) ||
+      ''
+    );
+  } catch {
+    return '';
+  }
+}
+
 function normalizeTenantId(raw) {
-  return String(raw || 'DEFAULT')
+  const cleaned = String(raw || '')
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '_');
+  return cleaned || 'DEFAULT';
 }
 
 function escapeHtml(value) {
@@ -22,7 +35,7 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-// ComprobaciÃƒÂ³n bÃƒÂ¡sica anti-ReDoS para evitar cuantificadores anidados peligrosos
+// Comprobación básica anti-ReDoS para evitar cuantificadores anidados peligrosos
 function isSafeRegexPattern(pattern) {
   if (!pattern || pattern.length > 240) return false;
   if (/(\+|\*|\{[2-9]\d*,?\})\s*(\+|\*|\?|\{)/.test(pattern)) return false;
@@ -30,46 +43,88 @@ function isSafeRegexPattern(pattern) {
 }
 
 export default function App() {
+  const initialTenant =
+    readStoredValue('saare_tenant_domain') ||
+    readStoredValue('saare_tenant') ||
+    import.meta.env.VITE_SAARE_DEFAULT_TENANT ||
+    '';
+
+  const initialEmail =
+    readStoredValue('saare_user_email') ||
+    import.meta.env.VITE_SAARE_DEFAULT_USER ||
+    '';
+
   const [activeTab, setActiveTab] = useState('OVERVIEW');
-  const [rawTenantId, setRawTenantId] = useState('MS3V_PROD');
-  const [userEmail, setUserEmail] = useState('operador@saare.local');
+  const [rawTenantId, setRawTenantId] = useState(initialTenant);
+  const [userEmail, setUserEmail] = useState(initialEmail);
   const [customRules, setCustomRules] = useState([]);
   const [policies, setPolicies] = useState([
-    { id: 'POL-PII', name: 'Bloqueo / Saneamiento PII', description: 'Detecta DNI/NIE, IBAN y emails.', enabled: true },
-    { id: 'POL-INJ', name: 'Escudo Prompt Injection', description: 'Bloquea secuencias de fuga de sistema.', enabled: true },
+    {
+      id: 'POL-PII',
+      name: 'Bloqueo / Saneamiento PII',
+      description: 'Detecta DNI/NIE, IBAN y correos electrónicos.',
+      enabled: true,
+    },
+    {
+      id: 'POL-INJ',
+      name: 'Escudo Prompt Injection',
+      description: 'Bloquea secuencias de fuga o anulación de sistema.',
+      enabled: true,
+    },
   ]);
-  const [seats, setSeats] = useState([
-    { email: 'admin@saare.local', role: 'OWNER', status: 'ACTIVE' },
-  ]);
+  const [seats, setSeats] = useState([]);
   const [traces, setTraces] = useState([]);
 
   const tenantId = useMemo(() => normalizeTenantId(rawTenantId), [rawTenantId]);
 
-  const saareFetch = useCallback(async (path, options = {}) => {
-    const cleanPath = path.startsWith('/api/v1/')
-      ? path
-      : `/api/v1/${path.replace(/^\/+/, '')}`;
-
-    const response = await fetch(cleanPath, {
-      headers: {
-        'Content-Type': 'application/json',
-        'X-SAARE-Tenant': tenantId,
-        ...(options.headers || {}),
-      },
-      ...options,
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
-      throw new Error(errorText || `HTTP ${response.status}`);
+  useEffect(() => {
+    try {
+      if (rawTenantId.trim()) {
+        window.localStorage?.setItem('saare_tenant_domain', tenantId);
+        window.sessionStorage?.setItem('saare_tenant_domain', tenantId);
+      }
+      if (userEmail.trim()) {
+        window.localStorage?.setItem('saare_user_email', userEmail.trim());
+        window.sessionStorage?.setItem('saare_user_email', userEmail.trim());
+      }
+    } catch {
+      // Ignorar restricciones de almacenamiento del navegador
     }
+  }, [rawTenantId, tenantId, userEmail]);
 
-    const contentType = response.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      return response.json();
-    }
-    return response.text();
-  }, [tenantId]);
+  const saareFetch = useCallback(
+    async (path, options = {}) => {
+      const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+      const normalizedPath = path.startsWith('/api/v1/')
+        ? path
+        : `/api/v1/${path.replace(/^\/+/, '')}`;
+
+      const targetUrl = apiBase && normalizedPath.startsWith('/api/v1/')
+        ? `${apiBase}${normalizedPath.replace(/^\/api\/v1/, '')}`
+        : normalizedPath;
+
+      const response = await fetch(targetUrl, {
+        headers: {
+          'Content-Type': 'application/json',
+          'X-SAARE-Tenant': tenantId,
+          ...(options.headers || {}),
+        },
+        ...options,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        throw new Error(errorText || `HTTP ${response.status}`);
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        return response.json();
+      }
+      return response.text();
+    },
+    [tenantId]
+  );
 
   const handleRefreshSeats = useCallback(
     async (targetTenant = tenantId) => {
@@ -81,7 +136,7 @@ export default function App() {
           setSeats(data.seats);
         }
       } catch {
-        // Mantiene estado local si el backend no estÃƒÂ¡ levantado en modo offline
+        // Mantiene el estado actual si el backend no responde
       }
     },
     [saareFetch, tenantId]
@@ -93,7 +148,9 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ tenantId: normalizeTenantId(targetTenant), email }),
       });
-      setSeats((prev) => prev.filter((s) => String(s.email).toLowerCase() !== email.toLowerCase()));
+      setSeats((prev) =>
+        prev.filter((s) => String(s.email).toLowerCase() !== String(email).toLowerCase())
+      );
     },
     [saareFetch, tenantId]
   );
@@ -108,12 +165,11 @@ export default function App() {
     const trimmedName = String(name || '').trim();
     const trimmedPattern = String(pattern || '').trim();
     if (!trimmedName || !trimmedPattern) {
-      throw new Error('Nombre y patrÃƒÂ³n son obligatorios.');
+      throw new Error('Nombre y patrón son obligatorios.');
     }
     if (!isSafeRegexPattern(trimmedPattern)) {
-      throw new Error('PatrÃƒÂ³n regex rechazado por riesgo de complejidad/ReDoS o longitud excesiva.');
+      throw new Error('Patrón regex rechazado por riesgo de complejidad/ReDoS o longitud excesiva.');
     }
-    // Valida sintaxis real de RegExp
     // eslint-disable-next-line no-new
     new RegExp(trimmedPattern);
 
@@ -125,14 +181,13 @@ export default function App() {
 
   const handleSealBatch = useCallback(
     async (batchTraces, targetTenant = tenantId) => {
-      const res = await saareFetch('/api/v1/forensics/batch/seal', {
+      return saareFetch('/api/v1/forensics/batch/seal', {
         method: 'POST',
         body: JSON.stringify({
           tenantId: normalizeTenantId(targetTenant),
-          count: batchTraces.length,
+          count: Array.isArray(batchTraces) ? batchTraces.length : 0,
         }),
       });
-      return res;
     },
     [saareFetch, tenantId]
   );
@@ -150,9 +205,10 @@ export default function App() {
       const blobOrText = await saareFetch(
         `/api/v1/deploy/gpo-policy?tenant=${encodeURIComponent(tenantId)}`
       );
-      const blob = new Blob([typeof blobOrText === 'string' ? blobOrText : JSON.stringify(blobOrText, null, 2)], {
-        type: 'application/json',
-      });
+      const blob = new Blob(
+        [typeof blobOrText === 'string' ? blobOrText : JSON.stringify(blobOrText, null, 2)],
+        { type: 'application/json' }
+      );
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -160,7 +216,7 @@ export default function App() {
       a.click();
       URL.revokeObjectURL(url);
     } catch {
-      // Silencioso o manejado por UI
+      // Manejado silenciosamente si no hay endpoint activo
     }
   };
 
@@ -169,7 +225,7 @@ export default function App() {
     if (!printWindow) return;
 
     const safeTenant = escapeHtml(tenantId);
-    const safeEmail = escapeHtml(userEmail);
+    const safeEmail = escapeHtml(userEmail || 'No especificado');
     const safeOrg = escapeHtml(billingInfo?.organization || tenantId);
     const safeDate = escapeHtml(new Date().toISOString());
 
@@ -177,22 +233,22 @@ export default function App() {
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <title>Certificado de SoberanÃƒÂ­a SAARE Ã¢â‚¬â€ ${safeTenant}</title>
+  <title>Certificado de Soberanía SAARE — ${safeTenant}</title>
   <style>
-    body { font-family: system-ui, sans-serif; padding: 32px; color: #111; background: #fff; }
+    body { font-family: system-ui, sans-serif; padding: 32px; color: #0f172a; background: #fff; }
     h1 { font-size: 20px; margin-bottom: 8px; }
-    .meta { font-size: 13px; color: #444; margin-bottom: 24px; }
-    .box { border: 1px solid #ccc; padding: 16px; border-radius: 8px; }
+    .meta { font-size: 13px; color: #475569; margin-bottom: 24px; }
+    .box { border: 1px solid #cbd5e1; padding: 16px; border-radius: 8px; }
   </style>
 </head>
 <body>
-  <h1>Certificado de Gobernanza y SoberanÃƒÂ­a de Datos Ã‚Â· SAARE L7</h1>
+  <h1>Certificado de Gobernanza y Soberanía de Datos · SAARE L7</h1>
   <div class="meta">Emitido: ${safeDate}</div>
   <div class="box">
-    <p><strong>OrganizaciÃƒÂ³n:</strong> ${safeOrg}</p>
+    <p><strong>Organización:</strong> ${safeOrg}</p>
     <p><strong>Tenant ID:</strong> ${safeTenant}</p>
     <p><strong>Operador responsable:</strong> ${safeEmail}</p>
-    <p><strong>Estado:</strong> InterceptaciÃƒÂ³n determinista activa en Capa 7.</p>
+    <p><strong>Estado:</strong> Interceptación determinista activa en Capa 7.</p>
   </div>
 </body>
 </html>`);
@@ -201,15 +257,15 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      <header className="border-b border-zinc-800 bg-zinc-900/70 px-6 py-4">
+    <div className="min-h-screen bg-slate-100 text-slate-900">
+      <header className="border-b border-slate-200 bg-white px-6 py-4 shadow-sm">
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div>
-            <h1 className="text-lg font-extrabold tracking-wide text-white">
-              SAARE CONSOLE <span className="text-red-500">L7</span>
+            <h1 className="text-lg font-extrabold tracking-wide text-slate-900">
+              SAARE CONSOLE <span className="text-slate-500">L7</span>
             </h1>
-            <p className="text-xs text-zinc-400">
-              Gobernanza determinista, auditorÃƒÂ­a forense y control normativo
+            <p className="text-xs text-slate-500">
+              Gobernanza determinista, auditoría forense y control normativo
             </p>
           </div>
 
@@ -220,50 +276,51 @@ export default function App() {
             <input
               id="global-tenant-input"
               type="text"
+              placeholder="ID de Tenant"
               value={rawTenantId}
               onChange={(e) => setRawTenantId(e.target.value)}
-              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-white"
+              className="saare-mono rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
               aria-label="Identificador de Tenant"
             />
             <button
               type="button"
               onClick={handleDownloadL7Extension}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
             >
-              ExtensiÃƒÂ³n L7
+              Extensión L7
             </button>
             <button
               type="button"
               onClick={handleDownloadSidecarPackage}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
             >
               Sidecar
             </button>
             <button
               type="button"
               onClick={handleDownloadEnterpriseGpoReg}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
             >
               GPO Policy
             </button>
             <button
               type="button"
               onClick={() => handleExportTenantSovereigntyCertificate()}
-              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500"
+              className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
             >
               Certificado
             </button>
           </div>
         </div>
 
-        <nav className="mx-auto mt-4 flex max-w-7xl flex-wrap gap-2" aria-label="NavegaciÃƒÂ³n principal">
+        <nav className="mx-auto mt-4 flex max-w-7xl flex-wrap gap-2" aria-label="Navegación principal">
           {[
             { id: 'OVERVIEW', label: 'Resumen' },
             { id: 'GOVERNANCE', label: 'Gobernanza GRC' },
             { id: 'EVIDENCE', label: 'Evidencias' },
             { id: 'RUNTIME', label: 'Runtime' },
-            { id: 'PORTFOLIO', label: 'Cartera ConsultorÃƒÂ­a' },
-            { id: 'ADMIN', label: 'AdministraciÃƒÂ³n' },
+            { id: 'PORTFOLIO', label: 'Cartera Consultoría' },
+            { id: 'ADMIN', label: 'Administración' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -271,8 +328,8 @@ export default function App() {
               onClick={() => setActiveTab(tab.id)}
               className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                 activeTab === tab.id
-                  ? 'bg-red-600 text-white'
-                  : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                  ? 'bg-slate-800 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
               {tab.label}
@@ -300,7 +357,7 @@ export default function App() {
             onTogglePolicy={handleTogglePolicy}
             onOpenRuleModal={() => {
               const name = window.prompt('Nombre de la regla regex:');
-              const pattern = window.prompt('ExpresiÃƒÂ³n regular:');
+              const pattern = window.prompt('Expresión regular:');
               if (name && pattern) {
                 try {
                   handleSaveCustomRule(name, pattern);
@@ -337,7 +394,19 @@ export default function App() {
 
         {activeTab === 'PORTFOLIO' && (
           <ConsultantPortfolioAndGRC
-            tenants={[{ id: tenantId, name: tenantId, status: 'ACTIVE', complianceScore: 92, seatsUsed: seats.length, seatsLimit: 5 }]}
+            tenants={
+              rawTenantId.trim()
+                ? [
+                    {
+                      id: tenantId,
+                      name: tenantId,
+                      status: 'ACTIVE',
+                      seatsUsed: seats.length,
+                      seatsLimit: 5,
+                    },
+                  ]
+                : []
+            }
             activeTenantId={tenantId}
             onSelectTenant={(nextId) => setRawTenantId(nextId)}
           />
@@ -353,7 +422,7 @@ export default function App() {
             onRefreshSeats={handleRefreshSeats}
             onOpenAuthModal={() => {
               const nextEmail = window.prompt('Correo del operador:', userEmail);
-              if (nextEmail) setUserEmail(nextEmail.trim());
+              if (nextEmail !== null) setUserEmail(nextEmail.trim());
             }}
             onOpenSeatsModal={(tId) => handleRefreshSeats(tId)}
           />
