@@ -16,24 +16,65 @@ export const LEGAL_PRECEDENTS_REFERENCE = [
 ];
 
 function normalizeTenantCode(rawTenant) {
-  if (!rawTenant || typeof rawTenant !== "string") return "DEFAULT_TENANT";
-  return (
-    rawTenant
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_-]/g, "_")
-      .replace(/_+/g, "_")
-      .replace(/^_|_$/g, "")
-      .slice(0, 32) || "DEFAULT_TENANT"
-  );
+  if (!rawTenant || typeof rawTenant !== "string") return "";
+  const cleaned = rawTenant
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 32);
+  return /^[A-Z0-9_-]{2,32}$/.test(cleaned) ? cleaned : "";
 }
 
-export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId = "DEFAULT_TENANT") {
+function resolveStrictTenant(rawEvidence = {}) {
+  const cleanPrimary = normalizeTenantCode(rawEvidence.tenant_id || "");
+  const cleanSecondary = normalizeTenantCode(rawEvidence.tenant || "");
+
+  if (cleanPrimary && cleanSecondary && cleanPrimary !== cleanSecondary) {
+    const err = new Error(
+      `TENANT_MISMATCH: Conflicto de tenant en evidencia (${cleanPrimary} vs ${cleanSecondary}).`
+    );
+    err.code = "TENANT_MISMATCH";
+    throw err;
+  }
+
+  const resolved = cleanPrimary || cleanSecondary;
+  if (!resolved) {
+    const err = new Error(
+      "TENANT_REQUIRED: Se requiere un tenant válido para generar el proof bundle."
+    );
+    err.code = "TENANT_REQUIRED";
+    throw err;
+  }
+
+  return resolved;
+}
+
+export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId) {
+  const cleanTenant = normalizeTenantCode(tenantId || "");
+  if (!cleanTenant) {
+    const err = new Error(
+      "TENANT_REQUIRED: Se requiere un tenantId válido para metadatos de gobernanza."
+    );
+    err.code = "TENANT_REQUIRED";
+    throw err;
+  }
+
   const safeEvidence = rawEvidence && typeof rawEvidence === "object" ? rawEvidence : {};
   const incomingGov =
     safeEvidence.legalGovernance && typeof safeEvidence.legalGovernance === "object"
       ? safeEvidence.legalGovernance
       : {};
+
+  const govTenant = normalizeTenantCode(incomingGov.tenantId || "");
+  if (govTenant && govTenant !== cleanTenant) {
+    const err = new Error(
+      `TENANT_MISMATCH: Conflicto de tenant en legalGovernance (${govTenant} vs ${cleanTenant}).`
+    );
+    err.code = "TENANT_MISMATCH";
+    throw err;
+  }
 
   const categoryUpper = String(
     safeEvidence.category || safeEvidence.scenarioId || ""
@@ -96,7 +137,7 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId = "DEFAU
   };
 
   return {
-    tenantId,
+    tenantId: cleanTenant,
     isLegalContext,
     aiIsResponsibleSubject: false,
     responsibilityChain:
@@ -126,7 +167,7 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId = "DEFAU
 
 export async function generateProofBundle(rawEvidence = {}, env = {}) {
   const safeEvidence = rawEvidence && typeof rawEvidence === "object" ? rawEvidence : {};
-  const tenantId = normalizeTenantCode(safeEvidence.tenant_id || safeEvidence.tenant);
+  const tenantId = resolveStrictTenant(safeEvidence);
 
   const isDeny =
     safeEvidence.decision === "DENY" ||

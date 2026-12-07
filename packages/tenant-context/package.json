@@ -5,6 +5,8 @@
   "type": "module",
   "main": "./index.js",
   "exports": {
-    ".": "./index.js"
+    ".": "./index.js",
+    "./decisionNormalizer": "./decisionNormalizer.js",
+    "./decisionNormalizer.js": "./decisionNormalizer.js"
   }
 }

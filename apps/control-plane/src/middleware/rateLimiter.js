@@ -1,15 +1,16 @@
 // rateLimiter.js — Limitador de Tasa Distribuido por Isolates
+const MAX_TRACKED_KEYS = 2000;
+
 function normalizeTenantKey(rawTenant) {
-  if (!rawTenant || typeof rawTenant !== "string") return "DEFAULT";
-  return (
-    rawTenant
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_-]/g, "_")
-      .replace(/_+/g, "_")
-      .replace(/^_|_$/g, "")
-      .slice(0, 32) || "DEFAULT"
-  );
+  if (!rawTenant || typeof rawTenant !== "string") return "";
+  const cleaned = rawTenant
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_:-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 64);
+  return /^[A-Z0-9_:-]{2,64}$/.test(cleaned) ? cleaned : "";
 }
 
 export class DistributedRateLimiter {
@@ -28,6 +29,16 @@ export class DistributedRateLimiter {
         this.requests.set(key, active);
       }
     }
+
+    if (this.requests.size > MAX_TRACKED_KEYS) {
+      const excess = this.requests.size - MAX_TRACKED_KEYS;
+      let removed = 0;
+      for (const key of this.requests.keys()) {
+        this.requests.delete(key);
+        removed++;
+        if (removed >= excess) break;
+      }
+    }
   }
 
   isAllowed(tenantId, maxRequests = this.defaultMaxRequests) {
@@ -35,29 +46,42 @@ export class DistributedRateLimiter {
     this._pruneExpired(now);
 
     const cleanTenant = normalizeTenantKey(tenantId);
-    const limit = Math.max(1, Number(maxRequests) || this.defaultMaxRequests);
-    const timestamps = this.requests.get(cleanTenant) || [];
+    if (!cleanTenant) {
+      return {
+        allowed: false,
+        tenantId: "",
+        limit: 0,
+        remaining: 0,
+        resetInMs: 0,
+        reason: "400 Bad Request: Identificador de scope/tenant inválido o ausente"
+      };
+    }
 
-    if (timestamps.length >= limit) {
-      this.requests.set(cleanTenant, timestamps);
+    const limit = Math.max(1, Number(maxRequests) || this.defaultMaxRequests);
+    const prevTimestamps = this.requests.get(cleanTenant) || [];
+    const activeTimestamps = prevTimestamps.filter((t) => now - t < this.windowMs);
+
+    if (activeTimestamps.length >= limit) {
+      this.requests.set(cleanTenant, activeTimestamps);
+      const oldest = activeTimestamps[0] ?? now;
       return {
         allowed: false,
         tenantId: cleanTenant,
         limit,
         remaining: 0,
-        resetInMs: Math.max(0, this.windowMs - (now - timestamps[0])),
+        resetInMs: Math.max(0, this.windowMs - (now - oldest)),
         reason: "429 Too Many Requests: Cuota de Tenant excedida (Noisy Neighbor Protection)"
       };
     }
 
-    timestamps.push(now);
-    this.requests.set(cleanTenant, timestamps);
+    const updated = [...activeTimestamps, now];
+    this.requests.set(cleanTenant, updated);
 
     return {
       allowed: true,
       tenantId: cleanTenant,
       limit,
-      remaining: Math.max(0, limit - timestamps.length),
+      remaining: Math.max(0, limit - updated.length),
       resetInMs: this.windowMs
     };
   }

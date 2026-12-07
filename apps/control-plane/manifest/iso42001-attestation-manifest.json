@@ -1,0 +1,50 @@
+﻿{
+    "manifestStandard":  "ISO/IEC 42001:2023",
+    "specVersion":  "SGP 1.0",
+    "expedienteId":  "MS3V-RECON-VALID-2026-ALF-0521",
+    "organizationName":  "Gabinete Técnico Comercial MS3V",
+    "holder":  "Alfonso Ferrer Torres (48553065L)",
+    "roleType":  "PROVIDER_AND_DEPLOYER",
+    "aiActScope":  "HIGH_RISK_AND_GOVERNANCE_L7",
+    "approverEmail":  "legal@saare.es",
+    "accompanyingManifest":  "iso27037-attestation-manifest.json",
+    "controls":  [
+                     {
+                         "controlId":  "A.6.2.6",
+                         "domain":  "Ex-Ante L7 Perimeter \u0026 Zero-Disk RAM",
+                         "status":  "IMPLEMENTED",
+                         "evidenceRef":  "iso27037-attestation-manifest.json"
+                     },
+                     {
+                         "controlId":  "A.8",
+                         "domain":  "AI System Lifecycle \u0026 Deterministic L7 Interception",
+                         "status":  "IMPLEMENTED",
+                         "evidenceRef":  "documentacion_auditoria_iso42001.txt"
+                     },
+                     {
+                         "controlId":  "A.9",
+                         "domain":  "Operational Traceability, HITL \u0026 Immutable WORM/Merkle Ledger",
+                         "status":  "IMPLEMENTED",
+                         "evidenceRef":  "consolidated_traces / runs / schema.sql"
+                     }
+                 ],
+    "governanceNotes":  {
+                            "aiIsResponsibleSubject":  false,
+                            "tradeSecretFramework":  "EU Directive 2016/943 / Ley 1/2019",
+                            "certificateRef":  "SAARE-ISO42001-COMPLIANCE-VERIFIED"
+                        },
+    "normativeDocuments":  [
+                               "docs/normativa/DOSSIER_INTEGRAL_GOBERNANZA_NORMATIVA_OPERATIVA_MS3V.md",
+                               "docs/normativa/ANEXO_TRANSPARENCIA_DEEPFAKES_CAPA_L7_MS3V.md",
+                               "docs/normativa/CCN-STIC-863_Uso_seguro_IA_ENS_2026-11.pdf",
+                               "docs/normativa/INFORME_OFICIAL_ISO42001_MS3V.pdf",
+                               "docs/normativa/INFORME_OFICIAL_EU_AI_ACT_MS3V.pdf",
+                               "docs/normativa/INFORME_OFICIAL_FRIA_ART27_MS3V.pdf",
+                               "docs/normativa/INFORME_OFICIAL_DORA_MS3V.pdf",
+                               "docs/normativa/INFORME_OFICIAL_RGPD_MS3V.pdf",
+                               "docs/normativa/INFORME_OFICIAL_METROLOGIA_MS3V.pdf",
+                               "docs/normativa/ISO 27001 _ ISO 42001 - Statement of Applicability (SoA) - SAARE V7.0 PRO.pdf"
+                           ],
+    "compiledHash":  "195cd0b59b7fb67b5d17d27e588def368ded68c15f54f2c891b049c7e0fbb019",
+    "updatedAt":  "2026-12-07T04:52:07Z"
+}

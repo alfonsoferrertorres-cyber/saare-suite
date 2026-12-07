@@ -1,4 +1,4 @@
-// saare-console/src/context/ConsoleContext.jsx
+// saare-console/src/context/ConsoleContext.jsx — Contexto global endurecido de S.A.A.R.E. Console
 import React, {
   createContext,
   useContext,
@@ -30,6 +30,7 @@ const EXTRA_SESSION_KEYS = [
   'saare_session',
   'saare_session_user',
   'saare_consent_accepted',
+  'saare_email_verified',
   'saare_linked_node_payload',
   'saare_node_config',
   'SAARE_ROUTE_MODE'
@@ -106,6 +107,7 @@ function isExplicitLogoutFlagSet() {
 }
 
 function readParsedSessionStorage() {
+  if (isExplicitLogoutFlagSet()) return {};
   const raw = readStoredValue(['saare_session']);
   if (!raw) return {};
   try {
@@ -117,7 +119,7 @@ function readParsedSessionStorage() {
 }
 
 function patchStoredSessionObject(patch = {}) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || isExplicitLogoutFlagSet()) return;
   const current = readParsedSessionStorage();
   if (!current || Object.keys(current).length === 0) return;
   const next = { ...current, ...patch };
@@ -255,7 +257,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [routeMode, setRouteModeState] = useState(() =>
-    toSafeText(apiService?.getRouteMode ? apiService.getRouteMode() : 'CLOUD_EDGE', 'CLOUD_EDGE')
+    explicitLogout
+      ? 'CLOUD_EDGE'
+      : toSafeText(apiService?.getRouteMode ? apiService.getRouteMode() : 'CLOUD_EDGE', 'CLOUD_EDGE')
   );
   const [nodeStatus, setNodeStatus] = useState(() =>
     normalizeNodeStatus({ status: 'NO_DISPONIBLE' }, startTenant)
@@ -360,6 +364,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   }, []);
 
   const requestEvidenceTraces = useCallback((targetTenant = '') => {
+    if (isExplicitLogoutFlagSet()) return;
     const resolved = isValidConsoleTenantId(targetTenant || activeTenantRef.current || '')
       ? normalizeConsoleTenantId(targetTenant || activeTenantRef.current || '')
       : '';
@@ -372,6 +377,10 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
 
     const handleBridgeMessage = (detail) => {
       if (!detail || detail.source !== 'SAARE_L7_EXTENSION') return;
+      if (isExplicitLogoutFlagSet()) {
+        setBridgeEvidenceTraces([]);
+        return;
+      }
 
       if (detail.type === 'SAARE_BRIDGE_READY') {
         const current = isValidConsoleTenantId(activeTenantRef.current || '')
@@ -571,7 +580,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
 
       if (clean === activeTenantRef.current) {
         syncApiTenant(clean);
-        if (clean) {
+        if (clean && !isExplicitLogoutFlagSet()) {
           dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: clean });
         }
         return;
@@ -604,7 +613,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
         error: ''
       });
 
-      if (clean) {
+      if (clean && !isExplicitLogoutFlagSet()) {
         dispatchBridgeCommand('SAARE_GET_EVIDENCE_TRACES', { tenantId: clean });
       }
 
@@ -657,7 +666,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
     const hasToken = syncSessionTokenState();
     syncApiTenant(reqTenant);
 
-    if (!reqTenant || !hasToken) {
+    if (isExplicitLogoutFlagSet() || !reqTenant || !hasToken) {
       if (seq === nodeRequestSeqRef.current) {
         setNodeStatus(normalizeNodeStatus({ status: 'NO_DISPONIBLE', healthy: false }, reqTenant));
         setLoadingNode(false);

@@ -4,23 +4,19 @@ import { engineBlockLogic } from "../packages/ms3v-core.js";
 const JWKS_MODULE_CACHE = new Map();
 
 export class ZeroTrustMiddleware {
-  /**
-   * @param {string} teamDomain - ej. "tu-equipo" o "tu-equipo.cloudflareaccess.com"
-   * @param {string|string[]} audienceTag - AUD tag(s) de la(s) aplicación(es) en Cloudflare Zero Trust
-   * @param {string[]} [approvedParams] - Lista global de comandos/parámetros aprobados para BLOCK-LOGIC
-   * @param {Object} [env] - Entorno de ejecución opcional (Cloudflare Workers env)
-   */
   constructor(teamDomain, audienceTag, approvedParams = [], env = {}) {
     this.teamDomain = this.normalizeTeamDomain(teamDomain);
     this.audienceTags = Array.isArray(audienceTag)
-      ? audienceTag.map(t => String(t).trim()).filter(Boolean)
-      : audienceTag ? [String(audienceTag).trim()].filter(Boolean) : [];
+      ? audienceTag.map((t) => String(t).trim()).filter(Boolean)
+      : audienceTag
+        ? [String(audienceTag).trim()].filter(Boolean)
+        : [];
     this.certsUrl = this.teamDomain ? `https://${this.teamDomain}/cdn-cgi/access/certs` : "";
     this.env = env || {};
 
     this.approvedParams = new Set(
       Array.isArray(approvedParams)
-        ? approvedParams.map(p => String(p).trim().toUpperCase()).filter(Boolean)
+        ? approvedParams.map((p) => String(p).trim().toUpperCase()).filter(Boolean)
         : []
     );
   }
@@ -136,6 +132,10 @@ export class ZeroTrustMiddleware {
         return { userEmail: null, isZeroTrustVerified: false, error: `Algoritmo JWT no soportado: ${header.alg || "ausente"}` };
       }
 
+      if (header.typ && String(header.typ).toUpperCase() !== "JWT") {
+        return { userEmail: null, isZeroTrustVerified: false, error: `Tipo de token inválido: ${header.typ}` };
+      }
+
       const now = Math.floor(Date.now() / 1000);
       if (typeof payload.exp === "number" && now >= payload.exp) {
         return { userEmail: null, isZeroTrustVerified: false, error: "Token expirado" };
@@ -147,9 +147,11 @@ export class ZeroTrustMiddleware {
 
       if (this.audienceTags.length > 0) {
         const tokenAud = Array.isArray(payload.aud)
-          ? payload.aud.map(a => String(a).trim())
-          : payload.aud ? [String(payload.aud).trim()] : [];
-        const hasValidAud = this.audienceTags.some(tag => tokenAud.includes(tag));
+          ? payload.aud.map((a) => String(a).trim())
+          : payload.aud
+            ? [String(payload.aud).trim()]
+            : [];
+        const hasValidAud = this.audienceTags.some((tag) => tokenAud.includes(tag));
         if (!hasValidAud) {
           return { userEmail: null, isZeroTrustVerified: false, error: "Audience (AUD) no coincide" };
         }
@@ -165,7 +167,7 @@ export class ZeroTrustMiddleware {
       }
 
       const publicKeys = await this.getPublicKeys();
-      const matchingJwk = publicKeys.find(key => key.kid && key.kid === header.kid);
+      const matchingJwk = publicKeys.find((key) => key.kid && key.kid === header.kid);
 
       if (!matchingJwk) {
         return { userEmail: null, isZeroTrustVerified: false, error: "Clave pública (kid) no encontrada en JWKS de Cloudflare" };

@@ -2,11 +2,14 @@
 
 function normalizeTenantId(rawTenant) {
   if (!rawTenant || typeof rawTenant !== "string") return "";
-  return rawTenant
+  const cleaned = rawTenant
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
     .slice(0, 32);
+  return /^[A-Z0-9_-]{2,32}$/.test(cleaned) ? cleaned : "";
 }
 
 export class TelemetryServer {
@@ -82,43 +85,49 @@ export class TelemetryServer {
             const { results } = await this.env.DB.prepare(query).bind(...bindings).all();
 
             if (results?.length > 0) {
-              initialEvidences = results.map((row) => {
-                let parsedPayload = {};
-                if (row.payload_json) {
-                  try {
-                    parsedPayload = JSON.parse(row.payload_json);
-                  } catch {
-                    parsedPayload = {};
+              initialEvidences = results
+                .filter((row) => {
+                  const rowTenant = normalizeTenantId(row?.tenant || "");
+                  return !rowTenant || rowTenant === cleanTenantId;
+                })
+                .map((row) => {
+                  let parsedPayload = {};
+                  if (row.payload_json) {
+                    try {
+                      parsedPayload = JSON.parse(row.payload_json);
+                    } catch {
+                      parsedPayload = {};
+                    }
                   }
-                }
 
-                const isDeny = row.decision === "DENY" || row.verdict === "RECHAZADO";
-                const evId = String(row.evidence_id || row.trace_id || `EV-L7-${row.id}`);
-                const cleanId = evId.replace("EV-L7-", "");
+                  const isDeny = row.decision === "DENY" || row.verdict === "RECHAZADO";
+                  const evId = String(row.evidence_id || row.trace_id || `EV-L7-${row.id}`);
+                  const cleanId = evId.replace("EV-L7-", "");
 
-                return {
-                  ...parsedPayload,
-                  id: evId,
-                  evidence_id: evId,
-                  trace_id: row.trace_id || evId,
-                  verdictId: row.verdictId || `VRD-2026-${cleanId}`,
-                  decision: isDeny ? "DENY" : "ALLOW",
-                  verdict: isDeny ? "RECHAZADO" : "PERMITIDO",
-                  user: row.user || currentUser,
-                  tenant: normalizeTenantId(row.tenant || cleanTenantId) || cleanTenantId,
-                  prompt: row.prompt || row.responseOutput || "(Payload L7 verificado en RAM)",
-                  sanitizedPayload: row.responseOutput || row.prompt || "",
-                  latency: parsedPayload.latency || 0.84,
-                  rawTimestamp: row.created_at || new Date().toISOString(),
-                  timestamp: row.created_at || new Date().toISOString(),
-                  proofBundle: parsedPayload.proofBundle || {
+                  return {
+                    ...parsedPayload,
+                    id: evId,
+                    evidence_id: evId,
+                    trace_id: row.trace_id || evId,
                     verdictId: row.verdictId || `VRD-2026-${cleanId}`,
-                    payloadHash: parsedPayload.ms3v_hash || parsedPayload.payload_hash || "",
-                    ed25519Signature: parsedPayload.cryptoSeal || `ED25519_SIG_${cleanId}`,
-                    rfc3161Timestamp: row.created_at || new Date().toISOString()
-                  }
-                };
-              });
+                    decision: isDeny ? "DENY" : "ALLOW",
+                    verdict: isDeny ? "RECHAZADO" : "PERMITIDO",
+                    user: row.user || currentUser,
+                    tenant: cleanTenantId,
+                    tenant_id: cleanTenantId,
+                    prompt: row.prompt || row.responseOutput || "(Payload L7 verificado en RAM)",
+                    sanitizedPayload: row.responseOutput || row.prompt || "",
+                    latency: parsedPayload.latency || 0.84,
+                    rawTimestamp: row.created_at || new Date().toISOString(),
+                    timestamp: row.created_at || new Date().toISOString(),
+                    proofBundle: parsedPayload.proofBundle || {
+                      verdictId: row.verdictId || `VRD-2026-${cleanId}`,
+                      payloadHash: parsedPayload.ms3v_hash || parsedPayload.payload_hash || "",
+                      ed25519Signature: parsedPayload.cryptoSeal || `ED25519_SIG_${cleanId}`,
+                      rfc3161Timestamp: row.created_at || new Date().toISOString()
+                    }
+                  };
+                });
             }
           }
         } catch (dbErr) {
@@ -131,14 +140,21 @@ export class TelemetryServer {
             const kvData = await kv.get(`runs_${cleanTenantId}`, "json");
             if (Array.isArray(kvData) && kvData.length > 0) {
               initialEvidences = kvData
-                .filter(
-                  (item) => item && (!currentUser || isAdminRole || item.user === currentUser)
-                )
+                .filter((item) => {
+                  if (!item || typeof item !== "object") return false;
+                  const itemTenant = normalizeTenantId(
+                    item.tenant || item.tenant_id || ""
+                  );
+                  if (itemTenant && itemTenant !== cleanTenantId) return false;
+                  if (currentUser && !isAdminRole && item.user !== currentUser) return false;
+                  return true;
+                })
                 .map((item) => {
                   const isDeny = item.decision === "DENY" || item.verdict === "RECHAZADO";
                   return {
                     ...item,
-                    tenant: normalizeTenantId(item.tenant || cleanTenantId) || cleanTenantId,
+                    tenant: cleanTenantId,
+                    tenant_id: cleanTenantId,
                     decision: isDeny ? "DENY" : "ALLOW",
                     verdict: isDeny ? "RECHAZADO" : "PERMITIDO"
                   };
@@ -155,6 +171,7 @@ export class TelemetryServer {
           type: "INIT",
           status: "ONLINE_SSE",
           tenant: cleanTenantId,
+          tenant_id: cleanTenantId,
           mode: this.env?.DB ? "D1_HYBRID" : "KV_STORE",
           witnessTag: "[MS3V-COMPLIANCE-L7-OK]",
           activeHeaders: [
@@ -186,6 +203,7 @@ export class TelemetryServer {
             type: "HEARTBEAT",
             timestamp: new Date().toISOString(),
             tenant: cleanTenantId,
+            tenant_id: cleanTenantId,
             status: "RUNTIME_ACTIVE"
           };
 

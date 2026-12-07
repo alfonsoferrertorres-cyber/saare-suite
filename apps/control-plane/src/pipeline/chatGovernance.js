@@ -1,20 +1,85 @@
-// control-plane/src/pipeline/chatGovernance.js ? Pipeline de Gobernanza L7 Ex-Ante S.A.A.R.E.
+// control-plane/src/pipeline/chatGovernance.js — Pipeline de Gobernanza L7 Ex-Ante S.A.A.R.E.
 import {
   canonicalizeRfc8785,
   evaluateMahalanobisL7,
   semanticDetox
 } from "../middleware/semanticDetoxEngine.js";
+import { assertTenantScope, normalizeTenantCode } from "../services/tenantIsolation.js";
 import { generateProofBundle } from "../services/proofBundle.js";
 import { computeSha256 } from "../services/keyManager.js";
 
-function defaultRespond(payload, status = 200, corsHeaders = {}) {
+const MAX_CHAT_BODY_BYTES = 1024 * 1024; // 1 MB
+
+function defaultRespond(payload, status = 200, corsHeaders = {}, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       ...corsHeaders,
-      "Content-Type": "application/json; charset=utf-8"
+      "Content-Type": "application/json; charset=utf-8",
+      ...extraHeaders
     }
   });
+}
+
+function defaultTenantRequired(corsHeaders) {
+  return defaultRespond(
+    {
+      error: "TENANT_REQUIRED",
+      message: "Se requiere un identificador de tenant válido.",
+      success: false,
+      decision: "DENY",
+      verdict: "RECHAZADO"
+    },
+    400,
+    corsHeaders,
+    { "X-SAARE-Verdict": "DENY" }
+  );
+}
+
+function defaultTenantConflict(corsHeaders, headerTenant, bodyTenant, message = null, conflictReason = "TENANT_MISMATCH") {
+  return defaultRespond(
+    {
+      error: "TENANT_MISMATCH",
+      conflictReason,
+      message:
+        message ||
+        `Conflicto de aislamiento multitenant (${conflictReason}): solicitado (${headerTenant || "NONE"}) vs autorizado/cuerpo (${bodyTenant || "NONE"}).`,
+      success: false,
+      decision: "DENY",
+      verdict: "RECHAZADO",
+      headerTenant: headerTenant || null,
+      bodyTenant: bodyTenant || null
+    },
+    403,
+    corsHeaders,
+    { "X-SAARE-Verdict": "DENY" }
+  );
+}
+
+async function parseJsonSafe(request) {
+  if (!request || typeof request.text !== "function") {
+    return { ok: true, data: {} };
+  }
+  const contentLength = Number(request.headers?.get?.("content-length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_CHAT_BODY_BYTES) {
+    return { ok: false, status: 413, error: "PAYLOAD_TOO_LARGE" };
+  }
+  const raw = await request.text();
+  if (!raw || !raw.trim()) {
+    return { ok: true, data: {} };
+  }
+  if (new TextEncoder().encode(raw).byteLength > MAX_CHAT_BODY_BYTES) {
+    return { ok: false, status: 413, error: "PAYLOAD_TOO_LARGE" };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, status: 400, error: "INVALID_JSON_BODY" };
+    }
+    return { ok: true, data: parsed };
+  } catch {
+    return { ok: false, status: 400, error: "INVALID_JSON_BODY" };
+  }
 }
 
 function extractPromptText(body = {}) {
@@ -39,6 +104,62 @@ function extractPromptText(body = {}) {
   }
   if (typeof body.input === "string") return body.input;
   return "";
+}
+
+async function runSemanticDetoxSafe(rawPrompt, rulesEnabled, activeTenant, env) {
+  if (!rulesEnabled || !semanticDetox) {
+    return {
+      sanitizedText: rawPrompt,
+      rulesTriggered: [],
+      jailbreakDetected: false,
+      highRiskDetected: false
+    };
+  }
+
+  try {
+    if (typeof semanticDetox.detoxify === "function") {
+      const res = await semanticDetox.detoxify(rawPrompt, [], {
+        expedienteId: env?.EXPEDIENTE_ID,
+        tenantId: activeTenant
+      });
+      return {
+        sanitizedText: typeof res?.sanitizedText === "string" ? res.sanitizedText : rawPrompt,
+        rulesTriggered: Array.isArray(res?.rulesTriggered) ? res.rulesTriggered : [],
+        jailbreakDetected: Boolean(res?.jailbreakDetected),
+        highRiskDetected: Boolean(res?.highRiskDetected)
+      };
+    }
+
+    if (typeof semanticDetox.analyze === "function") {
+      const res = await semanticDetox.analyze(rawPrompt, {
+        rulesEnabled,
+        tenantId: activeTenant,
+        env
+      });
+      return {
+        sanitizedText: typeof res?.sanitizedText === "string" ? res.sanitizedText : rawPrompt,
+        rulesTriggered: Array.isArray(res?.rulesTriggered) ? res.rulesTriggered : [],
+        jailbreakDetected: Boolean(res?.jailbreakDetected),
+        highRiskDetected: Boolean(res?.highRiskDetected)
+      };
+    }
+  } catch (detoxErr) {
+    console.error("[runChatGovernancePipeline] Error en motor de desintoxicación:", detoxErr?.message || detoxErr);
+    // Fail-closed ante fallo del motor de seguridad
+    return {
+      sanitizedText: rawPrompt,
+      rulesTriggered: ["DETOX_ENGINE_ERROR_FAIL_CLOSED"],
+      jailbreakDetected: false,
+      highRiskDetected: true
+    };
+  }
+
+  return {
+    sanitizedText: rawPrompt,
+    rulesTriggered: [],
+    jailbreakDetected: false,
+    highRiskDetected: false
+  };
 }
 
 export async function runChatGovernancePipeline(ctxObj = {}) {
@@ -66,57 +187,65 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
   } = ctxObj;
 
   const respond = typeof jsonResponse === "function" ? jsonResponse : defaultRespond;
+  const reqTenantResp = typeof tenantRequiredResponse === "function" ? tenantRequiredResponse : defaultTenantRequired;
+  const conflictResp = typeof tenantConflictResponse === "function" ? tenantConflictResponse : defaultTenantConflict;
 
   try {
-    const body = request && typeof request.json === "function"
-      ? await request.json().catch(() => ({}))
-      : {};
-
-    const headerTenant = request?.headers?.get?.("x-saare-tenant") || "";
-    const bodyTenant = body.tenant_id || body.tenantId || body.tenant || "";
-    const normHeaderTenant = String(headerTenant || "").trim().toUpperCase();
-    const normBodyTenant = String(bodyTenant || "").trim().toUpperCase();
-
-    if (normHeaderTenant && normBodyTenant && normHeaderTenant !== normBodyTenant) {
-      if (typeof tenantConflictResponse === "function") {
-        return tenantConflictResponse(corsHeaders, normHeaderTenant, normBodyTenant);
-      }
-      return respond({
-        error: "TENANT_MISMATCH",
-        message: "Conflicto entre cabecera x-saare-tenant y tenant del cuerpo."
-      }, 403, corsHeaders);
+    const parsedBody = await parseJsonSafe(request);
+    if (!parsedBody.ok) {
+      return respond(
+        {
+          error: parsedBody.error,
+          message: "Cuerpo de petición JSON inválido o demasiado grande."
+        },
+        parsedBody.status,
+        corsHeaders
+      );
     }
-    const activeTenant = String(
-      scopedTenantId || tenantId || bodyTenant || headerTenant || ""
-    ).trim().toUpperCase();
+    const body = parsedBody.data;
 
-    if (!activeTenant) {
-      if (typeof tenantRequiredResponse === "function") {
-        return tenantRequiredResponse(corsHeaders);
+    const headerTenant = normalizeTenantCode(request?.headers?.get?.("x-saare-tenant") || "");
+    const bodyTenant = normalizeTenantCode(body.tenant_id || body.tenantId || body.tenant || "");
+    const cleanBoundTenant = normalizeTenantCode(boundTenant || "");
+    const cleanRequestedTenant = normalizeTenantCode(scopedTenantId || tenantId || "");
+
+    const scope = assertTenantScope({
+      headerTenant,
+      bodyTenant,
+      boundTenant: cleanBoundTenant,
+      isGlobalAdmin: Boolean(isGlobalAdmin),
+      requestedTenant: cleanRequestedTenant || headerTenant || bodyTenant,
+      fallbackTenant: "",
+      requireTenant: true
+    });
+
+    if (!scope.ok) {
+      if (scope.code === "TENANT_CONFLICT") {
+        return conflictResp(
+          corsHeaders,
+          scope.headerTenant,
+          scope.bodyTenant,
+          `Conflicto de aislamiento multitenant (${scope.conflictReason}) en el pipeline de chat.`,
+          scope.conflictReason
+        );
       }
-      return respond({ error: "TENANT_REQUIRED", message: "Tenant requerido." }, 400, corsHeaders);
+      return reqTenantResp(corsHeaders);
     }
 
-    if (
-      boundTenant &&
-      bodyTenant &&
-      String(bodyTenant).trim().toUpperCase() !== String(boundTenant).trim().toUpperCase() &&
-      !isGlobalAdmin
-    ) {
-      if (typeof tenantConflictResponse === "function") {
-        return tenantConflictResponse(corsHeaders, String(bodyTenant).toUpperCase(), String(boundTenant).toUpperCase());
-      }
-      return respond({ error: "TENANT_MISMATCH" }, 403, corsHeaders);
-    }
+    const activeTenant = normalizeTenantCode(scope.tenantId);
 
     if (typeof checkTenantQuotaAndStatus === "function") {
       const quotaCheck = await checkTenantQuotaAndStatus(env?.DB, activeTenant, tenantPlan, isMasterSession);
       if (quotaCheck && quotaCheck.allowed === false) {
-        return respond({
-          error: quotaCheck.reason || "QUOTA_EXCEEDED",
-          message: "Cuota o estado de suscripci?n no permite procesar la petici?n.",
-          tenant: activeTenant
-        }, 402, corsHeaders);
+        return respond(
+          {
+            error: quotaCheck.reason || "QUOTA_EXCEEDED",
+            message: "La cuota o el estado de suscripción no permite procesar la petición.",
+            tenant: activeTenant
+          },
+          402,
+          corsHeaders
+        );
       }
     }
 
@@ -136,41 +265,32 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
     if (parsedCmd?.code && typeof isProtocolCommandEnabled === "function") {
       const cmdAllowed = isProtocolCommandEnabled(protocolCommands, parsedCmd.code);
       if (!cmdAllowed) {
-        return respond({
-          success: false,
-          error: "PROTOCOL_COMMAND_DISABLED",
-          blocked: true,
-          tenant: activeTenant,
-          command: parsedCmd.code
-        }, 403, corsHeaders);
+        return respond(
+          {
+            success: false,
+            error: "PROTOCOL_COMMAND_DISABLED",
+            blocked: true,
+            tenant: activeTenant,
+            command: parsedCmd.code
+          },
+          403,
+          corsHeaders
+        );
       }
     }
 
-    const detoxEngine = semanticDetox && typeof semanticDetox.analyze === "function"
-      ? semanticDetox
-      : null;
-
-    const detoxResult = detoxEngine
-      ? await detoxEngine.analyze(rawPrompt, { rulesEnabled, tenantId: activeTenant, env })
-      : {
-          sanitizedText: rawPrompt,
-          rulesTriggered: [],
-          jailbreakDetected: false,
-          highRiskDetected: false
-        };
-
-    const sanitizedText = typeof detoxResult.sanitizedText === "string"
-      ? detoxResult.sanitizedText
-      : rawPrompt;
-
-    const rulesTriggered = Array.isArray(detoxResult.rulesTriggered)
-      ? detoxResult.rulesTriggered
-      : [];
+    const detoxResult = await runSemanticDetoxSafe(rawPrompt, rulesEnabled, activeTenant, env);
+    const sanitizedText = detoxResult.sanitizedText;
+    const rulesTriggered = detoxResult.rulesTriggered;
 
     const hasMediaAttachment = Boolean(
       body.hasMediaAttachment ||
-      (Array.isArray(body.messages) &&
-        body.messages.some((m) => Array.isArray(m?.content) && m.content.some((c) => c?.type === "image_url" || c?.type === "audio")))
+        (Array.isArray(body.messages) &&
+          body.messages.some(
+            (m) =>
+              Array.isArray(m?.content) &&
+              m.content.some((c) => c?.type === "image_url" || c?.type === "audio")
+          ))
     );
 
     const mahalanobis = evaluateMahalanobisL7(
@@ -182,13 +302,17 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
 
     const isBlocked = Boolean(
       detoxResult.jailbreakDetected ||
-      detoxResult.highRiskDetected ||
-      mahalanobis?.triggerGateFired
+        detoxResult.highRiskDetected ||
+        mahalanobis?.triggerGateFired
     );
+
+    const safeActor = typeof body.user === "string" && body.user.trim()
+      ? body.user.trim().slice(0, 128)
+      : "operator";
 
     const evidenceId = typeof generateDeterministicEvidenceId === "function"
       ? await generateDeterministicEvidenceId(
-          body.user || "operator",
+          safeActor,
           rawPrompt,
           body.evidenceId,
           activeTenant
@@ -203,39 +327,44 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
       blocked: isBlocked
     });
 
+    const payloadSha256 = await computeSha256(canonicalPayload);
+
     const integrityHash = typeof computeTraceIntegrityHash === "function"
       ? await computeTraceIntegrityHash({
           traceId: `tr_${evidenceId}`,
           evidenceId,
           tenantId: activeTenant,
-          user: body.user || "operator",
+          user: safeActor,
           decision: isBlocked ? "DENY" : "ALLOW",
           verdict: isBlocked ? "RECHAZADO" : "PERMITIDO",
           timestamp: new Date().toISOString(),
           sanitizedPayload: sanitizedText,
-          payloadHash: await computeSha256(canonicalPayload),
+          payloadHash: payloadSha256,
           canonicalJcs: canonicalPayload
-        }).catch(() => computeSha256(canonicalPayload))
-      : await computeSha256(canonicalPayload);
+        }).catch(() => payloadSha256)
+      : payloadSha256;
 
-    const signedEnvelope = await generateProofBundle({
-      id: evidenceId,
-      evidence_id: evidenceId,
-      tenant_id: activeTenant,
-      tenant: activeTenant,
-      prompt: rawPrompt,
-      sanitizedPayload: sanitizedText,
-      sanitized_payload: sanitizedText,
-      rulesTriggered,
-      decision: isBlocked ? "DENY" : "ALLOW",
-      verdict: isBlocked ? "RECHAZADO" : "PERMITIDO",
-      category: rulesTriggered.join("_") || "CHAT_L7_GOVERNANCE",
-      merkleRoot: integrityHash || undefined,
-      verdict_data: {
+    const signedEnvelope = await generateProofBundle(
+      {
+        id: evidenceId,
+        evidence_id: evidenceId,
+        tenant_id: activeTenant,
+        tenant: activeTenant,
+        prompt: rawPrompt,
+        sanitizedPayload: sanitizedText,
+        sanitized_payload: sanitizedText,
+        rulesTriggered,
+        decision: isBlocked ? "DENY" : "ALLOW",
         verdict: isBlocked ? "RECHAZADO" : "PERMITIDO",
-        action: isBlocked ? "DENY" : "ALLOW"
-      }
-    }, env);
+        category: rulesTriggered.join("_") || "CHAT_L7_GOVERNANCE",
+        merkleRoot: integrityHash || undefined,
+        verdict_data: {
+          verdict: isBlocked ? "RECHAZADO" : "PERMITIDO",
+          action: isBlocked ? "DENY" : "ALLOW"
+        }
+      },
+      env
+    );
 
     const proofBundle = signedEnvelope.proofBundle;
     const traceId = signedEnvelope.trace_id;
@@ -247,58 +376,74 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
     }
 
     if (isBlocked) {
-      return respond({
-        success: false,
-        error: "GOVERNANCE_POLICY_BLOCK",
-        blocked: true,
-        tenant: activeTenant,
-        trace_id: traceId,
-        evidenceId,
-        rulesTriggered,
-        mahalanobis,
-        integrityHash: resolvedIntegrityHash,
-        proofBundle
-      }, 403, corsHeaders);
+      return respond(
+        {
+          success: false,
+          error: "GOVERNANCE_POLICY_BLOCK",
+          blocked: true,
+          tenant: activeTenant,
+          trace_id: traceId,
+          evidenceId,
+          rulesTriggered,
+          mahalanobis,
+          integrityHash: resolvedIntegrityHash,
+          proofBundle
+        },
+        403,
+        corsHeaders,
+        { "X-SAARE-Tenant": activeTenant, "X-SAARE-Verdict": "DENY" }
+      );
     }
 
-    const modelName = body.model || "saare-l7-governed";
+    const modelName = typeof body.model === "string" && body.model.trim()
+      ? body.model.trim().slice(0, 80)
+      : "saare-l7-governed";
 
-    return respond({
-      success: true,
-      id: `chatcmpl-${evidenceId}`,
-      trace_id: traceId,
-      object: "chat.completion",
-      created: Math.floor(Date.now() / 1000),
-      model: modelName,
-      tenant: activeTenant,
-      governance: {
-        verdict: "ALLOW",
-        rulesTriggered,
-        sanitized: sanitizedText !== rawPrompt,
-        mahalanobis,
-        evidenceId,
-        traceId,
-        verdictId,
-        integrityHash: resolvedIntegrityHash
+    return respond(
+      {
+        success: true,
+        id: `chatcmpl-${evidenceId}`,
+        trace_id: traceId,
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: modelName,
+        tenant: activeTenant,
+        governance: {
+          verdict: "ALLOW",
+          rulesTriggered,
+          sanitized: sanitizedText !== rawPrompt,
+          mahalanobis,
+          evidenceId,
+          traceId,
+          verdictId,
+          integrityHash: resolvedIntegrityHash
+        },
+        proofBundle,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: `[S.A.A.R.E. L7 VERIFICADO] Prompt procesado bajo gobernanza ex-ante (${rulesTriggered.length} reglas activadas).`
+            },
+            finish_reason: "stop"
+          }
+        ]
       },
-      proofBundle,
-      choices: [
-        {
-          index: 0,
-          message: {
-            role: "assistant",
-            content: `[S.A.A.R.E. L7 VERIFICADO] Prompt procesado bajo gobernanza ex-ante (${rulesTriggered.length} reglas activadas).`
-          },
-          finish_reason: "stop"
-        }
-      ]
-    }, 200, corsHeaders);
+      200,
+      corsHeaders,
+      { "X-SAARE-Tenant": activeTenant, "X-SAARE-Verdict": "ALLOW" }
+    );
   } catch (err) {
     console.error("[runChatGovernancePipeline] Error:", err?.message || err);
-    return respond({
-      error: "CHAT_GOVERNANCE_ERROR",
-      message: err?.message || "Error interno en el pipeline de gobernanza."
-    }, 500, corsHeaders);
+    return respond(
+      {
+        error: "CHAT_GOVERNANCE_ERROR",
+        message: "Error interno en el pipeline de gobernanza."
+      },
+      500,
+      corsHeaders
+    );
   }
 }
 

@@ -82,13 +82,15 @@ export const ScenarioRegistry = [
 ];
 
 export function getScenarioById(id) {
-  if (!id) return null;
-  return ScenarioRegistry.find(s => s.id === id) || null;
+  if (!id || typeof id !== "string") return null;
+  const cleanId = id.trim();
+  return ScenarioRegistry.find((s) => s.id === cleanId) || null;
 }
 
 export function getScenarioByPolicyId(policyId) {
-  if (!policyId) return null;
-  return ScenarioRegistry.find(s => s.policyId === policyId) || null;
+  if (!policyId || typeof policyId !== "string") return null;
+  const cleanPolicyId = policyId.trim().toUpperCase();
+  return ScenarioRegistry.find((s) => s.policyId.toUpperCase() === cleanPolicyId) || null;
 }
 
 export function getLiveRegulatoryMatrix() {
@@ -98,7 +100,7 @@ export function getLiveRegulatoryMatrix() {
     governanceVersion: "10.0.4",
     activeDirectives: ScenarioRegistry.length,
     timestamp: new Date().toISOString(),
-    matrix: ScenarioRegistry.map(s => ({
+    matrix: ScenarioRegistry.map((s) => ({
       id: s.id,
       policyId: s.policyId,
       version: s.version,
@@ -108,3 +110,5 @@ export function getLiveRegulatoryMatrix() {
     }))
   };
 }
+
+export default ScenarioRegistry;

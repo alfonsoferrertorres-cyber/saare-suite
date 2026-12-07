@@ -14,7 +14,7 @@ const DEPLOY_PROFILES = [
     id: 'EXTENSION_L7',
     label: 'Extensión Navegador L7',
     badge: 'l7-proxy-extension',
-    endpointPath: '/v1/chat/completions',
+    endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'Chrome_Perfil_Cliente_01',
     defaultClientProfile: 'Perfil_Auditoria_L7',
     artifactPath: '/deploy/saare_l7_proxy_extension.zip',
@@ -25,7 +25,7 @@ const DEPLOY_PROFILES = [
     id: 'SIDECAR_L7',
     label: 'Sidecar Nativo L7',
     badge: 'saare_native_sidecar',
-    endpointPath: '/v1/chat/completions',
+    endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'Sidecar_Node_01',
     defaultClientProfile: 'Perfil_Runtime_L7',
     artifactPath: '/deploy/saare_native_sidecar.zip',
@@ -36,7 +36,7 @@ const DEPLOY_PROFILES = [
     id: 'GPO_ENTERPRISE',
     label: 'Directiva GPO (.reg)',
     badge: 'HKLM\\SOFTWARE\\Policies',
-    endpointPath: '/v1/chat/completions',
+    endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'Enterprise_Fleet_GPO',
     defaultClientProfile: 'Perfil_Cumplimiento_GPO',
     artifactPath: '/api/v1/deploy/gpo-policy',
@@ -47,7 +47,7 @@ const DEPLOY_PROFILES = [
     id: 'K8S_MANIFEST',
     label: 'Manifiesto K8s (YAML)',
     badge: 'saare-system / ConfigMap',
-    endpointPath: '/v1/chat/completions',
+    endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'K8s_Ingress_Gateway',
     defaultClientProfile: 'Perfil_Cluster_L7',
     artifactPath: '',
@@ -74,7 +74,10 @@ const setDualStorage = (key, value) => {
 const getDualStorage = (key) => {
   if (!key || typeof window === 'undefined') return '';
   try {
-    if (window.sessionStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1') return '';
+    const loggedOut =
+      window.sessionStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1' ||
+      window.localStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1';
+    if (loggedOut) return '';
     return window.sessionStorage?.getItem(key) || window.localStorage?.getItem(key) || '';
   } catch {
     return '';
@@ -106,7 +109,7 @@ function resolveControlPlaneRoot() {
       ? import.meta.env?.VITE_CONTROL_PLANE_URL || import.meta.env?.VITE_API_URL
       : '';
   return String(
-    envUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es'
+    envUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || '[https://api.saare.es](https://api.saare.es)'
   )
     .trim()
     .replace(/\/+$/, '')
@@ -161,7 +164,7 @@ export default function Login({
 
   const [deployType, setDeployType] = useState('EXTENSION_L7');
   const [gatewayEndpoint, setGatewayEndpoint] = useState(
-    () => `${resolveControlPlaneRoot()}/v1/chat/completions`
+    () => `${resolveControlPlaneRoot()}/api/v1/chat/completions`
   );
   const [browserProfile, setBrowserProfile] = useState('Chrome_Perfil_Cliente_01');
   const [clientProfile, setClientProfile] = useState('Perfil_Auditoria_L7');
@@ -294,7 +297,9 @@ export default function Login({
     const cleanKey = String(apiKey || getDualStorage('saare_api_key') || '').trim();
     const existingToken = String(
       getDualStorage('saare_token') || getDualStorage('saare_auth_token') || ''
-    ).trim();
+    )
+      .replace(/^Bearer\s+/i, '')
+      .trim();
 
     if (!cleanTenant) {
       setErrorMsg('Indique el Cliente / Tenant ID antes de vincular el nodo.');
@@ -768,7 +773,7 @@ export default function Login({
                 type="text"
                 value={gatewayEndpoint}
                 onChange={(e) => setGatewayEndpoint(e.target.value)}
-                placeholder="https://api.saare.es/v1/chat/completions"
+                placeholder="[https://api.saare.es/api/v1/chat/completions](https://api.saare.es/api/v1/chat/completions)"
                 className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
               />
             </div>

@@ -6,13 +6,24 @@ export function sanitizeEmail(email) {
 
 function normalizeTenantKey(rawTenant) {
   if (!rawTenant || typeof rawTenant !== "string") return "";
-  return rawTenant
+  const cleaned = rawTenant
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, "_")
     .replace(/_+/g, "_")
     .replace(/^_|_$/g, "")
     .slice(0, 32);
+  return /^[A-Z0-9_-]{2,32}$/.test(cleaned) ? cleaned : "";
+}
+
+function timingSafeEqualBytes(a, b) {
+  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) return false;
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
 }
 
 function base64UrlEncode(buffer) {
@@ -28,7 +39,7 @@ function base64UrlEncode(buffer) {
 }
 
 function base64UrlDecode(str) {
-  let base64 = str.replace(/-/g, "+").replace(/_/g, "/");
+  let base64 = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
   const pad = base64.length % 4;
   if (pad) {
     if (pad === 1) {
@@ -72,13 +83,14 @@ export class AuthMiddleware {
     const secret = this._resolveSecret(this.env);
     const header = { alg: "HS256", typ: "JWT" };
     const now = Math.floor(Date.now() / 1000);
+    const ttl = Math.max(60, Number(expiresInSeconds) || 86400);
     const normalizedTenant = normalizeTenantKey(payload?.tenantId || payload?.tenant_id || "");
 
     const fullPayload = {
       ...payload,
       tenantId: normalizedTenant || null,
       iat: now,
-      exp: now + expiresInSeconds,
+      exp: now + ttl,
       iss: "saare-control-plane"
     };
 
@@ -213,16 +225,18 @@ export class AuthMiddleware {
         encoder.encode(secret),
         { name: "HMAC", hash: "SHA-256" },
         false,
-        ["verify"]
+        ["sign", "verify"]
       );
 
-      const signatureBytes = base64UrlDecode(signatureB64);
-      isValidSignature = await crypto.subtle.verify(
+      const expectedSig = new Uint8Array(await crypto.subtle.sign("HMAC", key, dataToVerify));
+      const providedSig = base64UrlDecode(signatureB64);
+      const subtleVerified = await crypto.subtle.verify(
         "HMAC",
         key,
-        signatureBytes,
+        providedSig,
         dataToVerify
       );
+      isValidSignature = subtleVerified && timingSafeEqualBytes(expectedSig, providedSig);
     } catch (err) {
       throw new Error(`[AUTH_ERROR] Error al verificar la firma criptográfica: ${err.message}`);
     }
@@ -248,11 +262,11 @@ export class AuthMiddleware {
       throw new Error("[AUTH_ERROR] Token JWT aún no válido");
     }
 
-    if (typeof payload.exp === "number" && nowSec >= payload.exp + 5) {
-      throw new Error("[AUTH_ERROR] Token JWT expirado");
+    if (typeof payload.exp !== "number" || nowSec >= payload.exp + 5) {
+      throw new Error("[AUTH_ERROR] Token JWT expirado o sin expiración");
     }
 
-    if (payload.iss && payload.iss !== "saare-control-plane") {
+    if (payload.iss !== "saare-control-plane") {
       throw new Error("[AUTH_ERROR] Emisor JWT no autorizado");
     }
 

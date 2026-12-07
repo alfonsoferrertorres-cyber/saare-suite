@@ -55,10 +55,6 @@ export class DeploymentManager {
     return validNextStates.includes(nextState);
   }
 
-  /**
-   * Transiciona el estado verificando la validez en la matriz de gobernanza.
-   * Si la transición no está permitida, conserva el estado actual y registra el rechazo.
-   */
   transitionTo(nextState, reason = "") {
     if (!this.canTransitionTo(nextState)) {
       const errorMsg = `[STATE_MACHINE_ERROR] Transición inválida: de ${this.state} a ${nextState}`;
@@ -171,9 +167,10 @@ export class DeploymentManager {
   }
 
   async saveToKV(env) {
-    if (!env || !env.SAARE_VAULT_KV) return false;
+    const kv = env?.SAARE_VAULT_KV || env?.SAARE_KV_VAULT || null;
+    if (!kv) return false;
     try {
-      await env.SAARE_VAULT_KV.put(
+      await kv.put(
         `deployment_state:${this.id}`,
         JSON.stringify(this.toJSON())
       );
@@ -185,9 +182,10 @@ export class DeploymentManager {
   }
 
   static async loadFromKV(deploymentId, env) {
-    if (!env || !env.SAARE_VAULT_KV || !deploymentId) return null;
+    const kv = env?.SAARE_VAULT_KV || env?.SAARE_KV_VAULT || null;
+    if (!kv || !deploymentId) return null;
     try {
-      const raw = await env.SAARE_VAULT_KV.get(
+      const raw = await kv.get(
         `deployment_state:${deploymentId}`,
         "json"
       );

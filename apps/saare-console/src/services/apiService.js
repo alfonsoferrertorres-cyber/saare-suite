@@ -442,6 +442,48 @@ export const apiService = {
     };
   },
 
+  async revokeExecutiveSeat(overrideTenant = '', email = '') {
+    const { tenant } = getAuthContext();
+    const targetTenant = isValidTenantCode(overrideTenant || tenant)
+      ? sanitizeTenantCode(overrideTenant || tenant)
+      : '';
+    const cleanEmail = String(email || '').trim().toLowerCase();
+
+    if (!targetTenant || !cleanEmail) {
+      throw new Error('Se requiere un Tenant ID válido y el correo electrónico del asiento a revocar.');
+    }
+
+    const res = await saareFetch('/tenants/seats/revoke', {
+      method: 'POST',
+      overrideTenant: targetTenant,
+      body: JSON.stringify({
+        tenantId: targetTenant,
+        tenant: targetTenant,
+        email: cleanEmail
+      })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(
+        data?.message || data?.error || `Error al revocar asiento (HTTP ${res.status}).`
+      );
+      err.status = res.status;
+      throw err;
+    }
+
+    return {
+      revoked: true,
+      tenantId: targetTenant,
+      email: cleanEmail,
+      ...data
+    };
+  },
+
+  async revokeSeat(params = {}) {
+    return this.revokeExecutiveSeat(params.tenant || params.tenantId, params.email);
+  },
+
   setTenant(nextTenant = '') {
     const clean = isValidTenantCode(nextTenant) ? sanitizeTenantCode(nextTenant) : '';
     if (clean) {
@@ -475,6 +517,7 @@ export const apiService = {
     writeStorageKeys(USER_KEYS, '');
     writeStorageKeys(ROLE_KEYS, '');
     writeStorageKeys(EXTRA_KEYS, '');
+    writeStorage(LOGGED_OUT_FLAG_KEY, '1');
   },
 
   async login(emailOrPayload, passwordArg = '', tenantIdArg = '') {
@@ -810,6 +853,8 @@ export const apiService = {
             'Content-Type': 'application/json',
             ...profileHeaders,
             'x-saare-tenant': resolvedTenant,
+            ...(cleanBody.user ? { 'x-saare-user': String(cleanBody.user).trim().toLowerCase() } : {}),
+            ...(cleanBody.role ? { 'x-saare-role': String(cleanBody.role).trim() } : {}),
             ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {})
           },
           body: JSON.stringify({

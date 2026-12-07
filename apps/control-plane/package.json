@@ -1,4 +1,4 @@
-{
+﻿{
   "name": "control-plane",
   "version": "1.5.0",
   "description": "S.A.A.R.E. Enterprise Control Plane - SGP 1.0 / MS3V",
@@ -9,9 +9,11 @@
     "deploy": "wrangler deploy --env production",
     "deploy:staging": "wrangler deploy --env staging",
     "types": "wrangler types",
-    "telemetry": "node telemetryServer.js",
-    "despacho": "node generar_despacho.js",
-    "resilience": "node resilienceRunner.js"
+    "db:schema:prod": "wrangler d1 execute saare-vault-d1 --env production --remote --file=./schema.sql",
+    "telemetry": "node src/services/telemetryServer.js",
+    "despacho": "node scripts/generar_despacho.js",
+    "resilience": "node scripts/resilienceRunner.js",
+    "verify:ledger": "node scripts/verifyLedger.js"
   },
   "keywords": [
     "cloudflare-worker",

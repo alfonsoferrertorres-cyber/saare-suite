@@ -8,7 +8,8 @@ import {
 } from "@saare/tenant-context";
 
 export function normalizeTenantCode(rawTenant = "") {
-  return normalizeTenantId(rawTenant, { maxLength: 32 });
+  const normalized = normalizeTenantId(rawTenant || "", { maxLength: 32 });
+  return /^[A-Z0-9_-]{2,32}$/.test(normalized) ? normalized : "";
 }
 
 export function resolveConfiguredDefaultTenant(env = {}) {
@@ -163,8 +164,12 @@ export function buildTenantExecutionContext(
   scopeResult,
   { traceId, actorId = null, metadata = {} } = {}
 ) {
+  const cleanTenant = normalizeTenantCode(scopeResult?.tenantId || "");
+  if (!cleanTenant) {
+    throw new Error("TENANT_REQUIRED: No se puede construir contexto sin tenantId.");
+  }
   return resolveTenantContext({
-    tenantId: scopeResult?.tenantId,
+    tenantId: cleanTenant,
     traceId,
     actorId,
     metadata: {
@@ -179,3 +184,5 @@ export function withTenantScope(scopeResult, fn, options = {}) {
   const ctx = buildTenantExecutionContext(scopeResult, options);
   return runWithTenantContext(ctx, () => fn(ctx));
 }
+
+export default assertTenantScope;

@@ -1,7 +1,6 @@
 // apps/control-plane/src/engines/evidenceVaultEngine.js — S.A.A.R.E. Evidence Vault Engine (SGP 1.0 + RFC 8785 JCS)
 
 const DEFAULT_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
-const DEFAULT_TENANT_REF = "DEFAULT";
 
 export function canonicalizeRfc8785(val) {
   if (val === null || typeof val !== "object") {
@@ -21,17 +20,40 @@ export function canonicalizeRfc8785(val) {
   );
 }
 
-export function normalizeTenantId(rawTenant, fallback = DEFAULT_TENANT_REF) {
+export function normalizeTenantId(rawTenant, fallback = "") {
   if (!rawTenant || typeof rawTenant !== "string") return fallback;
-  return (
-    rawTenant
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_-]/g, "_")
-      .replace(/_+/g, "_")
-      .replace(/^_|_$/g, "")
-      .slice(0, 32) || fallback
-  );
+  const cleaned = rawTenant
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 32);
+  return /^[A-Z0-9_-]{2,32}$/.test(cleaned) ? cleaned : fallback;
+}
+
+function resolveStrictTenant(rawPrimary, rawSecondary = "") {
+  const cleanPrimary = normalizeTenantId(rawPrimary || "", "");
+  const cleanSecondary = normalizeTenantId(rawSecondary || "", "");
+
+  if (cleanPrimary && cleanSecondary && cleanPrimary !== cleanSecondary) {
+    const err = new Error(
+      `TENANT_MISMATCH: Conflicto de tenant (${cleanPrimary} vs ${cleanSecondary}).`
+    );
+    err.code = "TENANT_MISMATCH";
+    throw err;
+  }
+
+  const resolved = cleanPrimary || cleanSecondary;
+  if (!resolved) {
+    const err = new Error(
+      "TENANT_REQUIRED: Se requiere un identificador de tenant válido."
+    );
+    err.code = "TENANT_REQUIRED";
+    throw err;
+  }
+
+  return resolved;
 }
 
 async function computeWebSha256(text = "") {
@@ -48,7 +70,8 @@ export class EvidenceVaultEngine {
     this.trustAnchor = env?.TRUST_ANCHOR || "UNCONFIGURED_TRUST_ANCHOR";
     this.primaryNodeId =
       env?.SAFE_CREATIVE_DICTAMEN_ID || env?.SAFE_CREATIVE_ID || "NODE_L7_PRIMARY";
-    this.expediente = env?.EXPEDIENTE_ID || env?.EIDAS_EXPEDIENTE_ID || DEFAULT_EXPEDIENTE_REF;
+    this.expediente =
+      env?.EXPEDIENTE_ID || env?.EIDAS_EXPEDIENTE_ID || DEFAULT_EXPEDIENTE_REF;
     this.allowFallbackVault =
       String(env?.ALLOW_FALLBACK_VAULT ?? "true").toLowerCase() !== "false";
   }
@@ -93,7 +116,7 @@ export class EvidenceVaultEngine {
             decision TEXT NOT NULL DEFAULT 'ALLOW',
             verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
             user TEXT NOT NULL DEFAULT 'anonymous',
-            tenant TEXT NOT NULL DEFAULT 'DEFAULT',
+            tenant TEXT NOT NULL,
             prompt TEXT DEFAULT '',
             responseOutput TEXT DEFAULT '',
             governance_json TEXT,
@@ -117,7 +140,7 @@ export class EvidenceVaultEngine {
       for (const sql of alterStatements) {
         try {
           await this.env.DB.prepare(sql).run();
-        } catch (_altErr) {
+        } catch {
           // Columna ya existente
         }
       }
@@ -133,6 +156,11 @@ export class EvidenceVaultEngine {
   async recordNodeEvidence(tracePayload = {}) {
     const safePayload =
       tracePayload && typeof tracePayload === "object" ? tracePayload : {};
+    const tenantId = resolveStrictTenant(
+      safePayload.tenant_id,
+      safePayload.tenant
+    );
+
     const resolvedExpediente =
       safePayload.expediente ||
       safePayload.expedienteId ||
@@ -151,7 +179,6 @@ export class EvidenceVaultEngine {
     const verdictId =
       safePayload.verdictId ||
       `VRD-${year}-${String(evidenceId).replace(/^EV-L7-/i, "")}`;
-    const tenantId = normalizeTenantId(safePayload.tenant_id || safePayload.tenant);
     const user = safePayload.user || "anonymous";
 
     const decision =
@@ -217,6 +244,7 @@ export class EvidenceVaultEngine {
         ? safePayload.governance_json
         : canonicalizeRfc8785(safePayload.governance_json)
       : canonicalizeRfc8785({
+          tenantId,
           expediente: resolvedExpediente,
           compliance: safePayload.compliance || null,
           evaluator_chain: safePayload.evaluator_chain || null
@@ -250,6 +278,7 @@ export class EvidenceVaultEngine {
         typeof safePayload.verdict_data === "object"
           ? safePayload.verdict_data
           : {}),
+        tenantId,
         verdict,
         action: decision === "DENY" ? "BLOCKED" : "ALLOWED",
         ms3vHash,
@@ -335,10 +364,16 @@ export class EvidenceVaultEngine {
 
         const runsKey = `runs_${tenantId}`;
         const existingKv = (await kv.get(runsKey, "json")) || [];
-        const updatedKv = [
-          fullRecord,
-          ...(Array.isArray(existingKv) ? existingKv : [])
-        ].slice(0, 100);
+        const scopedExisting = Array.isArray(existingKv)
+          ? existingKv.filter((item) => {
+              const itemTenant = normalizeTenantId(
+                item?.tenant || item?.tenant_id || "",
+                ""
+              );
+              return !itemTenant || itemTenant === tenantId;
+            })
+          : [];
+        const updatedKv = [fullRecord, ...scopedExisting].slice(0, 100);
         await kv.put(runsKey, canonicalizeRfc8785(updatedKv));
       } catch (err) {
         console.error("[Vault Engine] Error guardando en KV:", err.message);
@@ -357,6 +392,7 @@ export class EvidenceVaultEngine {
         trustAnchor: this.trustAnchor,
         status: "BATCH_PENDING_MERKLE"
       },
+      tenantId,
       expediente: resolvedExpediente,
       canonicalization: "RFC 8785 (JCS)",
       canonicalJcsSha256,
@@ -367,6 +403,7 @@ export class EvidenceVaultEngine {
 
     return {
       success: true,
+      tenantId,
       traceId,
       evidenceId,
       expedienteId: resolvedExpediente,
@@ -377,12 +414,14 @@ export class EvidenceVaultEngine {
     };
   }
 
-  async normalizeTraceItem(rawItem, fallbackTenant, d1HashMap = {}) {
+  async normalizeTraceItem(rawItem, expectedTenant, d1HashMap = {}) {
+    const cleanExpectedTenant = resolveStrictTenant(expectedTenant);
+
     let parsedPayload = {};
     if (rawItem?.payload_json && typeof rawItem.payload_json === "string") {
       try {
         parsedPayload = JSON.parse(rawItem.payload_json);
-      } catch (_e) {
+      } catch {
         parsedPayload = {};
       }
     } else if (rawItem?.payload_json && typeof rawItem.payload_json === "object") {
@@ -395,7 +434,18 @@ export class EvidenceVaultEngine {
     };
     delete base.payload_json;
 
-    const cleanFallback = normalizeTenantId(fallbackTenant);
+    const declaredTenant = normalizeTenantId(
+      base.tenant || base.tenant_id || parsedPayload.tenant || parsedPayload.tenant_id || "",
+      ""
+    );
+    if (declaredTenant && declaredTenant !== cleanExpectedTenant) {
+      const err = new Error(
+        `TENANT_MISMATCH: La traza pertenece a ${declaredTenant}, no a ${cleanExpectedTenant}.`
+      );
+      err.code = "TENANT_MISMATCH";
+      throw err;
+    }
+
     const traceId = base.trace_id || base.id || base.evidence_id || "";
     const d1Hash = traceId && d1HashMap[traceId] ? d1HashMap[traceId] : "";
     const resolvedExpediente =
@@ -422,9 +472,7 @@ export class EvidenceVaultEngine {
         canonicalizeRfc8785({
           trace_id: traceId,
           evidence_id: base.evidence_id || base.id || "",
-          tenant: normalizeTenantId(
-            base.tenant || base.tenant_id || cleanFallback
-          ),
+          tenant: cleanExpectedTenant,
           user: base.user || "anonymous",
           decision: base.decision || "ALLOW",
           verdict: base.verdict || "PERMITIDO",
@@ -436,10 +484,6 @@ export class EvidenceVaultEngine {
       );
     }
 
-    const resolvedTenant = normalizeTenantId(
-      base.tenant || base.tenant_id || cleanFallback
-    );
-
     return {
       ...base,
       expediente: resolvedExpediente,
@@ -447,8 +491,8 @@ export class EvidenceVaultEngine {
       id: base.id || base.evidence_id || traceId,
       evidence_id: base.evidence_id || base.id || traceId,
       trace_id: traceId,
-      tenant: resolvedTenant,
-      tenant_id: resolvedTenant,
+      tenant: cleanExpectedTenant,
+      tenant_id: cleanExpectedTenant,
       timestamp: base.timestamp || base.created_at || "",
       merkleRoot: integrityHash,
       ms3v_hash: integrityHash,
@@ -459,7 +503,7 @@ export class EvidenceVaultEngine {
   }
 
   async getTenantTraces(tenantId, limit = 50) {
-    const cleanTenant = normalizeTenantId(tenantId);
+    const cleanTenant = resolveStrictTenant(tenantId);
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 500);
     const d1HashMap = {};
 
@@ -481,7 +525,7 @@ export class EvidenceVaultEngine {
               }
             }
           }
-        } catch (_hErr) {}
+        } catch {}
 
         const { results } = await this.env.DB.prepare(`
           SELECT * FROM runs WHERE tenant = ? ORDER BY id DESC LIMIT ?
@@ -507,8 +551,17 @@ export class EvidenceVaultEngine {
       try {
         const kvData = await kv.get(`runs_${cleanTenant}`, "json");
         if (Array.isArray(kvData)) {
+          const matchingItems = kvData.filter((item) => {
+            if (!item || typeof item !== "object") return false;
+            const itemTenant = normalizeTenantId(
+              item.tenant || item.tenant_id || "",
+              ""
+            );
+            return !itemTenant || itemTenant === cleanTenant;
+          });
+
           return await Promise.all(
-            kvData
+            matchingItems
               .slice(0, safeLimit)
               .map((item) =>
                 this.normalizeTraceItem(item, cleanTenant, d1HashMap)

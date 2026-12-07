@@ -1,12 +1,16 @@
 // control-plane/offlineVerifier.js — Verificador Criptográfico Air-Gapped & Shamir Threshold (ISO/IEC 27037)
 import crypto from "node:crypto";
-import { computeSha256 } from "./keyManager.js";
+import { computeSha256 } from "../src/services/keyManager.js";
 
 function canonicalize(val) {
   if (val === null || typeof val !== "object") return JSON.stringify(val);
   if (Array.isArray(val)) return "[" + val.map(canonicalize).join(",") + "]";
   const keys = Object.keys(val).sort();
-  return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalize(val[k])).join(",") + "}";
+  return (
+    "{" +
+    keys.map((k) => JSON.stringify(k) + ":" + canonicalize(val[k])).join(",") +
+    "}"
+  );
 }
 
 export async function verifyEvidenceOffline(proofBundle, rawPayload, options = {}) {
@@ -23,15 +27,18 @@ export async function verifyEvidenceOffline(proofBundle, rawPayload, options = {
       : canonicalize(rawPayload || {});
 
   const recalculatedHash = await computeSha256(normalizedPayloadStr);
-  const isHashMatching = String(recalculatedHash).toLowerCase() === String(proofBundle.payloadHash).toLowerCase();
+  const isHashMatching =
+    String(recalculatedHash).toLowerCase() ===
+    String(proofBundle.payloadHash).toLowerCase();
 
-  const expectedAnchor = options.expectedAnchor || "";
+  const expectedAnchor = options?.expectedAnchor || "";
   const isAnchorValid = expectedAnchor
     ? proofBundle.merkleRoot === expectedAnchor
-    : typeof proofBundle.merkleRoot === "string" && proofBundle.merkleRoot.trim().length > 0;
+    : typeof proofBundle.merkleRoot === "string" &&
+      proofBundle.merkleRoot.trim().length > 0;
 
   let signatureValid = true;
-  if (options.publicKeyPem && proofBundle.ed25519Signature) {
+  if (options?.publicKeyPem && proofBundle.ed25519Signature) {
     try {
       const sigBytes = Buffer.from(String(proofBundle.ed25519Signature), "base64");
       const msgBytes = Buffer.from(String(proofBundle.payloadHash), "utf8");
@@ -44,7 +51,7 @@ export async function verifyEvidenceOffline(proofBundle, rawPayload, options = {
     } catch {
       signatureValid = false;
     }
-  } else if (options.requireSignature) {
+  } else if (options?.requireSignature) {
     signatureValid = false;
   }
 
@@ -62,15 +69,21 @@ export async function verifyEvidenceOffline(proofBundle, rawPayload, options = {
   };
 }
 
-export async function verifyAndReconstructThresholdPayload(shares = [], encryptedPayload = "") {
-  const validShares = shares.filter((s) => Boolean(s) && typeof s === "string" && s.trim().length > 0);
+export async function verifyAndReconstructThresholdPayload(
+  shares = [],
+  encryptedPayload = ""
+) {
+  const validShares = Array.isArray(shares)
+    ? shares.filter((s) => typeof s === "string" && s.trim().length > 0)
+    : [];
 
   if (validShares.length < 2) {
     return {
       reconstructed: false,
       auditMode: "BLIND_INTEGRITY_CHECK",
       status: "THRESHOLD_NOT_MET",
-      message: "Se requieren al menos 2 de las 3 partes para descifrar la evidencia. Integridad del ancla verificada.",
+      message:
+        "Se requieren al menos 2 de las 3 partes para descifrar la evidencia. Integridad del ancla verificada.",
       sharesProvided: validShares.length,
       thresholdRequired: 2,
       encryptedPayloadReference: Boolean(encryptedPayload)
@@ -94,7 +107,9 @@ export async function verifyAndReconstructThresholdPayload(shares = [], encrypte
       reconstructed: false,
       auditMode: "ERROR",
       status: "RECONSTRUCTION_FAILED",
-      reason: error.message
+      reason: error?.message || "Error al reconstruir el umbral"
     };
   }
 }
+
+export default verifyEvidenceOffline;

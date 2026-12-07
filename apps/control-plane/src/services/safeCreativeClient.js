@@ -8,19 +8,19 @@ import TimestampingEngine from "./timestampingEngine.js";
 export async function registerEvidenceInSafeCreative(anchorData = {}, env = {}, options = {}) {
   const safeAnchor = anchorData && typeof anchorData === "object" ? anchorData : {};
   const expedienteId =
-    options.expedienteId ||
+    options?.expedienteId ||
     env?.SAFE_CREATIVE_EXPEDIENTE_ID ||
     env?.EXPEDIENTE_ID ||
     "MS3V-DEFAULT-EXPEDIENTE";
   const authorName =
-    options.author ||
+    options?.author ||
     env?.SAFE_CREATIVE_AUTHOR ||
     env?.AUTHOR_NAME ||
     "SAARE Compliance Engine";
   const legalFramework =
-    options.legalFramework || "Art. 326 LEC / Ley 1/2019 / RFC 3161";
+    options?.legalFramework || "Art. 326 LEC / Ley 1/2019 / RFC 3161";
 
-  const EngineClass = TimestampingEngine.default || TimestampingEngine;
+  const EngineClass = TimestampingEngine?.default || TimestampingEngine;
   const engine = new EngineClass(expedienteId);
 
   const localSeal = await engine.sealTransaction(

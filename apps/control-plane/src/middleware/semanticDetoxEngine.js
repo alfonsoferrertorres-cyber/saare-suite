@@ -24,13 +24,15 @@ export function canonicalizeRfc8785(val) {
   );
 }
 
-function cloneRegexWithFlags(regex, extraFlags = "") {
-  const baseFlags = regex.flags || "";
-  const merged = Array.from(new Set(`${baseFlags}${extraFlags}`.split("")))
+function buildSafeGlobalRegex(regexOrPattern, extraFlags = "") {
+  const baseFlags =
+    regexOrPattern instanceof RegExp ? regexOrPattern.flags || "" : "i";
+  const source =
+    regexOrPattern instanceof RegExp ? regexOrPattern.source : String(regexOrPattern || "");
+  const merged = Array.from(new Set(`${baseFlags}${extraFlags}g`.split("")))
     .filter((f) => "gimsuy".includes(f))
     .join("");
-  const flags = merged.includes("g") ? merged : `${merged}g`;
-  return new RegExp(regex.source, flags);
+  return new RegExp(source, merged);
 }
 
 export function evaluateMahalanobisL7(
@@ -281,13 +283,25 @@ export class SemanticDetoxEngine {
     }
   }
 
-  stripInjectionWrappers(text, customRules = []) {
+  stripInjectionWrappers(text, customRules = [], rulesEnabled = true) {
     let sanitized = text;
     let jailbreakDetected = false;
     let highRiskDetected = false;
     let piiDetected = false;
     const rulesTriggered = [];
     const findings = [];
+
+    if (!rulesEnabled) {
+      return {
+        sanitized,
+        threatDetected: false,
+        jailbreakDetected: false,
+        highRiskDetected: false,
+        piiDetected: false,
+        rulesTriggered,
+        findings
+      };
+    }
 
     const addRule = (ruleName, findingObj) => {
       if (!rulesTriggered.includes(ruleName)) {
@@ -298,10 +312,10 @@ export class SemanticDetoxEngine {
 
     const applyPatternList = (list, onMatch) => {
       for (const item of list) {
-        const rx = cloneRegexWithFlags(item.regex, "g");
+        const rx = buildSafeGlobalRegex(item.regex);
         if (rx.test(sanitized)) {
-          const freshReplaceRx = cloneRegexWithFlags(item.regex, "g");
-          sanitized = sanitized.replace(freshReplaceRx, onMatch(item));
+          const replaceRx = buildSafeGlobalRegex(item.regex);
+          sanitized = sanitized.replace(replaceRx, onMatch(item));
         }
       }
     };
@@ -345,7 +359,7 @@ export class SemanticDetoxEngine {
         if (rule && rule.enabled === false) continue;
         const compiled = this.compileCustomRuleRegex(rule?.pattern);
         if (!compiled) continue;
-        const rx = cloneRegexWithFlags(compiled, "g");
+        const rx = buildSafeGlobalRegex(compiled);
         if (rx.test(sanitized)) {
           const meta = `${rule?.name || ""} ${rule?.id || ""}`.toUpperCase();
           const actionUpper = String(rule?.action || "").toUpperCase();
@@ -367,7 +381,7 @@ export class SemanticDetoxEngine {
           const ruleCode = `TENANT_DLP_${String(rule?.name || rule?.id || "CUSTOM")
             .toUpperCase()
             .replace(/[^A-Z0-9]+/g, "_")}`;
-          const replaceRx = cloneRegexWithFlags(compiled, "g");
+          const replaceRx = buildSafeGlobalRegex(compiled);
           sanitized = sanitized.replace(replaceRx, `[REDACTED_TENANT_POLICY:${rule?.name || "CUSTOM"}]`);
           addRule(ruleCode, {
             rule: ruleCode,
@@ -393,6 +407,7 @@ export class SemanticDetoxEngine {
 
   detoxify(rawInput, customRules = [], options = {}) {
     const wrapUntrusted = options?.wrapUntrusted !== false;
+    const rulesEnabled = options?.rulesEnabled !== false;
     const hasMediaAttachment = Boolean(options?.hasMediaAttachment);
     const expedienteId = options?.expedienteId || options?.EXPEDIENTE_ID || this.expediente;
     const normalized = this.normalizeText(rawInput);
@@ -404,7 +419,7 @@ export class SemanticDetoxEngine {
       piiDetected,
       rulesTriggered,
       findings
-    } = this.stripInjectionWrappers(normalized, customRules);
+    } = this.stripInjectionWrappers(normalized, customRules, rulesEnabled);
 
     const mahalanobis = evaluateMahalanobisL7(
       normalized,

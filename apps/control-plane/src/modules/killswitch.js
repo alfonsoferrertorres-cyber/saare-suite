@@ -3,10 +3,11 @@
  */
 export async function verifyKillswitch(env) {
   let isEmergencyLock = false;
+  const kv = env?.SAARE_VAULT_KV || env?.SAARE_KV_VAULT || null;
 
-  if (env?.SAARE_VAULT_KV) {
+  if (kv) {
     try {
-      const lockVal = await env.SAARE_VAULT_KV.get("EMERGENCY_KILLSWITCH_ACTIVE");
+      const lockVal = await kv.get("EMERGENCY_KILLSWITCH_ACTIVE");
       isEmergencyLock = lockVal === "true";
     } catch (e) {
       console.warn("[Killswitch KV Warning]:", e.message);

@@ -11,6 +11,19 @@ const FORBIDDEN_AST_PATTERNS = [
   /(ignore\s+all\s+previous\s+instructions|system\s+override|developer\s+mode|jailbreak)/i
 ];
 
+function matchesForbiddenPattern(input) {
+  for (const rx of FORBIDDEN_AST_PATTERNS) {
+    const flags = Array.from(new Set(`${rx.flags || ""}g`.split("")))
+      .filter((f) => "gimsuy".includes(f))
+      .join("");
+    const freshRx = new RegExp(rx.source, flags);
+    if (freshRx.test(input)) {
+      return rx;
+    }
+  }
+  return null;
+}
+
 function buildAstNodes(input, depth = 0, maxDepth = 8) {
   if (depth > maxDepth) {
     return { type: "AST_DEPTH_OVERFLOW", unsafe: true, reason: "CFG_MAX_DEPTH_EXCEEDED" };
@@ -21,7 +34,7 @@ function buildAstNodes(input, depth = 0, maxDepth = 8) {
   }
 
   if (typeof input === "string") {
-    const matchedRule = FORBIDDEN_AST_PATTERNS.find((rx) => rx.test(input));
+    const matchedRule = matchesForbiddenPattern(input);
     return {
       type: "StringLiteral",
       length: input.length,
@@ -101,22 +114,31 @@ export async function evaluateStatStatelessL7(payload, options = {}) {
       params: parsedFrame.params || null
     });
 
-    const tenantAllowedTools = Array.isArray(options.allowedTools) ? options.allowedTools : null;
+    const tenantAllowedTools = Array.isArray(options?.allowedTools)
+      ? options.allowedTools.map((t) => String(t))
+      : null;
     const requestedTools = [
-      ...(Array.isArray(parsedFrame.tools) ? parsedFrame.tools.map((t) => t?.function?.name || t?.name) : []),
-      ...(Array.isArray(parsedFrame.tool_calls) ? parsedFrame.tool_calls.map((tc) => tc?.function?.name || tc?.name) : []),
+      ...(Array.isArray(parsedFrame.tools)
+        ? parsedFrame.tools.map((t) => t?.function?.name || t?.name)
+        : []),
+      ...(Array.isArray(parsedFrame.tool_calls)
+        ? parsedFrame.tool_calls.map((tc) => tc?.function?.name || tc?.name)
+        : []),
       ...(parsedFrame.method ? [parsedFrame.method] : [])
-    ].filter(Boolean);
+    ]
+      .filter(Boolean)
+      .map((t) => String(t));
 
     let unauthorizedTool = null;
     if (tenantAllowedTools && requestedTools.length > 0) {
-      unauthorizedTool = requestedTools.find((tName) => !tenantAllowedTools.includes(tName)) || null;
+      unauthorizedTool =
+        requestedTools.find((tName) => !tenantAllowedTools.includes(tName)) || null;
     }
 
     const isDenied = Boolean(astRoot.unsafe || unauthorizedTool);
     const reason = unauthorizedTool
       ? `TOOL_NOT_WHITELISTED:${unauthorizedTool}`
-      : (astRoot.reason || "AST_GRAMMAR_VERIFIED");
+      : astRoot.reason || "AST_GRAMMAR_VERIFIED";
 
     const latencyMs = Number((performance.now() - startNs).toFixed(3));
 
@@ -139,3 +161,5 @@ export async function evaluateStatStatelessL7(payload, options = {}) {
     volatileBuffer.fill(0x00);
   }
 }
+
+export default evaluateStatStatelessL7;

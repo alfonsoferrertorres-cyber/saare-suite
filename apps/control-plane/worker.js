@@ -1,3 +1,4 @@
+
 import { handleCors } from "./src/middleware/corsHandler.js";
 import { verifyKillswitch } from "./src/modules/killswitch.js";
 import { AuthMiddleware } from "./src/middleware/authMiddleware.js";
@@ -18,6 +19,7 @@ import { TelemetryServer } from "./src/services/telemetryServer.js";
 import { DeploymentManager } from "./src/engines/stateMachine.js";
 import { runChatGovernancePipeline } from "./src/pipeline/chatGovernance.js";
 import { DistributedRateLimiter } from "./src/middleware/rateLimiter.js";
+
 const rateLimiter = new DistributedRateLimiter(60000, 100);
 
 const EMPIRICAL_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
@@ -28,6 +30,37 @@ const GENESIS_TRACE_HASH = "0000000000000000000000000000000000000000000000000000
 const ADMIN_WRITE_ROLES = new Set(["CISO_ADMIN", "SUPER_ADMIN", "ADMIN", "OWNER"]);
 const ALLOWED_RULE_ACTIONS = new Set(["BLOCK", "ALLOW", "SANITIZE", "QUARANTINE", "AUDIT"]);
 const ScenarioRegistry = [];
+
+const AGE_TIERS = Object.freeze([
+  "AGE_3_PLUS",
+  "AGE_6_PLUS",
+  "AGE_10_PLUS",
+  "AGE_13_PLUS",
+  "AGE_16_PLUS",
+  "AGE_18_PLUS"
+]);
+
+const DEFAULT_PARENTAL_POLICY = Object.freeze({
+  ageTier: "AGE_13_PLUS",
+  parentalLockPinHash: null,
+  remoteControlEnabled: true,
+  apps: {
+    tiktok: { enabled: true, mode: "BLOCK", ageMin: 16 },
+    ai_chat_llms: { enabled: false, mode: "BLOCK", ageMin: 18 },
+    ai_image_video_gen: { enabled: false, mode: "BLOCK", ageMin: 18 },
+    social_feeds: { enabled: true, mode: "SANITIZE", ageMin: 13 },
+    messaging_bots: { enabled: true, mode: "AUDIT", ageMin: 10 }
+  },
+  customPhrases: [],
+  syntheticMediaGuard: {
+    enabled: true,
+    blockNonConsensualDeepfake: true,
+    blockCsamSynthetic: true,
+    blockVoiceFaceCloning: true,
+    c2paMode: "FLAG_SYNTHETIC"
+  },
+  zeroDiskRamOnly: true
+});
 
 let d1SchemaReady = false;
 let d1InitPromise = null;
@@ -102,7 +135,7 @@ const SAARE_V8_SGP1_RULES = Object.freeze({
     "Directiva (UE) 2016/943",
     "Ley 1/2019 de Secretos Empresariales (Art. 1.1.c)",
     "RGPD (Arts. 5, 9 y 25)",
-    "EU AI Act (Arts. 12, 15 y 27)",
+    "EU AI Act (Arts. 5, 12, 15, 27 y 50.2 / Reg. UE 2026/1744)",
     "Arts. 281 y 326 LEC"
   ],
   planes: {
@@ -276,6 +309,95 @@ function tenantConflictResponse(corsHeaders, headerTenant, bodyTenant, message =
   });
 }
 
+function sanitizeParentalPolicy(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const ageTier = AGE_TIERS.includes(String(src.ageTier || "").toUpperCase())
+    ? String(src.ageTier).toUpperCase()
+    : DEFAULT_PARENTAL_POLICY.ageTier;
+
+  const incomingApps = src.apps && typeof src.apps === "object" ? src.apps : {};
+  const apps = {};
+  for (const [appKey, defCfg] of Object.entries(DEFAULT_PARENTAL_POLICY.apps)) {
+    const uCfg = incomingApps[appKey] && typeof incomingApps[appKey] === "object" ? incomingApps[appKey] : {};
+    const action = normalizeRuleAction(uCfg.mode) || defCfg.mode;
+    apps[appKey] = {
+      enabled: typeof uCfg.enabled === "boolean" ? uCfg.enabled : defCfg.enabled,
+      mode: action === "ALLOW" || action === "BLOCK" || action === "SANITIZE" || action === "AUDIT" ? action : defCfg.mode,
+      ageMin: Number.isFinite(Number(uCfg.ageMin)) ? Math.max(0, Math.min(18, Number(uCfg.ageMin))) : defCfg.ageMin
+    };
+  }
+
+  const rawPhrases = Array.isArray(src.customPhrases) ? src.customPhrases : [];
+  const customPhrases = rawPhrases.slice(0, 200).map((item, idx) => {
+    const phrase = String(item?.pattern ?? item?.phrase ?? "").trim().slice(0, 240);
+    if (!phrase) return null;
+    const act = normalizeRuleAction(item?.action);
+    return {
+      id: String(item?.id || `phr_${idx + 1}`).slice(0, 48),
+      pattern: phrase,
+      isRegex: Boolean(item?.isRegex),
+      caseSensitive: Boolean(item?.caseSensitive),
+      action: act === "SANITIZE" ? "SANITIZE" : "BLOCK",
+      note: String(item?.note || "").slice(0, 120)
+    };
+  }).filter(Boolean);
+
+  const syn = src.syntheticMediaGuard && typeof src.syntheticMediaGuard === "object" ? src.syntheticMediaGuard : {};
+  const c2paRaw = String(syn.c2paMode || DEFAULT_PARENTAL_POLICY.syntheticMediaGuard.c2paMode).toUpperCase();
+  const c2paMode = ["ALLOW", "FLAG_SYNTHETIC", "BLOCK"].includes(c2paRaw) ? c2paRaw : "FLAG_SYNTHETIC";
+
+  return {
+    ageTier,
+    parentalLockPinHash: src.parentalLockPinHash ? String(src.parentalLockPinHash).slice(0, 128) : null,
+    remoteControlEnabled: typeof src.remoteControlEnabled === "boolean" ? src.remoteControlEnabled : true,
+    apps,
+    customPhrases,
+    syntheticMediaGuard: {
+      enabled: typeof syn.enabled === "boolean" ? syn.enabled : true,
+      blockNonConsensualDeepfake: typeof syn.blockNonConsensualDeepfake === "boolean" ? syn.blockNonConsensualDeepfake : true,
+      blockCsamSynthetic: typeof syn.blockCsamSynthetic === "boolean" ? syn.blockCsamSynthetic : true,
+      blockVoiceFaceCloning: typeof syn.blockVoiceFaceCloning === "boolean" ? syn.blockVoiceFaceCloning : true,
+      c2paMode
+    },
+    zeroDiskRamOnly: true
+  };
+}
+
+function getParentalKvKey(tenantId, childProfile = "DEFAULT_CHILD") {
+  const cleanChild = String(childProfile || "DEFAULT_CHILD")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "_")
+    .slice(0, 48) || "DEFAULT_CHILD";
+  return `parental_policy:${normalizeTenantCode(tenantId)}:${cleanChild}`;
+}
+
+async function loadParentalPolicy(env, tenantId, childProfile = "DEFAULT_CHILD") {
+  const kv = getKvBinding(env);
+  const key = getParentalKvKey(tenantId, childProfile);
+  if (kv) {
+    try {
+      const raw = await kv.get(key);
+      if (raw) return sanitizeParentalPolicy(JSON.parse(raw));
+    } catch (e) {
+      console.error("[loadParentalPolicy] Error leyendo KV:", e?.message || e);
+    }
+  }
+  return sanitizeParentalPolicy(DEFAULT_PARENTAL_POLICY);
+}
+
+async function saveParentalPolicy(env, tenantId, childProfile, policyObj) {
+  const cleanPolicy = sanitizeParentalPolicy(policyObj);
+  const canonical = canonicalizeRfc8785(cleanPolicy);
+  const policySha256 = await computeSha256(canonical);
+  const kv = getKvBinding(env);
+  const key = getParentalKvKey(tenantId, childProfile);
+  if (kv) {
+    await kv.put(key, canonical);
+    await kv.put(`${key}:hash`, policySha256);
+  }
+  return { policy: cleanPolicy, policySha256, updatedAt: new Date().toISOString() };
+}
 
 function resolveClientProfileContext(request, payloadBody = {}, identity = null, cfIdentity = null) {
   const body = payloadBody && typeof payloadBody === "object" ? payloadBody : {};
@@ -1542,6 +1664,8 @@ export default {
           status: "ONLINE",
           defaultTenant: configuredDefaultTenant || null,
           multiProfileInterception: true,
+          parentalRemoteControl: true,
+          syntheticMediaGuard: true,
           resilience: "MAX_AVAILABILITY_FAIL_SAFE",
           billingMode: "MULTI_TENANT_SUBSCRIPTION_SAAS",
           sandboxMode: "SANDBOX_FREE_2_SEATS_PERPETUAL",
@@ -1644,6 +1768,187 @@ export default {
             PLAN_IDS.PROFESSIONAL_649
           );
       const scopedTenantId = tenantId;
+
+      if ((path === "/api/v1/monorepo/manifest" || path === "/v1/monorepo/manifest" || path === "/monorepo/manifest") && method === "GET") {
+        const apiOrigin = urlObj.origin;
+        return jsonResponse({
+          status: "UNIFIED_READY",
+          specCanonical: SAARE_V8_SGP1_RULES.specCanonical,
+          expediente: env?.EXPEDIENTE_ID || EMPIRICAL_EXPEDIENTE_REF,
+          memoryPolicy: SAARE_V8_SGP1_RULES.memoryPolicy,
+          components: {
+            controlPlaneWorker: `${apiOrigin}`,
+            governanceChatEndpoint: `${apiOrigin}/v1/chat/completions`,
+            parentalPolicyEndpoint: `${apiOrigin}/api/v1/parental/policy`,
+            parentalEvaluateEndpoint: `${apiOrigin}/api/v1/parental/evaluate`,
+            ingestTraceEndpoint: `${apiOrigin}/api/v1/ingest-trace`,
+            gpoPolicyEndpoint: `${apiOrigin}/api/v1/deploy/gpo-policy`,
+            agentBootstrapEndpoint: `${apiOrigin}/api/v1/agent/bootstrap`,
+            forensicsSealEndpoint: `${apiOrigin}/api/v1/forensics/batch/seal`
+          },
+          supportedAgeTiers: AGE_TIERS,
+          regulatoryAlignment: [
+            "EU_AI_ACT_ART_5_PROHIBITED_PRACTICES",
+            "REG_EU_2026_1744_DEC_2026",
+            "EU_AI_ACT_ART_50_2_SYNTHETIC_MARKING",
+            "RGPD_MINIMIZATION_ZERO_DISK"
+          ],
+          timestamp: new Date().toISOString()
+        }, 200, corsHeaders, { "Cache-Control": "no-store" });
+      }
+
+      if ((path === "/api/v1/parental/policy" || path === "/v1/parental/policy" || path === "/parental/policy") && method === "GET") {
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        const childProfile = urlObj.searchParams.get("childProfile") || urlObj.searchParams.get("profile") || "DEFAULT_CHILD";
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        const targetTenant = targetRes.tenantId;
+        if (!targetTenant) return tenantRequiredResponse(corsHeaders);
+
+        const policy = await loadParentalPolicy(env, targetTenant, childProfile);
+        const policySha256 = await computeSha256(canonicalizeRfc8785(policy));
+        return jsonResponse({
+          status: "SUCCESS",
+          tenantId: targetTenant,
+          childProfile,
+          policy,
+          policySha256,
+          zeroDiskRamOnly: true
+        }, 200, corsHeaders, { "Cache-Control": "no-store" });
+      }
+
+      if ((path === "/api/v1/parental/policy" || path === "/v1/parental/policy" || path === "/parental/policy") && (method === "PUT" || method === "POST")) {
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
+        const body = await request.json().catch(() => ({}));
+        const childProfile = body.childProfile || body.profile || urlObj.searchParams.get("childProfile") || "DEFAULT_CHILD";
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: body.tenantId || body.tenant || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        const targetTenant = targetRes.tenantId;
+        if (!targetTenant) return tenantRequiredResponse(corsHeaders);
+
+        const current = await loadParentalPolicy(env, targetTenant, childProfile);
+        const merged = {
+          ...current,
+          ...(body.policy && typeof body.policy === "object" ? body.policy : body),
+          apps: {
+            ...current.apps,
+            ...(body.policy?.apps || body.apps || {})
+          },
+          customPhrases: Array.isArray(body.policy?.customPhrases)
+            ? body.policy.customPhrases
+            : (Array.isArray(body.customPhrases) ? body.customPhrases : current.customPhrases),
+          syntheticMediaGuard: {
+            ...current.syntheticMediaGuard,
+            ...(body.policy?.syntheticMediaGuard || body.syntheticMediaGuard || {})
+          }
+        };
+
+        const saved = await saveParentalPolicy(env, targetTenant, childProfile, merged);
+        return jsonResponse({
+          success: true,
+          status: "UPDATED",
+          tenantId: targetTenant,
+          childProfile,
+          ...saved
+        }, 200, corsHeaders);
+      }
+
+      if ((path === "/api/v1/parental/evaluate" || path === "/v1/parental/evaluate" || path === "/parental/evaluate") && method === "POST") {
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        const body = await request.json().catch(() => ({}));
+        const childProfile = body.childProfile || body.profile || "DEFAULT_CHILD";
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: body.tenantId || body.tenant || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        const targetTenant = targetRes.tenantId;
+        if (!targetTenant) return tenantRequiredResponse(corsHeaders);
+
+        const policy = await loadParentalPolicy(env, targetTenant, childProfile);
+        const policySha256 = await computeSha256(canonicalizeRfc8785(policy));
+        const appId = String(body.appId || body.app || "ai_chat_llms").trim().toLowerCase();
+        const rawText = String(body.text || body.prompt || "");
+        const c2paStatus = String(body.c2paStatus || "NOT_APPLICABLE").toUpperCase();
+
+        const appRule = policy.apps?.[appId];
+        if (appRule && appRule.enabled === false) {
+          return jsonResponse({
+            decision: "DENY",
+            verdict: "RECHAZADO",
+            reason: "APP_DISABLED_BY_PARENT",
+            appId,
+            childProfile,
+            policySha256
+          }, 200, corsHeaders);
+        }
+
+        if (policy.syntheticMediaGuard?.enabled && c2paStatus === "TAMPERED" && policy.syntheticMediaGuard?.c2paMode === "BLOCK") {
+          return jsonResponse({
+            decision: "DENY",
+            verdict: "RECHAZADO",
+            reason: "SYNTHETIC_MEDIA_TAMPERED_C2PA",
+            childProfile,
+            policySha256
+          }, 200, corsHeaders);
+        }
+
+        let sanitizedText = rawText;
+        let matchedRule = null;
+        for (const rule of policy.customPhrases || []) {
+          try {
+            const flags = rule.caseSensitive ? "g" : "gi";
+            const rx = rule.isRegex
+              ? new RegExp(rule.pattern, flags)
+              : new RegExp(rule.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
+            if (rx.test(sanitizedText)) {
+              matchedRule = rule;
+              if (rule.action === "BLOCK") {
+                return jsonResponse({
+                  decision: "DENY",
+                  verdict: "RECHAZADO",
+                  reason: "CUSTOM_PHRASE_BLOCKED",
+                  ruleId: rule.id,
+                  childProfile,
+                  policySha256
+                }, 200, corsHeaders);
+              }
+              sanitizedText = sanitizedText.replace(rx, "[BLOQUEADO_SAARE]");
+            }
+          } catch {
+            // Expresión regular inválida ignorada de forma segura
+          }
+        }
+
+        return jsonResponse({
+          decision: matchedRule ? "SANITIZE" : "ALLOW",
+          verdict: matchedRule ? "SANEADO" : "PERMITIDO",
+          matchedRuleId: matchedRule?.id || null,
+          sanitizedText,
+          zeroDiskRamOnly: true,
+          childProfile,
+          policySha256
+        }, 200, corsHeaders);
+      }
 
       if ((path === "/api/v1/specs/v4-execution" || path === "/v1/specs/v4-execution" || path === "/specs/v4-execution") && method === "GET") {
         return jsonResponse({
@@ -2402,6 +2707,8 @@ export default {
           `# S.A.A.R.E. Native Edge Agent L7 - Configuracion Multitenant & Multi-Profile (${SAARE_V8_SGP1_RULES.specCanonical})`,
           `SAARE_CONTROL_PLANE_URL=${apiOrigin}/api/v1/ingest-trace`,
           `SAARE_GATEWAY_URL=${apiOrigin}/v1/chat/completions`,
+          `SAARE_PARENTAL_POLICY_URL=${apiOrigin}/api/v1/parental/policy`,
+          `SAARE_PARENTAL_EVALUATE_URL=${apiOrigin}/api/v1/parental/evaluate`,
           `SAARE_TENANT_ID=${targetTenant}`,
           `SAARE_LICENSE_KEY=${licenseKey}`,
           "SAARE_MULTI_BROWSER_PROFILE=true",

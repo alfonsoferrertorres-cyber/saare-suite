@@ -1,398 +1,269 @@
-// saare-console/src/features/governance/GovernanceView.jsx
-import React, { useMemo, useState } from 'react';
-import {
-  GRC_MASTER_MATRIX,
-  evaluateControlReadiness
-} from '../../config/grcMasterMatrix';
-import StatusPill from '../../components/StatusPill';
-import { UI_THEME } from '../../config/uiTheme';
+import React, { useState, useMemo } from 'react';
+import { GRC_MASTER_MATRIX, evaluateControlReadiness } from '../../config/grcMasterMatrix';
+import { StatusPill, ProgressBar } from '../../components/SharedUI';
+import ParentalGovernanceTab from './ParentalGovernanceTab';
 
-const ENFORCEMENT_BADGE = {
-  EX_ANTE_POLICY: { label: 'EX-ANTE POLICY', tone: 'blue' },
-  DENY_EX_ANTE: { label: 'DENY EX-ANTE', tone: 'red' },
-  FAIL_CLOSED: { label: 'FAIL-CLOSED', tone: 'amber' },
-  AUDIT_LOG: { label: 'AUDIT LOG', tone: 'teal' },
-  CRYPTO_SEAL: { label: 'CRYPTO SEAL', tone: 'green' }
-};
-
-function resolveMerkleBatchInfo(batch) {
-  if (!batch || typeof batch !== 'object') {
-    return { batchId: '', merkleRoot: '', timestampTsa: null };
-  }
-  const batchId = String(batch.batchId || batch.batch_id || batch.id || '').trim();
-  const merkleRoot = String(
-    batch.merkleRoot || batch.merkle_root || batch.rootHash || batch.root || ''
-  ).trim();
-  const timestampTsa =
-    batch.timestampTsa || batch.timestamp_tsa || batch.timestampSeal || batch.tsa || null;
-
-  return { batchId, merkleRoot, timestampTsa };
+function normalizeTenantCode(raw) {
+  return String(raw || 'DEFAULT')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_');
 }
 
-export function GrcMasterMatrixSection({
-  tenantId = '',
-  merkleBatch = null,
-  complianceFlags = {},
-  isSealingMerkle = false,
-  onSealMerkleBatch,
-  onExportGrantDossier
+export default function GovernanceView({
+  tenantId,
+  policies = [],
+  activeRules = [],
+  auditStats = {},
+  onTogglePolicy,
+  onOpenRuleModal,
 }) {
-  const [selectedFramework, setSelectedFramework] = useState('ALL');
-  const [exportFeedback, setExportFeedback] = useState({ text: '', type: 'info' });
+  const [activeSubTab, setActiveSubTab] = useState('FRAMEWORKS');
+  const [selectedFrameworkId, setSelectedFrameworkId] = useState('ALL');
 
-  const resolvedBatch = useMemo(() => resolveMerkleBatchInfo(merkleBatch), [merkleBatch]);
-  const hasMerkleSeal = Boolean(resolvedBatch.batchId && resolvedBatch.merkleRoot);
-  const requiresMerkle = Boolean(
-    GRC_MASTER_MATRIX?.consultantWorkflow?.merkleBatchRequiredForGrantExport
-  );
+  const normalizedTenantId = useMemo(() => normalizeTenantCode(tenantId), [tenantId]);
 
-  const evaluatedControls = useMemo(() => {
-    const controls = Array.isArray(GRC_MASTER_MATRIX?.controls) ? GRC_MASTER_MATRIX.controls : [];
-    return controls.map((control) => {
-      const status = evaluateControlReadiness(control, {
-        ...complianceFlags,
-        hasMerkleSeal
-      });
-      return { ...control, status };
-    });
-  }, [complianceFlags, hasMerkleSeal]);
+  const frameworks = useMemo(() => {
+    return Array.isArray(GRC_MASTER_MATRIX?.legalGovernance?.frameworks)
+      ? GRC_MASTER_MATRIX.legalGovernance.frameworks
+      : [];
+  }, []);
 
-  const filteredControls = useMemo(() => {
-    if (selectedFramework === 'ALL') return evaluatedControls;
-    const keyMap = {
-      'ISO/IEC 42001': 'iso42001',
-      'EU AI Act': 'aiAct',
-      'RGPD / LOPDGDD': 'rgpd',
-      'CCN-STIC 863': 'ccnStic863',
-      'ISO/IEC 27037': 'iso27037',
-      DORA: 'dora'
-    };
-    const mappingKey = keyMap[selectedFramework];
-    if (!mappingKey) return evaluatedControls;
-    return evaluatedControls.filter(
-      (ctrl) => Array.isArray(ctrl.mappings?.[mappingKey]) && ctrl.mappings[mappingKey].length > 0
+  const controls = useMemo(() => {
+    const rawControls = Array.isArray(GRC_MASTER_MATRIX?.controls)
+      ? GRC_MASTER_MATRIX.controls
+      : [];
+    if (selectedFrameworkId === 'ALL') return rawControls;
+    return rawControls.filter(
+      (ctrl) =>
+        ctrl.frameworkId === selectedFrameworkId ||
+        (Array.isArray(ctrl.frameworks) && ctrl.frameworks.includes(selectedFrameworkId))
     );
-  }, [evaluatedControls, selectedFramework]);
+  }, [selectedFrameworkId]);
 
-  const handleSealClick = async () => {
-    if (typeof onSealMerkleBatch !== 'function' || isSealingMerkle) return;
-    setExportFeedback({ text: '', type: 'info' });
-    try {
-      await onSealMerkleBatch(tenantId || undefined);
-    } catch (err) {
-      setExportFeedback({
-        text: err?.message || 'No se pudo sellar el lote Merkle.',
-        type: 'error'
+  const readinessSummary = useMemo(() => {
+    if (typeof evaluateControlReadiness === 'function') {
+      return evaluateControlReadiness({
+        policies,
+        activeRules,
+        auditStats,
       });
     }
-  };
-
-  const handleGrantDossierExport = () => {
-    if (requiresMerkle && !hasMerkleSeal) {
-      setExportFeedback({
-        text: 'Bloqueado por política GRC: debes sellar un lote Merkle (SAARE-GRC-05) antes de exportar el dossier de subvención.',
-        type: 'error'
-      });
-      return;
-    }
-
-    const cleanTenant = String(tenantId || '').trim() || 'GLOBAL_ORG';
-    const payload = {
-      standard: GRC_MASTER_MATRIX.standard,
-      governanceVersion: GRC_MASTER_MATRIX.governanceVersion,
-      tenantId: cleanTenant,
-      exportedAt: new Date().toISOString(),
-      merkleBatch: {
-        batchId: resolvedBatch.batchId || null,
-        merkleRoot: resolvedBatch.merkleRoot || null,
-        timestampTsa: resolvedBatch.timestampTsa || null
-      },
-      frameworks: GRC_MASTER_MATRIX.legalGovernance?.frameworks || [],
-      controls: evaluatedControls.map((c) => ({
-        controlId: c.controlId,
-        domain: c.domain,
-        enforcementMode: c.enforcementMode,
-        status: c.status,
-        mappings: c.mappings,
-        requiredEvidence: c.requiredEvidence,
-        grantJustificationNote: c.grantJustificationNote
-      }))
+    const total = controls.length || 1;
+    const passed = controls.filter((c) => c.status === 'COMPLIANT').length;
+    return {
+      score: Math.round((passed / total) * 100),
+      passedCount: passed,
+      totalCount: total,
     };
-
-    if (typeof onExportGrantDossier === 'function') {
-      onExportGrantDossier(payload);
-    } else if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-      const blob = new Blob([JSON.stringify(payload, null, 2)], {
-        type: 'application/json;charset=utf-8'
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `dossier_grc_subvencion_${cleanTenant}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }
-
-    setExportFeedback({
-      text: hasMerkleSeal
-        ? `Dossier GRC exportado con sello Merkle [${resolvedBatch.batchId}].`
-        : 'Dossier GRC exportado (sin lote Merkle sellado).',
-      type: 'success'
-    });
-  };
-
-  const isExportBlocked = requiresMerkle && !hasMerkleSeal;
+  }, [controls, policies, activeRules, auditStats]);
 
   return (
-    <section
-      aria-label="Matriz Maestra GRC y Justificación de Subvenciones"
-      style={{
-        background: UI_THEME.cardBg,
-        border: `1px solid ${UI_THEME.border}`,
-        borderRadius: '12px',
-        padding: '18px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '14px'
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          gap: '12px',
-          flexWrap: 'wrap'
-        }}
-      >
+    <section className="space-y-6" aria-label="Gobernanza y Cumplimiento Normativo">
+      <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
-              {GRC_MASTER_MATRIX.standard} · v{GRC_MASTER_MATRIX.governanceVersion}
-            </h3>
-            <StatusPill
-              tone={hasMerkleSeal ? 'green' : 'amber'}
-              mono
-              size="xs"
-              style={{ fontWeight: '700' }}
-            >
-              {hasMerkleSeal
-                ? `LOTE MERKLE SELLADO: ${resolvedBatch.batchId}`
-                : 'LOTE MERKLE REQUERIDO PARA DOSSIER'}
-            </StatusPill>
-          </div>
-          <p style={{ margin: '4px 0 0', fontSize: '0.75rem', color: UI_THEME.textSecondary }}>
-            Trazabilidad normativa multi-marco, evidencias exigibles y notas justificativas para auditoría y ayudas.
+          <h2 className="text-xl font-bold tracking-tight text-white">
+            Gobernanza Determinista & Matriz GRC
+          </h2>
+          <p className="text-sm text-zinc-400">
+            Tenant activo: <span className="font-mono text-zinc-200">{normalizedTenantId}</span> Â·
+            AlineaciÃ³n EU AI Act, ISO/IEC 42001, ENS y DORA
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {!hasMerkleSeal && typeof onSealMerkleBatch === 'function' && (
-            <button
-              type="button"
-              disabled={isSealingMerkle}
-              onClick={handleSealClick}
-              style={{
-                padding: '7px 12px',
-                borderRadius: '8px',
-                background: UI_THEME.secondaryBtnBg,
-                color: isSealingMerkle ? UI_THEME.textMuted : UI_THEME.textPrimary,
-                border: `1px solid ${UI_THEME.borderStrong}`,
-                fontSize: '0.74rem',
-                fontWeight: '600',
-                cursor: isSealingMerkle ? 'wait' : 'pointer'
-              }}
-            >
-              {isSealingMerkle ? 'Sellando lote...' : 'Sellar lote Merkle ahora'}
-            </button>
-          )}
-
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Subsecciones de gobernanza">
           <button
             type="button"
-            onClick={handleGrantDossierExport}
-            disabled={isExportBlocked}
-            title={
-              isExportBlocked
-                ? 'Se requiere un lote Merkle sellado antes de exportar el dossier'
-                : 'Exportar dossier técnico con matriz GRC y lote Merkle'
-            }
-            style={{
-              padding: '7px 14px',
-              borderRadius: '8px',
-              background: isExportBlocked ? UI_THEME.mutedBarBg : UI_THEME.primaryBtnBg,
-              color: isExportBlocked ? UI_THEME.textMuted : UI_THEME.primaryBtnText,
-              border: '1px solid transparent',
-              fontSize: '0.74rem',
-              fontWeight: '600',
-              cursor: isExportBlocked ? 'not-allowed' : 'pointer'
-            }}
+            role="tab"
+            aria-selected={activeSubTab === 'FRAMEWORKS'}
+            onClick={() => setActiveSubTab('FRAMEWORKS')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              activeSubTab === 'FRAMEWORKS'
+                ? 'bg-red-600 text-white'
+                : 'border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+            }`}
           >
-            Exportar dossier de subvención
+            Marcos & Controles
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'POLICIES'}
+            onClick={() => setActiveSubTab('POLICIES')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              activeSubTab === 'POLICIES'
+                ? 'bg-red-600 text-white'
+                : 'border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+            }`}
+          >
+            PolÃ­ticas L7 ({policies.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'PARENTAL'}
+            onClick={() => setActiveSubTab('PARENTAL')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              activeSubTab === 'PARENTAL'
+                ? 'bg-red-600 text-white'
+                : 'border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+            }`}
+          >
+            Control Parental / Menores
           </button>
         </div>
       </div>
 
-      {exportFeedback.text && (
-        <div
-          role="status"
-          style={{
-            padding: '8px 12px',
-            borderRadius: '8px',
-            background:
-              exportFeedback.type === 'success' ? UI_THEME.greenBg : UI_THEME.amberBg,
-            border: `1px solid ${
-              exportFeedback.type === 'success' ? UI_THEME.greenBorder : UI_THEME.amberBorder
-            }`,
-            color: exportFeedback.type === 'success' ? UI_THEME.green : UI_THEME.amber,
-            fontSize: '0.74rem',
-            fontWeight: '600'
-          }}
-        >
-          {exportFeedback.text}
+      {activeSubTab === 'FRAMEWORKS' && (
+        <div className="space-y-6">
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
+              <div className="text-xs uppercase tracking-wider text-zinc-400">
+                Ãndice de PreparaciÃ³n GRC
+              </div>
+              <div className="mt-2 flex items-baseline justify-between">
+                <span className="text-2xl font-bold text-white">
+                  {readinessSummary?.score ?? 0}%
+                </span>
+                <StatusPill
+                  status={(readinessSummary?.score ?? 0) >= 80 ? 'COMPLIANT' : 'PARTIAL'}
+                />
+              </div>
+              <div className="mt-3">
+                <ProgressBar value={readinessSummary?.score ?? 0} />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
+              <div className="text-xs uppercase tracking-wider text-zinc-400">
+                Reglas Deterministas Activas
+              </div>
+              <div className="mt-2 text-2xl font-bold text-white">{activeRules.length}</div>
+              <p className="mt-1 text-xs text-zinc-400">
+                EjecuciÃ³n determinista en memoria RAM previa al prompt
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
+              <div className="text-xs uppercase tracking-wider text-zinc-400">
+                Marcos Normativos Mapeados
+              </div>
+              <div className="mt-2 text-2xl font-bold text-white">{frameworks.length}</div>
+              <div className="mt-2">
+                <label htmlFor="grc-framework-filter" className="sr-only">
+                  Filtrar por marco normativo
+                </label>
+                <select
+                  id="grc-framework-filter"
+                  value={selectedFrameworkId}
+                  onChange={(e) => setSelectedFrameworkId(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200"
+                >
+                  <option value="ALL">Todos los marcos normativos</option>
+                  {frameworks.map((fw) => (
+                    <option key={fw.id} value={fw.id}>
+                      {fw.name || fw.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950/60">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead className="border-b border-zinc-800 bg-zinc-900/80 text-xs uppercase text-zinc-400">
+                <tr>
+                  <th className="px-4 py-3">Control</th>
+                  <th className="px-4 py-3">Marco</th>
+                  <th className="px-4 py-3">Mecanismo TÃ©cnico SAARE</th>
+                  <th className="px-4 py-3">Estado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-800/80">
+                {controls.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-8 text-center text-zinc-400">
+                      No hay controles definidos para el filtro seleccionado.
+                    </td>
+                  </tr>
+                ) : (
+                  controls.map((control) => (
+                    <tr key={control.id} className="hover:bg-zinc-900/40">
+                      <td className="px-4 py-3 font-medium text-zinc-100">
+                        <div className="font-mono text-xs text-red-400">{control.id}</div>
+                        <div>{control.title || control.name}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-zinc-300">
+                        {control.frameworkId || (control.frameworks || []).join(', ')}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-zinc-400">
+                        {control.technicalMapping || control.description || 'InterceptaciÃ³n L7'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusPill status={control.status || 'COMPLIANT'} />
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-        <button
-          type="button"
-          onClick={() => setSelectedFramework('ALL')}
-          style={{
-            padding: '4px 10px',
-            borderRadius: '999px',
-            fontSize: '0.7rem',
-            fontWeight: '600',
-            border: `1px solid ${UI_THEME.borderStrong}`,
-            background: selectedFramework === 'ALL' ? UI_THEME.textPrimary : UI_THEME.softBg,
-            color: selectedFramework === 'ALL' ? UI_THEME.primaryBtnText : UI_THEME.secondaryBtnText,
-            cursor: 'pointer'
-          }}
-        >
-          Todos los marcos ({GRC_MASTER_MATRIX.controls.length})
-        </button>
-
-        {(GRC_MASTER_MATRIX.legalGovernance?.frameworks || []).map((fw) => {
-          const active = selectedFramework === fw;
-          return (
-            <button
-              key={fw}
-              type="button"
-              onClick={() => setSelectedFramework(fw)}
-              style={{
-                padding: '4px 10px',
-                borderRadius: '999px',
-                fontSize: '0.7rem',
-                fontWeight: '600',
-                border: `1px solid ${UI_THEME.borderStrong}`,
-                background: active ? UI_THEME.textPrimary : UI_THEME.softBg,
-                color: active ? UI_THEME.primaryBtnText : UI_THEME.secondaryBtnText,
-                cursor: 'pointer'
-              }}
-            >
-              {fw}
-            </button>
-          );
-        })}
-      </div>
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        {filteredControls.map((ctrl) => {
-          const badge = ENFORCEMENT_BADGE[ctrl.enforcementMode] || {
-            label: ctrl.enforcementMode,
-            tone: 'neutral'
-          };
-          const isVerified = ctrl.status === 'VERIFICADO';
-
-          return (
-            <article
-              key={ctrl.controlId}
-              style={{
-                border: `1px solid ${UI_THEME.border}`,
-                borderRadius: '10px',
-                padding: '14px',
-                background: UI_THEME.softBg,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px'
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '8px',
-                  flexWrap: 'wrap'
-                }}
+      {activeSubTab === 'POLICIES' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-zinc-400">
+              Activa o desactiva polÃ­ticas de bloqueo, anonimizaciÃ³n PII y sellado forense.
+            </p>
+            {typeof onOpenRuleModal === 'function' && (
+              <button
+                type="button"
+                onClick={onOpenRuleModal}
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500"
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <strong className="saare-mono" style={{ fontSize: '0.8rem', color: UI_THEME.textPrimary }}>
-                    {ctrl.controlId}
-                  </strong>
-                  <span style={{ fontSize: '0.82rem', fontWeight: '700', color: UI_THEME.textPrimary }}>
-                    {ctrl.domain}
-                  </span>
-                </div>
+                + Nueva Regla Regex
+              </button>
+            )}
+          </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                  <StatusPill tone={badge.tone} mono size="xs" style={{ fontWeight: '700' }}>
-                    {badge.label}
-                  </StatusPill>
-                  <StatusPill
-                    tone={isVerified ? 'green' : 'amber'}
-                    mono
-                    size="xs"
-                    style={{ fontWeight: '700' }}
+          <div className="grid gap-3 md:grid-cols-2">
+            {policies.length === 0 ? (
+              <div className="col-span-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-6 text-center text-sm text-zinc-400">
+                No hay polÃ­ticas cargadas para este tenant.
+              </div>
+            ) : (
+              policies.map((pol) => (
+                <div
+                  key={pol.id}
+                  className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/70 p-4"
+                >
+                  <div className="pr-4">
+                    <div className="font-semibold text-zinc-100">{pol.name || pol.id}</div>
+                    <div className="mt-1 text-xs text-zinc-400">{pol.description}</div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Alternar polÃ­tica ${pol.name || pol.id}`}
+                    onClick={() => onTogglePolicy && onTogglePolicy(pol.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      pol.enabled
+                        ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
+                    }`}
                   >
-                    {ctrl.status}
-                  </StatusPill>
+                    {pol.enabled ? 'ACTIVA' : 'INACTIVA'}
+                  </button>
                 </div>
-              </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
 
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', fontSize: '0.69rem' }}>
-                {Object.entries(ctrl.mappings || {})
-                  .filter(([, refs]) => Array.isArray(refs) && refs.length > 0)
-                  .map(([frameworkKey, refs]) => (
-                    <span
-                      key={frameworkKey}
-                      className="saare-mono"
-                      style={{
-                        padding: '2px 7px',
-                        borderRadius: '6px',
-                        background: UI_THEME.cardBg,
-                        border: `1px solid ${UI_THEME.borderStrong}`,
-                        color: UI_THEME.secondaryBtnText
-                      }}
-                    >
-                      {frameworkKey}: {refs.join(', ')}
-                    </span>
-                  ))}
-              </div>
-
-              <div style={{ fontSize: '0.73rem', color: UI_THEME.secondaryBtnText }}>
-                <strong>Evidencias exigibles:</strong>{' '}
-                {(ctrl.requiredEvidence || []).join(' · ')}
-              </div>
-
-              <div
-                style={{
-                  fontSize: '0.73rem',
-                  color: UI_THEME.textPrimary,
-                  background: UI_THEME.cardBg,
-                  borderLeft: `3px solid ${UI_THEME.teal}`,
-                  padding: '8px 10px',
-                  borderRadius: '6px'
-                }}
-              >
-                <strong>Nota de justificación:</strong> {ctrl.grantJustificationNote}
-              </div>
-            </article>
-          );
-        })}
-      </div>
+      {activeSubTab === 'PARENTAL' && <ParentalGovernanceTab tenantId={normalizedTenantId} />}
     </section>
   );
 }
-
-export default GrcMasterMatrixSection;
