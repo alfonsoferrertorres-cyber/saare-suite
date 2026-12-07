@@ -2,38 +2,38 @@
 # SCRIPT MAESTRO DE PRODUCCION INTEGRAL S.A.A.R.E. Enterprise (v9.4.2)
 # ==============================================================================
 param(
-    [string[]]$SmokeTenants = @("ENTERPRISE", "PRO", "STARTER"),
-    [string]$SmokeToken = "",
-    [string]$SmokeEmail = "",
-    [string]$SmokePassword = "",
-    [string]$TestBearerToken = "",
-    [string]$CrossTenantProbeId = "TENANT_ISOLATION_PROBE",
-    [string]$PublicKeyOutputPath = "saare_ed25519_public.pem",
-    [string]$CommitMessage = "chore(release): despliegue maestro v9.4.2",
-    [int]$PropagationWaitSeconds = 4,
-    [int]$MaxHealthRetries = 8,
-    [int]$HealthRetryIntervalSeconds = 2,
-    [switch]$DryRun,
-    [switch]$RotateEd25519Keys,
-    [switch]$VerifyEd25519Signature,
-    [switch]$SkipEd25519Verify,
-    [switch]$ConfigureMasterTestPassword,
-    [switch]$RemoveMasterTestPassword,
-    [switch]$SkipSmokeTests,
-    [switch]$SkipMultiTenantChecks,
-    [switch]$SkipGitPush,
-    [switch]$SkipNativeDeps,
-    [switch]$SkipPythonDeps,
-    [switch]$SkipPackageInstall,
-    [switch]$ExcludeGeneratedFromGit
+    [string[]]; $SmokeTenants = @("ENTERPRISE", "PRO", "STARTER"),
+    [string]; $SmokeToken = "",
+    [string]; $SmokeEmail = "",
+    [string]; $SmokePassword = "",
+    [string]; $TestBearerToken = "",
+    [string]; $CrossTenantProbeId = "TENANT_ISOLATION_PROBE",
+    [string]; $PublicKeyOutputPath = "saare_ed25519_public.pem",
+    [string]; $CommitMessage = "chore(release): despliegue maestro v9.4.2",
+    [int]; $PropagationWaitSeconds = 4,
+    [int]; $MaxHealthRetries = 8,
+    [int]; $HealthRetryIntervalSeconds = 2,
+    [switch]; $DryRun,
+    [switch]; $RotateEd25519Keys,
+    [switch]; $VerifyEd25519Signature,
+    [switch]; $SkipEd25519Verify,
+    [switch]; $ConfigureMasterTestPassword,
+    [switch]; $RemoveMasterTestPassword,
+    [switch]; $SkipSmokeTests,
+    [switch]; $SkipMultiTenantChecks,
+    [switch]; $SkipGitPush,
+    [switch]; $SkipNativeDeps,
+    [switch]; $SkipPythonDeps,
+    [switch]; $SkipPackageInstall,
+    [switch]; $ExcludeGeneratedFromGit
 )
 
 $ErrorActionPreference = "Stop"
 
 function Assert-LastExitCode {
-    param([string]$FailureMessage = "El comando fallo.")
+    param([string]; $FailureMessage = "El comando fallo.")
     if ($LASTEXITCODE -ne 0) {
-        throw "$FailureMessage (ExitCode=$LASTEXITCODE)"
+        throw "; $FailureMessage (ExitCode=$LASTEXITCODE)"
     }
 }
 
@@ -44,29 +44,29 @@ function Refresh-ProcessPath {
 }
 
 function Resolve-ToolInStandardPaths {
-    param([Parameter(Mandatory = $true)][string]$CommandName)
+    param([Parameter(Mandatory = $true)][string]; $CommandName)
     if (Get-Command $CommandName -ErrorAction SilentlyContinue) {
         return $true
     }
 
     $knownCandidates = @(
-        "$env:ProgramFiles\Git\cmd\$CommandName.exe",
-        "$env:ProgramFiles\nodejs\$CommandName.exe",
-        "$env:ProgramFiles\nodejs\$CommandName.cmd",
-        "$env:ProgramFiles\OpenSSL-Win64\bin\$CommandName.exe",
-        "C:\Program Files (x86)\OpenSSL-Win32\bin\$CommandName.exe",
-        "$env:LOCALAPPDATA\Microsoft\WinGet\Links\$CommandName.exe",
-        "$env:LOCALAPPDATA\pnpm\$CommandName.exe",
-        "$env:LOCALAPPDATA\pnpm\$CommandName.cmd",
-        "$env:APPDATA\npm\$CommandName.cmd",
-        "$env:LOCALAPPDATA\Programs\Python\Python312\$CommandName.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python312\Scripts\$CommandName.exe"
+        "; $env:ProgramFiles\Git\cmd\; $CommandName.exe",
+        "; $env:ProgramFiles\nodejs\; $CommandName.exe",
+        "; $env:ProgramFiles\nodejs\; $CommandName.cmd",
+        "; $env:ProgramFiles\OpenSSL-Win64\bin\; $CommandName.exe",
+        "C:\Program Files (x86)\OpenSSL-Win32\bin\; $CommandName.exe",
+        "; $env:LOCALAPPDATA\Microsoft\WinGet\Links\; $CommandName.exe",
+        "; $env:LOCALAPPDATA\pnpm\; $CommandName.exe",
+        "; $env:LOCALAPPDATA\pnpm\; $CommandName.cmd",
+        "; $env:APPDATA\npm\; $CommandName.cmd",
+        "; $env:LOCALAPPDATA\Programs\Python\Python312\; $CommandName.exe",
+        "; $env:LOCALAPPDATA\Programs\Python\Python312\Scripts\; $CommandName.exe"
     ) | Where-Object { $_ -and (Test-Path $_) }
 
     foreach ($candidate in $knownCandidates) {
         $dir = Split-Path $candidate -Parent
-        if ($env:Path -notlike "*$dir*") {
-            $env:Path = "$dir;$env:Path"
+        if ($env:Path -notlike "*; $dir*") {
+            $env:Path = "; $dir;; $env:Path"
         }
         if (Get-Command $CommandName -ErrorAction SilentlyContinue) {
             return $true
@@ -78,9 +78,9 @@ function Resolve-ToolInStandardPaths {
 
 function Ensure-NativeTool {
     param(
-        [Parameter(Mandatory = $true)][string]$CommandName,
-        [Parameter(Mandatory = $true)][string]$WingetId,
-        [Parameter(Mandatory = $true)][string]$DisplayName
+        [Parameter(Mandatory = $true)][string]; $CommandName,
+        [Parameter(Mandatory = $true)][string]; $WingetId,
+        [Parameter(Mandatory = $true)][string]; $DisplayName
     )
     if (Resolve-ToolInStandardPaths -CommandName $CommandName) {
         Write-Host " -> [OK] $DisplayName disponible." -ForegroundColor Green
@@ -88,11 +88,11 @@ function Ensure-NativeTool {
     }
 
     if ($SkipNativeDeps) {
-        throw "Falta la herramienta nativa '$DisplayName' ($CommandName) y se indico -SkipNativeDeps."
+        throw "Falta la herramienta nativa '; $DisplayName' ($CommandName) y se indico -SkipNativeDeps."
     }
 
     if (-not (Get-Command "winget" -ErrorAction SilentlyContinue)) {
-        throw "Falta '$DisplayName' ($CommandName) y 'winget' no esta disponible."
+        throw "Falta '; $DisplayName' ($CommandName) y 'winget' no esta disponible."
     }
 
     Write-Host " -> Instalando $DisplayName ($WingetId) via winget..." -ForegroundColor Yellow
@@ -103,7 +103,7 @@ function Ensure-NativeTool {
 
     Refresh-ProcessPath
     if (-not (Resolve-ToolInStandardPaths -CommandName $CommandName)) {
-        throw "Se instalo $DisplayName pero '$CommandName' sigue sin encontrarse en PATH."
+        throw "Se instalo $DisplayName pero '; $CommandName' sigue sin encontrarse en PATH."
     }
 
     Write-Host " -> [OK] $DisplayName instalado y listo." -ForegroundColor Green
@@ -111,14 +111,14 @@ function Ensure-NativeTool {
 
 function Install-SidecarPythonDependencies {
     param(
-        [Parameter(Mandatory = $true)][string]$SidecarDir,
-        [string]$RequirementsFile = "",
-        [string]$PyprojectFile = ""
+        [Parameter(Mandatory = $true)][string]; $SidecarDir,
+        [string]; $RequirementsFile = "",
+        [string]; $PyprojectFile = ""
     )
 
     $hasUv = [bool](Get-Command "uv" -ErrorAction SilentlyContinue)
     if (-not $hasUv) {
-        python -m pip --version >$null 2>&1
+        python -m pip --version >; $null 2>&1
         if ($LASTEXITCODE -ne 0) {
             python -m ensurepip --upgrade
             Assert-LastExitCode -FailureMessage "Fallo al inicializar pip con ensurepip"
@@ -147,7 +147,7 @@ for d in data.get("project", {}).get("dependencies", []):
         $pyDepScript = Join-Path $env:TEMP ("saare_parse_deps_" + [guid]::NewGuid().ToString("N") + ".py")
         Set-Content -Path $pyDepScript -Value $depCode -Encoding UTF8
         try {
-            $parsedDeps = @(& python $pyDepScript $PyprojectFile 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            $parsedDeps = @(& python $pyDepScript $PyprojectFile 2>; $null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         } finally {
             if (Test-Path $pyDepScript) {
                 Remove-Item $pyDepScript -Force -ErrorAction SilentlyContinue
@@ -180,16 +180,16 @@ for d in data.get("project", {}).get("dependencies", []):
 }
 
 function Get-HttpStatusSafe {
-    param([Parameter(Mandatory = $true)]$ExceptionRecord)
+    param([Parameter(Mandatory = $true)]; $ExceptionRecord)
     try {
         $resp = $ExceptionRecord.Exception.Response
         if ($null -ne $resp -and $resp.PSObject.Properties.Match("StatusCode").Count -gt 0) {
             $code = $resp.StatusCode
             if ($null -ne $code) {
                 if ($code.PSObject.Properties.Match("value__").Count -gt 0) {
-                    return [int]$code.value__
+                    return [int]; $code.value__
                 }
-                return [int]$code
+                return [int]; $code
             }
         }
     } catch {}
@@ -197,7 +197,7 @@ function Get-HttpStatusSafe {
 }
 
 function Convert-PemToLfBase64 {
-    param([Parameter(Mandatory = $true)][string]$PemPath)
+    param([Parameter(Mandatory = $true)][string]; $PemPath)
     $raw = Get-Content -Path $PemPath -Raw
     $normalizedLf = ($raw -replace "`r`n", "`n").TrimEnd("`r", "`n") + "`n"
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -205,7 +205,7 @@ function Convert-PemToLfBase64 {
 }
 
 function Rotate-Ed25519KeyPairInCloudflare {
-    param([Parameter(Mandatory = $true)][string]$PublicKeyOut)
+    param([Parameter(Mandatory = $true)][string]; $PublicKeyOut)
     $tempPriv = Join-Path $env:TEMP ("saare_ed25519_priv_" + [guid]::NewGuid().ToString("N") + ".pem")
     $tempPub  = Join-Path $env:TEMP ("saare_ed25519_pub_" + [guid]::NewGuid().ToString("N") + ".pem")
 
@@ -217,15 +217,15 @@ function Rotate-Ed25519KeyPairInCloudflare {
         & openssl pkey -in $tempPriv -pubout -out $tempPub
         Assert-LastExitCode -FailureMessage "Fallo al derivar clave publica Ed25519 con OpenSSL"
 
-        $derivedPub = ((& openssl pkey -in $tempPriv -pubout 2>$null) -join "`n") -replace "`r`n", "`n"
+        $derivedPub = ((& openssl pkey -in $tempPriv -pubout 2>; $null) -join "`n") -replace "`r`n", "`n"
         $writtenPub = ((Get-Content -Path $tempPub -Raw) -replace "`r`n", "`n")
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($derivedPub) -or ($derivedPub.Trim() -ne$writtenPub.Trim())) {
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($derivedPub) -or ($derivedPub.Trim() -ne $writtenPub.Trim())) {
             throw "La clave publica derivada no coincide con la clave publica generada."
         }
         Write-Host " -> [OK] Correspondencia local del par Ed25519 verificada." -ForegroundColor Green
 
-        $privB64 = Convert-PemToLfBase64 -PemPath$tempPriv
-        $pubB64  = Convert-PemToLfBase64 -PemPath$tempPub
+        $privB64 = Convert-PemToLfBase64 -PemPath $tempPriv
+        $pubB64  = Convert-PemToLfBase64 -PemPath $tempPub
 
         $privB64 | pnpm exec wrangler secret put ED25519_PRIVATE_KEY --env production
         Assert-LastExitCode -FailureMessage "Fallo al actualizar ED25519_PRIVATE_KEY"
@@ -241,7 +241,7 @@ function Rotate-Ed25519KeyPairInCloudflare {
             Join-Path (Get-Location) $PublicKeyOut
         }
         [System.IO.File]::WriteAllText($resolvedOut, $pubContentLf, $utf8NoBom)
-        Write-Host " -> [OK] Clave publica guardada en '$resolvedOut'." -ForegroundColor Green
+        Write-Host " -> [OK] Clave publica guardada en '; $resolvedOut'." -ForegroundColor Green
     } finally {
         foreach ($f in @($tempPriv, $tempPub)) {
             if ($f -and (Test-Path $f)) {
@@ -253,11 +253,11 @@ function Rotate-Ed25519KeyPairInCloudflare {
 
 function Invoke-TenantChatProbe {
     param(
-        [Parameter(Mandatory = $true)][string]$Endpoint,
-        [Parameter(Mandatory = $true)][string]$HeaderTenant,
-        [string]$BodyTenant = "",
-        [string]$Token = "",
-        [string]$PromptText = "Verificacion de conectividad ex-ante multitenant."
+        [Parameter(Mandatory = $true)][string]; $Endpoint,
+        [Parameter(Mandatory = $true)][string]; $HeaderTenant,
+        [string]; $BodyTenant = "",
+        [string]; $Token = "",
+        [string]; $PromptText = "Verificacion de conectividad ex-ante multitenant."
     )
 
     $headers = @{
@@ -292,7 +292,7 @@ function Invoke-TenantChatProbe {
         $detail = $_.Exception.Message
         $parsedErrObj = $null
         if ($_.ErrorDetails -and -not [string]::IsNullOrWhiteSpace($_.ErrorDetails.Message)) {
-            $detail = "$detail | $($_.ErrorDetails.Message)"
+            $detail = "; $detail | $($_.ErrorDetails.Message)"
             try {
                 $parsedErrObj = $_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction Stop
             } catch {
@@ -319,8 +319,8 @@ try {
         Write-Host " [MODO DRY-RUN ACTIVO: No se subira nada a Cloudflare ni Git]" -ForegroundColor Yellow
     }
 
-    $repoRoot = Split-Path -Parent$MyInvocation.MyCommand.Path
-    if ($repoRoot -and (Test-Path$repoRoot)) {
+    $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+    if ($repoRoot -and (Test-Path $repoRoot)) {
         Set-Location $repoRoot
     }
     if ((Get-Location).Path.EndsWith("control-plane")) {
@@ -347,10 +347,11 @@ try {
     }
     Write-Host " -> [OK] pnpm disponible ($((pnpm -v).Trim()))." -ForegroundColor Green
 
-    if (-not $DryRun) {$whoamiRaw = & pnpm exec wrangler whoami 2>&1
-        $whoamiExit =$LASTEXITCODE
+    if (-not $DryRun) {
+        $whoamiRaw = & pnpm exec wrangler whoami 2>&1
+        $whoamiExit = $LASTEXITCODE
         $whoamiText = ((@($whoamiRaw | ForEach-Object {
-            if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { [string]$_ }
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { [string]; $_ }
         } | Where-Object { $_ -notmatch "^Scope:\s+all\s+\d+\s+workspace\s+projects" }) -join "`n")).Trim()
 
         if ($whoamiExit -ne 0 -or ($whoamiText -match "You are not logged in|not authenticated|code: 10000")) {
@@ -374,8 +375,8 @@ try {
         "apps/saare-console/dist", "apps/saare-suite/dist",
         "control-plane/dist", "apps/control-plane/dist"
     )
-    foreach ($d in$distDirs) {
-        if (Test-Path $d) { Remove-Item -Recurse -Force$d }
+    foreach ($d in $distDirs) {
+        if (Test-Path $d) { Remove-Item -Recurse -Force $d }
     }
     Get-ChildItem -Recurse -Filter "vite.config.js.timestamp-*.mjs" -ErrorAction SilentlyContinue | Remove-Item -Force
 
@@ -398,24 +399,25 @@ try {
         $null
     }
 
-    if ($extSrc -and$consolePublicDeploy) {
-        $extZipOut = Join-Path$consolePublicDeploy "saare_l7_proxy_extension.zip"
-        $extStageDir = Join-Path$env:TEMP ("saare_l7_ext_" + [guid]::NewGuid().ToString("N"))
+    if ($extSrc -and $consolePublicDeploy) {
+        $extZipOut = Join-Path $consolePublicDeploy "saare_l7_proxy_extension.zip"
+        $extStageDir = Join-Path $env:TEMP ("saare_l7_ext_" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $extStageDir | Out-Null
         try {
             $requiredExtFiles = @(
                 "manifest.json", "contentScript.js", "schema.json",
                 "src/background/background.js", "src/popup/popup.html", "src/popup/popup.js", "assets/icon.png"
             )
-            $missingExt = @($requiredExtFiles | Where-Object { -not (Test-Path (Join-Path $extSrc$_)) })
+            $missingExt = @($requiredExtFiles | Where-Object { -not (Test-Path (Join-Path $extSrc $_)) })
             if ($missingExt.Count -gt 0) {
                 throw "Faltan archivos en $extSrc : $($missingExt -join ', ')"
             }
-            foreach ($rel in $requiredExtFiles) {$dst = Join-Path $extStageDir$rel
+            foreach ($rel in $requiredExtFiles) {
+                $dst = Join-Path $extStageDir $rel
                 New-Item -ItemType Directory -Path (Split-Path $dst -Parent) -Force | Out-Null
-                Copy-Item (Join-Path $extSrc $rel)$dst -Force
+                Copy-Item (Join-Path $extSrc $rel) $dst -Force
             }
-            if (Test-Path $extZipOut) { Remove-Item$extZipOut -Force }
+            if (Test-Path $extZipOut) { Remove-Item $extZipOut -Force }
             Compress-Archive -Path (Join-Path $extStageDir "*") -DestinationPath $extZipOut -Force
             Write-Host " -> [OK] Extension L7 empaquetada ($($requiredExtFiles.Count) archivos)." -ForegroundColor Green
         } finally {
@@ -433,28 +435,28 @@ try {
 
     if ($sidecarSrc) {
         if (-not $SkipPythonDeps) {
-            $reqFile = Join-Path$sidecarSrc "requirements.txt"
-            $pyprojectFile = Join-Path$sidecarSrc "pyproject.toml"
-            if ((Test-Path $reqFile) -or (Test-Path$pyprojectFile)) {
-                Install-SidecarPythonDependencies -SidecarDir $sidecarSrc -RequirementsFile $reqFile -PyprojectFile$pyprojectFile
+            $reqFile = Join-Path; $sidecarSrc "requirements.txt"
+            $pyprojectFile = Join-Path; $sidecarSrc "pyproject.toml"
+            if ((Test-Path $reqFile) -or (Test-Path; $pyprojectFile)) {
+                Install-SidecarPythonDependencies -SidecarDir $sidecarSrc -RequirementsFile $reqFile -PyprojectFile; $pyprojectFile
             }
         }
         if ($consolePublicDeploy) {
-            $sidecarZipOut = Join-Path$consolePublicDeploy "saare_native_sidecar.zip"
-            $sidecarStageDir = Join-Path$env:TEMP ("saare_sidecar_" + [guid]::NewGuid().ToString("N"))
+            $sidecarZipOut = Join-Path; $consolePublicDeploy "saare_native_sidecar.zip"
+            $sidecarStageDir = Join-Path; $env:TEMP ("saare_sidecar_" + [guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Path $sidecarStageDir | Out-Null
             try {
-                $resolvedSidecarRoot = (Resolve-Path$sidecarSrc).Path
+                $resolvedSidecarRoot = (Resolve-Path; $sidecarSrc).Path
                 $allowedExts = @(".py", ".toml", ".md", ".json", ".txt")
-                $sidecarFiles = Get-ChildItem -Path $resolvedSidecarRoot -Recurse -File \vert{} Where-Object {$_.Extension -in $allowedExts -and$_.FullName -notmatch "\\(__pycache__|\.pytest_cache|\.venv|build|dist|[^\\]+\.egg-info)(\\|$)"
+                $sidecarFiles = Get-ChildItem -Path $resolvedSidecarRoot -Recurse -File | Where-Object {; $_.Extension -in $allowedExts -and; $_.FullName -notmatch "\\(__pycache__|\.pytest_cache|\.venv|build|dist|[^\\]+\.egg-info)(\\|$)"
                 }
                 if ($sidecarFiles.Count -gt 0) {
-                    foreach ($f in $sidecarFiles) {$relPath = $f.FullName.Substring($resolvedSidecarRoot.Length).TrimStart("\", "/")
-                        $dst = Join-Path $sidecarStageDir$relPath
+                    foreach ($f in $sidecarFiles) {; $relPath = $f.FullName.Substring($resolvedSidecarRoot.Length).TrimStart("\", "/")
+                        $dst = Join-Path $sidecarStageDir; $relPath
                         New-Item -ItemType Directory -Path (Split-Path $dst -Parent) -Force | Out-Null
                         Copy-Item $f.FullName $dst -Force
                     }
-                    if (Test-Path $sidecarZipOut) { Remove-Item$sidecarZipOut -Force }
+                    if (Test-Path $sidecarZipOut) { Remove-Item; $sidecarZipOut -Force }
                     Compress-Archive -Path (Join-Path $sidecarStageDir "*") -DestinationPath $sidecarZipOut -Force
                     Write-Host " -> [OK] Sidecar Python empaquetado ($($sidecarFiles.Count) archivos)." -ForegroundColor Green
                 }
@@ -489,8 +491,8 @@ try {
         throw "No se encontro la carpeta del control-plane."
     }
 
-    if (Test-Path "$controlPlanePath\worker.js") {
-        node --check "$controlPlanePath\worker.js"
+    if (Test-Path "; $controlPlanePath\worker.js") {
+        node --check "; $controlPlanePath\worker.js"
         Assert-LastExitCode -FailureMessage "Error de sintaxis en $controlPlanePath/worker.js"
         Write-Host " -> [OK] Sintaxis de worker.js verificada." -ForegroundColor Green
     }
@@ -512,7 +514,7 @@ try {
     try {
         $dTsFile = "worker-configuration.d.ts"
         if (Test-Path $dTsFile) {
-            $contentCheck = Get-Content -Path$dTsFile -Raw -ErrorAction SilentlyContinue
+            $contentCheck = Get-Content -Path; $dTsFile -Raw -ErrorAction SilentlyContinue
             if ($contentCheck -notmatch "Generated by Wrangler") {
                 Remove-Item -Path $dTsFile -Force
             }
@@ -540,7 +542,7 @@ try {
         $null
     }
     if ($consoleDist) {
-        pnpm exec wrangler pages deploy "$consoleDist" --project-name=saare-console --branch=main --commit-dirty=true
+        pnpm exec wrangler pages deploy "; $consoleDist" --project-name=saare-console --branch=main --commit-dirty=true
         Assert-LastExitCode -FailureMessage "Fallo al desplegar saare-console"
     }
 
@@ -552,7 +554,7 @@ try {
         $null
     }
     if ($suiteDist) {
-        pnpm exec wrangler pages deploy "$suiteDist" --project-name=saare-suite --branch=main --commit-dirty=true
+        pnpm exec wrangler pages deploy "; $suiteDist" --project-name=saare-suite --branch=main --commit-dirty=true
         Assert-LastExitCode -FailureMessage "Fallo al desplegar saare-suite"
     }
 
@@ -575,7 +577,7 @@ try {
             Where-Object { Test-Path $_ } |
             Select-Object -First 1
         if ($sqlPath) {
-            pnpm exec wrangler d1 execute saare-vault-d1 --env production --remote --file="$sqlPath" --yes
+            pnpm exec wrangler d1 execute saare-vault-d1 --env production --remote --file="; $sqlPath" --yes
             Assert-LastExitCode -FailureMessage "Fallo al aplicar schema.sql en D1"
             Write-Host " -> [OK] Esquema D1 aplicado ($sqlPath)." -ForegroundColor Green
         }
@@ -615,11 +617,11 @@ try {
 
     $testFailureCount = 0
 
-    $sealPath = Join-Path$workspaceRoot "ROOT_MANIFEST_SEAL.json"
+    $sealPath = Join-Path; $workspaceRoot "ROOT_MANIFEST_SEAL.json"
     if (Test-Path $sealPath) {
         try {
-            $sealObj = Get-Content -Raw -Encoding utf8 $sealPath \vert{} ConvertFrom-Json$sealFileHash = (Get-FileHash -Path $sealPath -Algorithm SHA256).Hash.ToLower()$expectedRootHash = "195cd0b59b7fb67b5d17d27e588def368ded68c15f54f2c891b049c7e0fbb019"
-            if ($sealObj.huella_raiz_canonica_sha256 -eq$expectedRootHash) {
+            $sealObj = Get-Content -Raw -Encoding utf8 $sealPath | ConvertFrom-Json; $sealFileHash = (Get-FileHash -Path $sealPath -Algorithm SHA256).Hash.ToLower(); $expectedRootHash = "195cd0b59b7fb67b5d17d27e588def368ded68c15f54f2c891b049c7e0fbb019"
+            if ($sealObj.huella_raiz_canonica_sha256 -eq; $expectedRootHash) {
                 Write-Host " -> [OK] Sello ROOT_MANIFEST_SEAL.json validado (SHA256: $sealFileHash)." -ForegroundColor Green
             } else {
                 Write-Host " -> [FALLO] Huella canonica en ROOT_MANIFEST_SEAL.json no coincide." -ForegroundColor Red
@@ -631,23 +633,23 @@ try {
         }
     }
 
-    $hashesPath = Join-Path$workspaceRoot "hashes.sha256"
+    $hashesPath = Join-Path; $workspaceRoot "hashes.sha256"
     if (Test-Path $hashesPath) {
         try {
-            $hashLines = Get-Content -Path $hashesPath \vert{} Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-            $checkedCount = 0$mismatchCount = 0
-            foreach ($line in$hashLines) {
+            $hashLines = Get-Content -Path $hashesPath | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+            $checkedCount = 0; $mismatchCount = 0
+            foreach ($line in $hashLines) {
                 if ($line -match "^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$") {
-                    $expectedHex = $matches[1].ToLowerInvariant()$relTarget = $matches[2].Trim()$fullTarget = if ([System.IO.Path]::IsPathRooted($relTarget)) {$relTarget } else { Join-Path $workspaceRoot$relTarget }
-                    if (Test-Path $fullTarget -PathType Leaf) {$checkedCount++
-                        $actualHex = (Get-FileHash -Path$fullTarget -Algorithm SHA256).Hash.ToLowerInvariant()
-                        if ($actualHex -ne $expectedHex) {$mismatchCount++
-                            Write-Host " -> [FALLO] Hash SHA-256 no coincide en '$relTarget'." -ForegroundColor Red
+                    $expectedHex = $matches[1].ToLowerInvariant(); $relTarget = $matches[2].Trim(); $fullTarget = if ([System.IO.Path]::IsPathRooted($relTarget)) {; $relTarget } else { Join-Path $workspaceRoot; $relTarget }
+                    if (Test-Path $fullTarget -PathType Leaf) {; $checkedCount++
+                        $actualHex = (Get-FileHash -Path; $fullTarget -Algorithm SHA256).Hash.ToLowerInvariant()
+                        if ($actualHex -ne $expectedHex) {; $mismatchCount++
+                            Write-Host " -> [FALLO] Hash SHA-256 no coincide en '; $relTarget'." -ForegroundColor Red
                         }
                     }
                 }
             }
-            if ($mismatchCount -gt 0) {$testFailureCount++
+            if ($mismatchCount -gt 0) {; $testFailureCount++
             } elseif ($checkedCount -gt 0) {
                 Write-Host " -> [OK] Integridad de hashes.sha256 verificada ($checkedCount archivo(s))." -ForegroundColor Green
             }
@@ -661,7 +663,7 @@ try {
     for ($attempt = 1; $attempt -le $MaxHealthRetries; $attempt++) {
         foreach ($url in @("https://api.saare.es/health", "https://api.saare.es/api/v1/health")) {
             try {
-                $h = Invoke-RestMethod -Uri$url -Method Get -TimeoutSec 10
+                $h = Invoke-RestMethod -Uri; $url -Method Get -TimeoutSec 10
                 Write-Host " -> [OK] API operativa en intento $attempt ($url): $($h.status)" -ForegroundColor Green
                 $healthOk =$true
                 break
@@ -680,7 +682,7 @@ try {
         @{ Name = "Landing Comercial"; Url = "https://saare.es" }
     )) {
         try {
-            $r = Invoke-WebRequest -Uri$fe.Url -Method Get -UseBasicParsing -TimeoutSec 10
+            $r = Invoke-WebRequest -Uri; $fe.Url -Method Get -UseBasicParsing -TimeoutSec 10
             if ($r.StatusCode -eq 200) {
                 Write-Host " -> [OK] Frontend operativo: $($fe.Name) ($($fe.Url))" -ForegroundColor Green
             } else {
@@ -700,7 +702,7 @@ try {
         $reachable =$false
         foreach ($m in @("Head", "Get")) {
             try {
-                $r = Invoke-WebRequest -Uri $art.Url -Method$m -UseBasicParsing -TimeoutSec 10
+                $r = Invoke-WebRequest -Uri $art.Url -Method; $m -UseBasicParsing -TimeoutSec 10
                 if ($r.StatusCode -eq 200) {
                     Write-Host " -> [OK] Artefacto publicado ($m): $($art.Name)" -ForegroundColor Green
                     $reachable =$true
@@ -718,3 +720,58 @@ try {
     foreach ($origin in @("https://console.saare.es", "https://saare.es")) {
         try {
             $preflightHeaders = @{
+                "Origin"                         = $origin
+                "Access-Control-Request-Method"  = "POST"
+                "Access-Control-Request-Headers" = "content-type,authorization,x-saare-tenant,x-saare-browser-profile,x-saare-client-profile"
+            }
+            $optResp = Invoke-WebRequest -Uri $chatEndpoint -Method Options -Headers; $preflightHeaders -UseBasicParsing -TimeoutSec 10
+            $allowOrigin = if ($optResp.Headers["Access-Control-Allow-Origin"] -is [array]) {
+                $optResp.Headers["Access-Control-Allow-Origin"] -join ","
+            } else {
+                [string]; $optResp.Headers["Access-Control-Allow-Origin"]
+            }
+            $allowHeaders = if ($optResp.Headers["Access-Control-Allow-Headers"] -is [array]) {
+                ($optResp.Headers["Access-Control-Allow-Headers"] -join ",").ToLowerInvariant()
+            } else {
+                ([string]; $optResp.Headers["Access-Control-Allow-Headers"]).ToLowerInvariant()
+            }
+            $tenantHeaderAllowed = ([string]::IsNullOrWhiteSpace($allowHeaders)) -or ($allowHeaders -like "*x-saare-tenant*")
+
+            if ($optResp.StatusCode -in @(200, 204) -and ($allowOrigin -eq; $origin -or $allowOrigin -eq "*") -and $tenantHeaderAllowed) {
+                Write-Host " -> [OK] CORS Preflight validado para $origin" -ForegroundColor Green
+            } else {
+                Write-Host " -> [FALLO] CORS inesperado para $origin (HTTP $($optResp.StatusCode))" -ForegroundColor Red
+                $testFailureCount++
+            }
+        } catch {
+            Write-Host " -> [FALLO] Error CORS para $origin : $($_.Exception.Message)" -ForegroundColor Red
+            $testFailureCount++
+        }
+    }
+
+    $effectiveToken = if (-not [string]::IsNullOrWhiteSpace($SmokeToken)) {; $SmokeToken
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:SAARE_SMOKE_TOKEN)) {; $env:SAARE_SMOKE_TOKEN
+    } else {
+        ""
+    }
+
+    if ([string]::IsNullOrWhiteSpace($effectiveToken) -and -not [string]::IsNullOrWhiteSpace($SmokeEmail) -and -not [string]::IsNullOrWhiteSpace($SmokePassword)) {
+        try {
+            $loginBody = @{
+                email    = $SmokeEmail
+                password = $SmokePassword
+                tenantId = ($SmokeTenants | Select-Object -First 1)
+            } | ConvertTo-Json; $loginRes = Invoke-RestMethod -Uri "https://api.saare.es/api/v1/auth/login" -Method Post -ContentType "application/json" -Body $loginBody -TimeoutSec 10
+            if ($loginRes -and; $loginRes.token) {
+                $effectiveToken =$loginRes.token
+            }
+        } catch {
+            Write-Host " -> [AVISO] No se pudo obtener JWT previo con SmokeEmail/SmokePassword: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        }
+    }
+
+    $tenantsToRun = @($SmokeTenants | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+    if ($tenantsToRun.Count -eq 0) {; $tenantsToRun = @("ENTERPRISE") }
+
+    if (-not $SkipSmokeTests) {
+        foreach ($tId in $tenantsToRun
