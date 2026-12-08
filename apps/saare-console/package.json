@@ -12,6 +12,11 @@
     "build:master": "npm run deps:master && npm run build"
   },
   "dependencies": {
+    "@saare/ai-orchestrator": "workspace:*",
+    "@saare/audit-ledger": "workspace:*",
+    "@saare/boundary-validator": "workspace:*",
+    "@saare/entitlements": "workspace:*",
+    "@saare/tenant-context": "workspace:*",
     "dompurify": "^3.2.4",
     "html2canvas": "^1.4.1",
     "jspdf": "^2.5.1",

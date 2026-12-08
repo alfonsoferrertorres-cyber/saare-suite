@@ -1,6 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { StatusPill } from '../../components/SharedUI';
 import { useExtensionBridge } from '../../components/hooks/useExtensionBridge';
+import { apiService, sanitizeTenantCode } from '../../services/apiService';
+import { ProofEngine } from '../../services/proofEngine';
+import { API_ENDPOINTS } from '../../modules/registry';
 
 export default function EvidenceView({
   tenantId,
@@ -9,51 +12,124 @@ export default function EvidenceView({
   onExportManifest,
 }) {
   const normalizedTenant = useMemo(
-    () =>
-      String(tenantId || 'DEFAULT')
-        .trim()
-        .toUpperCase()
-        .replace(/[^A-Z0-9_-]/g, '_'),
+    () => sanitizeTenantCode(tenantId || '') || 'DEFAULT',
     [tenantId]
   );
 
   const { bridgeTraces, requestExtensionSync } = useExtensionBridge(normalizedTenant);
+  const [backendTraces, setBackendTraces] = useState([]);
   const [filterDecision, setFilterDecision] = useState('ALL');
   const [exportScheduleMode, setExportScheduleMode] = useState('MANUAL');
   const [sealing, setSealing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [isErrorFeedback, setIsErrorFeedback] = useState(false);
 
   const combinedTraces = useMemo(() => {
     const map = new Map();
-    [...traces, ...bridgeTraces].forEach((item, idx) => {
+    [...traces, ...backendTraces, ...bridgeTraces].forEach((item, idx) => {
       const key = item?.id || item?.hash || item?.trace_id || `trace-${idx}`;
       if (!map.has(key)) {
         map.set(key, item);
       }
     });
     return Array.from(map.values());
-  }, [traces, bridgeTraces]);
+  }, [traces, backendTraces, bridgeTraces]);
 
   const filteredTraces = useMemo(() => {
     if (filterDecision === 'ALL') return combinedTraces;
-    return combinedTraces.filter(
-      (t) => String(t?.decision || t?.status || t?.verdict || '').toUpperCase() === filterDecision
-    );
+    return combinedTraces.filter((t) => {
+      const val = String(t?.decision || t?.status || t?.verdict || '').toUpperCase();
+      if (filterDecision === 'DENY' || filterDecision === 'BLOCK') {
+        return val === 'DENY' || val === 'BLOCK' || val.includes('DENY') || val.includes('BLOCK');
+      }
+      return val === filterDecision;
+    });
   }, [combinedTraces, filterDecision]);
 
+  const handleRefreshTraces = useCallback(async () => {
+    setFeedback('');
+    setIsErrorFeedback(false);
+    setSyncing(true);
+    try {
+      if (typeof requestExtensionSync === 'function') {
+        requestExtensionSync();
+      }
+      if (typeof apiService?.getTelemetryTraces === 'function') {
+        const remote = await apiService.getTelemetryTraces({
+          tenant: normalizedTenant,
+          limit: 100,
+        });
+        if (Array.isArray(remote)) {
+          setBackendTraces(remote);
+        }
+      }
+    } catch (err) {
+      setIsErrorFeedback(true);
+      setFeedback(err?.message || 'No se pudieron sincronizar las trazas.');
+    } finally {
+      setSyncing(false);
+    }
+  }, [normalizedTenant, requestExtensionSync]);
+
   const handleSeal = async () => {
-    if (typeof onSealBatch !== 'function') return;
     setSealing(true);
     setFeedback('');
+    setIsErrorFeedback(false);
     try {
-      await onSealBatch(filteredTraces, normalizedTenant);
+      if (typeof onSealBatch === 'function') {
+        await onSealBatch(filteredTraces, normalizedTenant);
+      } else if (typeof apiService?.sealMerkleBatch === 'function') {
+        const res = await apiService.sealMerkleBatch({
+          tenantId: normalizedTenant,
+          count: filteredTraces.length,
+        });
+        if (res?.error) {
+          throw new Error(res.error);
+        }
+      }
       setFeedback('Lote de evidencias sellado criptográficamente.');
     } catch (err) {
+      setIsErrorFeedback(true);
       setFeedback(err?.message || 'Error al sellar el lote de evidencias.');
     } finally {
       setSealing(false);
     }
   };
+
+  const handleExport = useCallback(
+    (list, tId) => {
+      if (typeof onExportManifest === 'function') {
+        onExportManifest(list, tId);
+        return;
+      }
+      const bundles = list.map((item) => ProofEngine.buildProofBundle(item));
+      const blob = new Blob(
+        [
+          JSON.stringify(
+            {
+              tenantId: tId,
+              trustAnchor: API_ENDPOINTS.vaultAnchor,
+              scheduleMode: exportScheduleMode,
+              exportedAt: new Date().toISOString(),
+              traces: list,
+              proofBundles: bundles,
+            },
+            null,
+            2
+          ),
+        ],
+        { type: 'application/json' }
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `saare_manifest_${tId}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    [onExportManifest, exportScheduleMode]
+  );
 
   return (
     <section className="space-y-6" aria-label="Evidencias Forenses y Cadena de Custodia">
@@ -102,39 +178,40 @@ export default function EvidenceView({
 
           <button
             type="button"
-            onClick={requestExtensionSync}
-            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+            onClick={handleRefreshTraces}
+            disabled={syncing}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
           >
-            Refrescar Trazas
+            {syncing ? 'Refrescando...' : 'Refrescar Trazas'}
           </button>
 
-          {typeof onExportManifest === 'function' && (
-            <button
-              type="button"
-              onClick={() => onExportManifest(filteredTraces, normalizedTenant)}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
-            >
-              Exportar Manifiesto
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => handleExport(filteredTraces, normalizedTenant)}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+          >
+            Exportar Manifiesto
+          </button>
 
-          {typeof onSealBatch === 'function' && (
-            <button
-              type="button"
-              onClick={handleSeal}
-              disabled={sealing || filteredTraces.length === 0}
-              className="rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
-            >
-              {sealing ? 'Sellando...' : 'Sellar Lote'}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleSeal}
+            disabled={sealing || filteredTraces.length === 0}
+            className="rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+          >
+            {sealing ? 'Sellando...' : 'Sellar Lote'}
+          </button>
         </div>
       </div>
 
       {feedback && (
         <div
           role="status"
-          className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-3 text-xs text-emerald-300"
+          className={`rounded-lg border p-3 text-xs ${
+            isErrorFeedback
+              ? 'border-red-500/40 bg-red-950/40 text-red-300'
+              : 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
+          }`}
         >
           {feedback}
         </div>

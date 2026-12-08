@@ -1,0 +1,15 @@
+﻿{
+    "expediente":  "MS3V-RECON-VALID-2026-ALF-0521",
+    "orden_auditoria":  "IA-2026-VAL-AUD-8842-XF",
+    "titular":  "Alfonso Ferrer Torres (48553065L)",
+    "entidad":  "MS3V S.A.A.R.E. SL",
+    "timestamp_emision_utc":  "2026-12-08T19:17:33Z",
+    "artefacto_origen":  "EXPLICIT_HASH_INPUT",
+    "sha256_digest":  "251dc52bf808dd61e87bbd4d18c3b601a18a57ee2715d3c55d603304606fb866",
+    "root_digest_file":  "C:\\Users\\alfon\\Desktop\\CLOUD_ISV_DESARROLLO_AGOSTO\\03_MANIFIESTOS_CRIPTOGRAFICOS\\root_digest.sha256",
+    "rfc3161_tsa_url":  null,
+    "rfc3161_tsr_file":  null,
+    "estado_sellado_temporal":  "LOCAL_DIGEST_ANCHORED_PENDING_TSA",
+    "estado_custodia":  "CUSTODIA_INMUTABLE_LEY_1_2019",
+    "validez_procesal":  "Art_326_LEC"
+}

@@ -202,6 +202,21 @@ importers:
 
   apps/saare-console:
     dependencies:
+      '@saare/ai-orchestrator':
+        specifier: workspace:*
+        version: link:../../packages/ai-orchestrator
+      '@saare/audit-ledger':
+        specifier: workspace:*
+        version: link:../../packages/audit-ledger
+      '@saare/boundary-validator':
+        specifier: workspace:*
+        version: link:../../packages/boundary-validator
+      '@saare/entitlements':
+        specifier: workspace:*
+        version: link:../../packages/entitlements
+      '@saare/tenant-context':
+        specifier: workspace:*
+        version: link:../../packages/tenant-context
       dompurify:
         specifier: ^3.2.4
         version: 3.4.17

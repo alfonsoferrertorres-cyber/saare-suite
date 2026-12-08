@@ -1,13 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { GRC_MASTER_MATRIX, evaluateControlReadiness } from '../../config/grcMasterMatrix';
 import { StatusPill, ProgressBar } from '../../components/SharedUI';
+import { sanitizeTenantCode } from '../../services/apiService';
+import { API_ENDPOINTS } from '../../modules/registry';
 import ParentalGovernanceTab from './ParentalGovernanceTab';
 
 function normalizeTenantCode(raw) {
-  return String(raw || 'DEFAULT')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '_');
+  return sanitizeTenantCode(raw || '');
 }
 
 export default function GovernanceView({
@@ -22,7 +21,10 @@ export default function GovernanceView({
   const [activeSubTab, setActiveSubTab] = useState('FRAMEWORKS');
   const [selectedFrameworkId, setSelectedFrameworkId] = useState('ALL');
 
-  const normalizedTenantId = useMemo(() => normalizeTenantCode(tenantId), [tenantId]);
+  const normalizedTenantId = useMemo(() => {
+    const clean = normalizeTenantCode(tenantId);
+    return clean || 'SIN_TENANT';
+  }, [tenantId]);
 
   const frameworks = useMemo(() => {
     return Array.isArray(GRC_MASTER_MATRIX?.legalGovernance?.frameworks)
@@ -68,7 +70,7 @@ export default function GovernanceView({
           </h2>
           <p className="text-sm text-zinc-400">
             Tenant activo: <span className="font-mono text-zinc-200">{normalizedTenantId}</span> ·
-            Alineación EU AI Act, ISO/IEC 42001, ENS y DORA
+            Trust Anchor: <span className="font-mono text-zinc-300">{API_ENDPOINTS.vaultAnchor}</span>
           </p>
         </div>
 
@@ -261,6 +263,24 @@ export default function GovernanceView({
               ))
             )}
           </div>
+
+          {Array.isArray(activeRules) && activeRules.length > 0 && (
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Reglas Regex Personalizadas ({activeRules.length})
+              </h3>
+              <ul className="mt-3 divide-y divide-zinc-800/80 text-xs">
+                {activeRules.map((rule) => (
+                  <li key={rule.id} className="flex items-center justify-between gap-4 py-2">
+                    <span className="font-semibold text-zinc-200">{rule.name}</span>
+                    <code className="rounded bg-zinc-900 px-2 py-0.5 font-mono text-zinc-300">
+                      {rule.pattern}
+                    </code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 

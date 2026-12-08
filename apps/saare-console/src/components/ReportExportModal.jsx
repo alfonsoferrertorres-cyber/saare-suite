@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { generatePdfFromElement } from '../services/pdfGeneratorService';
 
 async function computeSha256Hex(input) {
@@ -12,6 +12,7 @@ async function computeSha256Hex(input) {
 async function resolveEvidenceIntegrityHash(evidence = {}) {
   const existingHash =
     evidence?.merkleRoot ||
+    evidence?.merkle_root ||
     evidence?.ms3v_hash ||
     evidence?.ms3vHash ||
     evidence?.hash ||
@@ -35,7 +36,7 @@ async function resolveEvidenceIntegrityHash(evidence = {}) {
   return await computeSha256Hex(canonicalTrace);
 }
 
-export default function ReportExportModal({ onClose, tenantId, evidences = [] }) {
+export function ReportExportModal({ onClose, tenantId, evidences = [] }) {
   const [exportFormat, setExportFormat] = useState('JSON');
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -70,7 +71,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
     const bundleMerkleRoot =
       enriched.length > 0
         ? await computeSha256Hex(enriched.map((item) => item.merkleRoot).join(':'))
-        : await computeSha256Hex(`EMPTY_BUNDLE:${safeTenantName}`);
+        : null;
 
     return { enriched, bundleMerkleRoot };
   };
@@ -87,25 +88,16 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
       if (exportFormat === 'JSON') {
         const reportData = {
           header: {
-            title: 'INFORME OFICIAL DE GOBERNANZA, CIBERSEGURIDAD Y CUMPLIMIENTO IA (SGP 1.0 / S.A.A.R.E.)',
+            title: 'INFORME DE GOBERNANZA Y CUMPLIMIENTO IA (SGP 1.0 / S.A.A.R.E.)',
             tenantId: safeTenantName,
             exportTimestamp,
             standard: 'ISO/IEC 42001:2023 / EU AI Act Art. 27 / DORA Regulation',
-            trustAnchor: 'https://vault.saare.es',
-            safeCreativeId: 'RPI-2607076315021',
             bundleMerkleRoot
           },
           summary: {
             totalEvidences: enriched.length,
             totalDenied: enriched.filter((e) => e.decision === 'DENY' || e.verdict === 'RECHAZADO').length,
             totalAllowed: enriched.filter((e) => e.decision === 'ALLOW' || e.verdict === 'PERMITIDO').length,
-            avgLatencyMs:
-              safeEvidences.length > 0
-                ? (
-                    safeEvidences.reduce((acc, curr) => acc + (Number(curr?.latency) || 0.84), 0) /
-                    safeEvidences.length
-                  ).toFixed(2)
-                : '0.84',
             bundleMerkleRoot
           },
           evidences: enriched
@@ -133,10 +125,16 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
           evidences: enriched
         });
         await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 100)));
-        await generatePdfFromElement(
+        const ok = await generatePdfFromElement(
           'official-report-draft-container',
-          `INFORME_OFICIAL_GRC_${fileSlug}`
+          {
+            filename: `INFORME_OFICIAL_GRC_${fileSlug}`,
+            tenantId: safeTenantName
+          }
         );
+        if (!ok) {
+          throw new Error('No se pudo generar el documento PDF.');
+        }
         setPreparedSnapshot(null);
         setIsGenerating(false);
         if (typeof onClose === 'function') onClose();
@@ -149,7 +147,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
   };
 
   const pdfSourceList = preparedSnapshot?.evidences || safeEvidences;
-  const pdfBundleRoot = preparedSnapshot?.bundleMerkleRoot || 'PENDIENTE_CALCULO_SHA256';
+  const pdfBundleRoot = preparedSnapshot?.bundleMerkleRoot || 'No disponible';
   const pdfIssuedAt = preparedSnapshot?.exportTimestamp
     ? new Date(preparedSnapshot.exportTimestamp).toLocaleString()
     : new Date().toLocaleString();
@@ -214,7 +212,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
               cursor: 'pointer'
             }}
           >
-            ✖
+            âœ–
           </button>
         </div>
 
@@ -248,7 +246,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
               marginBottom: '8px'
             }}
           >
-            FORMATO DE EXPORTACIÓN:
+            FORMATO DE EXPORTACIÃ“N:
           </label>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <button
@@ -371,16 +369,16 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
             <strong>Organismo / Tenant:</strong> {safeTenantName}
           </p>
           <p style={{ fontSize: '0.9rem' }}>
-            <strong>Fecha de Emisión:</strong> {pdfIssuedAt}
+            <strong>Fecha de EmisiÃ³n:</strong> {pdfIssuedAt}
           </p>
           <p style={{ fontSize: '0.9rem' }}>
-            <strong>Normativa de Aplicación:</strong> ISO/IEC 42001:2023 / EU AI Act Art. 27 / RGPD Art. 25
+            <strong>Normativa de AplicaciÃ³n:</strong> ISO/IEC 42001:2023 / EU AI Act Art. 27 / RGPD Art. 25
           </p>
           <p style={{ fontSize: '0.8rem', wordBreak: 'break-all' }}>
             <strong>Bundle Merkle Root (SHA-256):</strong> {pdfBundleRoot}
           </p>
           <hr />
-          <h3>Resumen Ejecutivo de Inspección Ex-Ante</h3>
+          <h3>Resumen Ejecutivo de InspecciÃ³n Ex-Ante</h3>
           <ul>
             <li>
               Total Eventos Inspeccionados: <strong>{pdfSourceList.length}</strong>
@@ -396,7 +394,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
               </strong>
             </li>
             <li>
-              Tráfico Conforme Permitido (ALLOW):{' '}
+              TrÃ¡fico Conforme Permitido (ALLOW):{' '}
               <strong>
                 {
                   pdfSourceList.filter(
@@ -423,7 +421,7 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
                       ID Evidencia
                     </th>
                     <th style={{ borderBottom: '1px solid #cbd5e1', textAlign: 'left', padding: '6px' }}>
-                      Decisión
+                      DecisiÃ³n
                     </th>
                     <th style={{ borderBottom: '1px solid #cbd5e1', textAlign: 'left', padding: '6px' }}>
                       Merkle Root / Hash
@@ -453,10 +451,12 @@ export default function ReportExportModal({ onClose, tenantId, evidences = [] })
           )}
           <hr />
           <p style={{ fontSize: '0.75rem', color: '#64748b' }}>
-            S.A.A.R.E. Console v10.0 / SGP 1.0 — Trust Anchor: https://vault.saare.es | Safe Creative ID: RPI-2607076315021
+            S.A.A.R.E. Console v10.0 / SGP 1.0 â€” Tenant: {safeTenantName}
           </p>
         </div>
       )}
     </div>
   );
 }
+export default ReportExportModal;
+

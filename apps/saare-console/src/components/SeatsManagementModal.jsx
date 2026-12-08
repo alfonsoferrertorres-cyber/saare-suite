@@ -20,6 +20,19 @@ const ROLE_CONFIG = {
   }
 };
 
+async function readFetchResult(res) {
+  if (!res) {
+    return { ok: false, status: 0, data: {} };
+  }
+  if (typeof res.json === 'function') {
+    const data = await res.json().catch(() => ({}));
+    return { ok: Boolean(res.ok), status: res.status || 0, data };
+  }
+  const ok = res.ok !== undefined ? Boolean(res.ok) : res.status >= 200 && res.status < 300;
+  const data = res.data && typeof res.data === 'object' ? res.data : res;
+  return { ok, status: res.status || (ok ? 200 : 500), data };
+}
+
 export default function SeatsManagementModal({ onClose, tenantId }) {
   const currentUser = api?.getCurrentUser?.() || {};
   const activeTenant = String(tenantId || currentUser.tenantId || '').trim();
@@ -48,25 +61,23 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
 
     setLoading(true);
     try {
-      const res = await saareFetch(
+      const rawRes = await saareFetch(
         `/api/v1/executive/seats?tenant=${encodeURIComponent(activeTenant)}`,
         {
           method: 'GET',
+          overrideTenant: activeTenant,
           headers: { 'x-saare-tenant': activeTenant }
         }
       );
 
-      if (!res || !res.ok) {
-        const errPayload = res ? await res.json().catch(() => ({})) : {};
-        throw new Error(
-          errPayload.message || errPayload.error || `Error HTTP ${res?.status || 'de red'}`
-        );
+      const { ok, status, data } = await readFetchResult(rawRes);
+      if (!ok) {
+        throw new Error(data?.message || data?.error || `Error HTTP ${status || 'de red'}`);
       }
 
-      const data = await res.json();
-      const usersList = Array.isArray(data.users) ? data.users : [];
-      const maxSeats = Math.max(1, Number(data.maxSeats) || 10);
-      const usedSeats = Number.isFinite(Number(data.usedSeats))
+      const usersList = Array.isArray(data?.users) ? data.users : [];
+      const maxSeats = Math.max(1, Number(data?.maxSeats) || 10);
+      const usedSeats = Number.isFinite(Number(data?.usedSeats))
         ? Number(data.usedSeats)
         : usersList.length;
 
@@ -121,8 +132,9 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
     setMsg({ text: '', type: '' });
 
     try {
-      const res = await saareFetch('/api/v1/executive/seats/assign', {
+      const rawRes = await saareFetch('/api/v1/executive/seats/assign', {
         method: 'POST',
+        overrideTenant: activeTenant,
         headers: {
           'Content-Type': 'application/json',
           'x-saare-tenant': activeTenant
@@ -135,9 +147,9 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
         })
       });
 
-      const data = res ? await res.json().catch(() => ({})) : {};
-      if (!res || !res.ok) {
-        throw new Error(data.message || data.error || 'No se pudo asignar el asiento en el servidor.');
+      const { ok, data } = await readFetchResult(rawRes);
+      if (!ok) {
+        throw new Error(data?.message || data?.error || 'No se pudo asignar el asiento en el servidor.');
       }
 
       setMsg({ text: `Asiento asignado correctamente a ${cleanEmail}`, type: 'success' });
@@ -519,11 +531,11 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                         </td>
                         <td style={{ padding: '10px 12px' }}>{getRoleBadge(u.role)}</td>
                         <td style={{ padding: '10px 12px', color: '#94a3b8' }}>
-                          {u.created_at || 'Activo'}
+                          {u.created_at || '—'}
                         </td>
                         <td style={{ padding: '10px 12px', textAlign: 'right' }}>
                           <span style={{ color: '#10b981', fontWeight: '800', fontSize: '0.7rem' }}>
-                            ● ACTIVO
+                            ● {u.status || 'ACTIVO'}
                           </span>
                         </td>
                       </tr>

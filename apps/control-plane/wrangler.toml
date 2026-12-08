@@ -1,34 +1,36 @@
-name = "saare-control-plane"
+name = "saare-control-plane-prod"
 main = "worker.js"
-compatibility_date = "2026-11-06"
+compatibility_date = "2026-09-27"
 compatibility_flags = ["nodejs_compat"]
-workers_dev = false
-preview_urls = false
 
-# ==========================================
-# ENTORNO DE PRODUCCIÓN MULTITENANT
-# ==========================================
+[vars]
+ENVIRONMENT = "production"
+SGP_SPEC_VERSION = "SAARE v8 (SGP 1.0)"
+AUTHOR_NAME = "Gabinete Técnico Comercial MS3V"
+EXPEDIENTE_ID = "MS3V-RECON-VALID-2026-ALF-0521"
+PUBLIC_API_URL = "https://api.saare.es/v1/chat/completions"
+CONSOLE_BASE_URL = "https://console.saare.es"
+DEFAULT_TENANT = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "saare-vault-d1"
+database_id = "27eedbe9-1e30-4e11-bd26-220c049f264a"
+
+[[kv_namespaces]]
+binding = "SAARE_VAULT_KV"
+id = "8dbfe21019834fc1bdefd9b66e4e810b"
 [env.production]
 name = "saare-control-plane-prod"
-routes = [
-  { pattern = "api.saare.es", custom_domain = true }
-]
 
 [env.production.vars]
 ENVIRONMENT = "production"
+SGP_SPEC_VERSION = "SAARE v8 (SGP 1.0)"
 AUTHOR_NAME = "Gabinete Técnico Comercial MS3V"
 EXPEDIENTE_ID = "MS3V-RECON-VALID-2026-ALF-0521"
-SGP_SPEC_VERSION = "SGP 1.0"
-WORKER_NAME = "saare-control-plane-prod"
-TRUST_ANCHOR = "https://vault.saare.es"
 PUBLIC_API_URL = "https://api.saare.es/v1/chat/completions"
-JURISDICTION = "EU-ES"
-POLICY_VERSION = "1.0.0"
-EIDAS_TSA_URL = "https://freetsa.org/tsr"
-EIDAS_TSA_PROTOCOL = "rfc3161"
-EIDAS_TSA_TIMEOUT_MS = "8000"
-ALLOW_FALLBACK_VAULT = "false"
-INFOBIP_BASE_URL = "https://api.infobip.com"
+CONSOLE_BASE_URL = "https://console.saare.es"
+DEFAULT_TENANT = ""
 
 [[env.production.d1_databases]]
 binding = "DB"
@@ -38,31 +40,3 @@ database_id = "27eedbe9-1e30-4e11-bd26-220c049f264a"
 [[env.production.kv_namespaces]]
 binding = "SAARE_VAULT_KV"
 id = "8dbfe21019834fc1bdefd9b66e4e810b"
-
-[[env.production.analytics_engine_datasets]]
-binding = "USAGE_ANALYTICS"
-dataset = "saare_tenant_usage"
-
-[env.production.observability]
-enabled = true
-
-[env.production.observability.logs]
-enabled = true
-head_sampling_rate = 0.25
-invocation_logs = true
-
-[env.production.triggers]
-crons = ["0 */6 * * *"]
-# ==========================================
-# ENTORNO DE STAGING / PRUEBAS
-# ==========================================
-[env.staging]
-name = "saare-control-plane-staging"
-workers_dev = true
-
-[env.staging.vars]
-ENVIRONMENT = "staging"
-AUTHOR_NAME = "Gabinete Técnico Comercial MS3V"
-EXPEDIENTE_ID = "MS3V-RECON-VALID-2026-ALF-0521"
-SGP_SPEC_VERSION = "SGP 1.0"
-WORKER_NAME = "saare-control-plane-staging"

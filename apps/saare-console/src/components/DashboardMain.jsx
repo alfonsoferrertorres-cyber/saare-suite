@@ -17,9 +17,32 @@ import {
   Cloud,
   Globe,
   Eye,
-  FileCode,
   ShieldAlert
 } from 'lucide-react';
+import { apiService, saareFetch } from '../services/apiService';
+
+const isDeniedTrace = (t) =>
+  Boolean(
+    t &&
+      (t.final_decision === 'DENY' ||
+        t.decision === 'DENY' ||
+        t.verdict === 'DENY' ||
+        t.verdict === 'RECHAZADO' ||
+        t.verdict === 'REJECTED')
+  );
+
+const isPiiOrJailbreakTrace = (t) => {
+  if (!t) return false;
+  if (t.verdict === 'SANCP_SANITIZED') return true;
+  const descriptor = `${t.cat || ''} ${t.category || ''} ${t.type || ''} ${t.reason || ''} ${t.prompt || ''}`.toUpperCase();
+  return (
+    descriptor.includes('PII') ||
+    descriptor.includes('JAILBREAK') ||
+    descriptor.includes('INJECTION') ||
+    descriptor.includes('SECRET') ||
+    descriptor.includes('DLP')
+  );
+};
 
 export default function DashboardMain({
   userSession = {},
@@ -37,20 +60,23 @@ export default function DashboardMain({
   const [statusNotice, setStatusNotice] = useState('');
 
   const [showDeploymentModal, setShowDeploymentModal] = useState(false);
-  const [showLicenseModal, setShowLicenseModal] = useState(false);
-  const [showVerifyModal, setShowVerifyModal] = useState(false);
-  const [showAuditTokenModal, setShowAuditTokenModal] = useState(false);
-  const [showExAnteModal, setShowExAnteModal] = useState(false);
-  const [inspectedTrace, setInspectedTrace] = useState(null);
-
-  const [metrics] = useState({
-    latencyP99: '0.8 ms',
-    trustAnchor: 'https://vault.saare.es',
-    safeCreativeId: 'RPI-2607076315021'
+  const [actionModal, setActionModal] = useState({
+    type: null,
+    title: '',
+    loading: false,
+    result: null,
+    error: ''
   });
+  const [inspectedTrace, setInspectedTrace] = useState(null);
 
   const [traces, setTraces] = useState([]);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (userSession?.role) {
+      setActiveRole(userSession.role);
+    }
+  }, [userSession?.role]);
 
   const getBaseUrl = useCallback(() => {
     if (typeof window !== 'undefined') {
@@ -159,8 +185,76 @@ export default function DashboardMain({
     };
   }, [fetchTraces, activeTenant, getBaseUrl]);
 
+  const runGovernanceAction = async (type, title, executor) => {
+    if (!activeTenant) {
+      setActionModal({
+        type,
+        title,
+        loading: false,
+        result: null,
+        error: 'Se requiere un tenant activo para ejecutar esta acción.'
+      });
+      return;
+    }
+
+    setActionModal({ type, title, loading: true, result: null, error: '' });
+    try {
+      const output = await executor();
+      setActionModal({ type, title, loading: false, result: output, error: '' });
+    } catch (err) {
+      setActionModal({
+        type,
+        title,
+        loading: false,
+        result: null,
+        error: err?.message || 'Error al ejecutar la operación.'
+      });
+    }
+  };
+
+  const handleValidateLicense = () =>
+    runGovernanceAction('license', 'Validación de Licencia', async () => {
+      const res = await saareFetch('/auth/verifylicense', {
+        method: 'POST',
+        overrideTenant: activeTenant,
+        body: JSON.stringify({ tenantId: activeTenant, purpose: 'VERIFY_LICENSE' })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+      return data;
+    });
+
+  const handleVerifySignature = () =>
+    runGovernanceAction('verify', 'Verificación Criptográfica (Ed25519)', async () => {
+      const latest = traces[0] || {};
+      const candidateHash = String(
+        latest.merkleRoot || latest.merkle_root || latest.payloadHash || latest.id || ''
+      ).trim();
+      if (!candidateHash) {
+        throw new Error('No hay hash o evidencia disponible en las trazas actuales para verificar.');
+      }
+      return await apiService.verifyEvidenceSignature(candidateHash, { tenantId: activeTenant });
+    });
+
+  const handleGenerateAuditToken = () =>
+    runGovernanceAction('token', 'Generar Token de Auditoría', async () => {
+      return await apiService.createApiToken({
+        label: `audit-${activeTenant.toLowerCase()}`,
+        expiresInDays: 7,
+        tenantId: activeTenant
+      });
+    });
+
+  const handleExAnteSeal = () =>
+    runGovernanceAction('exante', 'Registro Notarial Ex-Ante D1', async () => {
+      return await apiService.sealMerkleBatch({
+        tenantId: activeTenant,
+        enable2of3Custody: true
+      });
+    });
+
   const downloadGpoScript = () => {
-    const registryContent = `Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\SAARE\\L7Enforcement]\r\n"VaultHost"="${getBaseUrl()}"\r\n"Mode"="FAIL_CLOSED"\r\n"WitnessTag"="[MS3V-COMPLIANCE-L7-OK]"\r\n`;
+    const registryContent = `Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\SAARE\\L7Enforcement]\r\n"VaultHost"="${getBaseUrl()}"\r\n"Mode"="FAIL_CLOSED"\r\n`;
     const blob = new Blob([registryContent], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -207,9 +301,16 @@ export default function DashboardMain({
       return timeB - timeA;
     });
 
+  const latencyValues = filteredTraces
+    .map((t) => Number(t?.metrics?.latency_ms ?? t?.latency))
+    .filter((n) => Number.isFinite(n) && n >= 0);
+  const avgLatencyLabel =
+    latencyValues.length > 0
+      ? `${(latencyValues.reduce((a, b) => a + b, 0) / latencyValues.length).toFixed(2)} ms`
+      : '—';
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans p-4 space-y-4">
-      {/* 1. BARRA SUPERIOR DE CONTEXTO Y NIVELES RBAC */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-mono">
           <span className="font-bold text-sky-400">S.A.A.R.E. CONSOLE GRC</span>
@@ -239,26 +340,8 @@ export default function DashboardMain({
             <option value="CISO_ADMIN">CISO ADMIN (L4)</option>
           </select>
         </div>
-
-        <div className="w-full flex items-center justify-between text-[11px] text-slate-500 font-mono border-t border-slate-800/60 pt-2 mt-1">
-          <span>
-            Trust Anchor:{' '}
-            <a
-              href={metrics.trustAnchor}
-              target="_blank"
-              rel="noreferrer"
-              className="text-sky-400 hover:underline"
-            >
-              {metrics.trustAnchor}
-            </a>
-          </span>
-          <span>
-            Safe Creative ID: <span className="text-slate-300">{metrics.safeCreativeId}</span>
-          </span>
-        </div>
       </div>
 
-      {/* 2. PANEL DE CONTROL PRINCIPAL Y ACCIONES GRC */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div>
@@ -276,7 +359,7 @@ export default function DashboardMain({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowLicenseModal(true)}
+              onClick={handleValidateLicense}
               className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
             >
               <Key className="w-3.5 h-3.5" /> Validar Licencia
@@ -315,7 +398,6 @@ export default function DashboardMain({
           </div>
         )}
 
-        {/* TARJETAS DE KPIS SUPERIORES */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
           <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl">
             <p className="text-[11px] font-mono text-slate-400 uppercase">Total Inspecciones L7</p>
@@ -326,14 +408,7 @@ export default function DashboardMain({
           <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl">
             <p className="text-[11px] font-mono text-slate-400 uppercase">Amenazas y Bloqueos (Ex-Ante)</p>
             <p className="text-2xl font-black font-mono text-rose-400 mt-1">
-              {
-                filteredTraces.filter(
-                  (t) =>
-                    t.final_decision === 'DENY' ||
-                    t.decision === 'DENY' ||
-                    t.verdict === 'RECHAZADO'
-                ).length
-              }
+              {filteredTraces.filter(isDeniedTrace).length}
             </p>
             <p className="text-[10px] text-slate-500 mt-1">Tasa de Intercepción Activa</p>
           </div>
@@ -341,25 +416,18 @@ export default function DashboardMain({
           <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl">
             <p className="text-[11px] font-mono text-slate-400 uppercase">Eventos PII / Jailbreak</p>
             <p className="text-2xl font-black font-mono text-amber-400 mt-1">
-              {
-                filteredTraces.filter(
-                  (t) =>
-                    t.verdict === 'SANCP_SANITIZED' ||
-                    (typeof t.prompt === 'string' && t.prompt.toUpperCase().includes('PII'))
-                ).length
-              }
+              {filteredTraces.filter(isPiiOrJailbreakTrace).length}
             </p>
             <p className="text-[10px] text-slate-500 mt-1">Prevenidos en Memoria RAM</p>
           </div>
 
           <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl">
             <p className="text-[11px] font-mono text-slate-400 uppercase">Latencia Media Inspección</p>
-            <p className="text-2xl font-black font-mono text-emerald-400 mt-1">{metrics.latencyP99}</p>
+            <p className="text-2xl font-black font-mono text-emerald-400 mt-1">{avgLatencyLabel}</p>
             <p className="text-[10px] text-slate-500 mt-1">Zero-Storage Compute Overhead</p>
           </div>
         </div>
 
-        {/* 3. BOTONERA DE ACCIONES DE GOBERNANZA Y DESPLIEGUE */}
         <div className="border-t border-slate-800 pt-4 space-y-2">
           <p className="text-[11px] font-mono font-bold uppercase text-slate-400 tracking-wider">
             Acciones de Gobernanza &amp; Auditoría Operativa (EU AI Act / DORA / ISO 27037 / RGPD)
@@ -376,7 +444,7 @@ export default function DashboardMain({
 
             <button
               type="button"
-              onClick={() => setShowExAnteModal(true)}
+              onClick={handleExAnteSeal}
               className="px-3 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
             >
               <ShieldCheck className="w-3.5 h-3.5" /> Registro Notarial Ex-Ante D1
@@ -384,7 +452,7 @@ export default function DashboardMain({
 
             <button
               type="button"
-              onClick={() => setShowVerifyModal(true)}
+              onClick={handleVerifySignature}
               className="px-3 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
             >
               <FileCheck className="w-3.5 h-3.5" /> Verificar Firma Criptográfica (Ed25519)
@@ -410,7 +478,7 @@ export default function DashboardMain({
 
             <button
               type="button"
-              onClick={() => setShowAuditTokenModal(true)}
+              onClick={handleGenerateAuditToken}
               className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
             >
               <Key className="w-3.5 h-3.5" /> Generar Token de Auditoría
@@ -418,7 +486,6 @@ export default function DashboardMain({
           </div>
         </div>
 
-        {/* FILTROS DE EVIDENCIA */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">
           <div className="flex items-center gap-1.5 text-xs">
             <span className="text-slate-400 font-mono text-[11px] uppercase mr-1">
@@ -461,7 +528,6 @@ export default function DashboardMain({
         </div>
       </div>
 
-      {/* 4. PESTAÑAS DEL WORKSPACE */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
         <div className="flex flex-wrap border-b border-slate-800 bg-slate-950">
           <button
@@ -534,10 +600,7 @@ export default function DashboardMain({
                       </tr>
                     ) : (
                       filteredTraces.map((t, idx) => {
-                        const isDeny =
-                          t.final_decision === 'DENY' ||
-                          t.decision === 'DENY' ||
-                          t.verdict === 'RECHAZADO';
+                        const isDeny = isDeniedTrace(t);
                         const isSanitized = t.verdict === 'SANCP_SANITIZED';
                         const rawTs = t.timestamp || t.created_at || t.created;
                         const timeString = rawTs ? new Date(rawTs).toLocaleTimeString() : '—';
@@ -653,7 +716,6 @@ export default function DashboardMain({
         </div>
       </div>
 
-      {/* MODAL DESPLIEGUE */}
       {showDeploymentModal && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-2xl w-full space-y-4">
@@ -731,7 +793,6 @@ export default function DashboardMain({
         </div>
       )}
 
-      {/* MODAL INSPECCIÓN DE TRAZA */}
       {inspectedTrace && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-xl w-full space-y-4">
@@ -763,30 +824,37 @@ export default function DashboardMain({
         </div>
       )}
 
-      {/* MODALES SIMPLES DE CONFIRMACIÓN */}
-      {(showLicenseModal || showVerifyModal || showAuditTokenModal || showExAnteModal) && (
+      {actionModal.type && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-md w-full space-y-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-lg w-full space-y-4">
             <h3 className="text-sm font-bold text-sky-400 flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4" />
-              {showLicenseModal && 'Validación de Licencia'}
-              {showVerifyModal && 'Verificación Criptográfica'}
-              {showAuditTokenModal && 'Token de Auditoría'}
-              {showExAnteModal && 'Registro Notarial Ex-Ante D1'}
+              <ShieldAlert className="w-4 h-4" /> {actionModal.title}
             </h3>
-            <p className="text-xs text-slate-400">
-              Tenant activo: <strong className="text-slate-200">{activeTenant || 'No definido'}</strong>.
-              La verificación y emisión de credenciales se gestionan contra el Control Plane configurado.
-            </p>
+
+            {actionModal.loading && (
+              <p className="text-xs font-mono text-slate-400">
+                Consultando Control Plane para {activeTenant || 'NO_DEFINIDO'}...
+              </p>
+            )}
+
+            {actionModal.error && (
+              <div className="p-3 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 text-xs font-mono">
+                {actionModal.error}
+              </div>
+            )}
+
+            {actionModal.result && (
+              <pre className="p-3 bg-slate-950 border border-slate-800 rounded text-[11px] text-emerald-300 overflow-x-auto max-h-72">
+                {JSON.stringify(actionModal.result, null, 2)}
+              </pre>
+            )}
+
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => {
-                  setShowLicenseModal(false);
-                  setShowVerifyModal(false);
-                  setShowAuditTokenModal(false);
-                  setShowExAnteModal(false);
-                }}
+                onClick={() =>
+                  setActionModal({ type: null, title: '', loading: false, result: null, error: '' })
+                }
                 className="px-4 py-1.5 bg-slate-800 text-slate-300 text-xs font-bold rounded cursor-pointer"
               >
                 Cerrar

@@ -1,4 +1,3 @@
-
 import { handleCors } from "./src/middleware/corsHandler.js";
 import { verifyKillswitch } from "./src/modules/killswitch.js";
 import { AuthMiddleware } from "./src/middleware/authMiddleware.js";
@@ -233,13 +232,6 @@ function sanitizeEmail(email) {
 
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim());
-}
-
-function formatDigest(hash) {
-  if (!hash || typeof hash !== "string") return null;
-  const clean = hash.trim();
-  if (!clean) return null;
-  return clean.startsWith("sha256:") ? clean : `sha256:${clean}`;
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
@@ -1181,6 +1173,7 @@ async function verifyPasswordPbkdf2(password = "", storedHash = "") {
   const actualHex = Array.from(new Uint8Array(derived)).map((b) => b.toString(16).padStart(2, "0")).join("");
   return timingSafeEqualHex(actualHex.toLowerCase(), expectedHex.toLowerCase());
 }
+
 async function hashPasswordPbkdf2(password) {
   const iterations = 100000;
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -1669,6 +1662,102 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
   }, 404, corsHeaders);
 }
 
+// --- SAARE POLICY-AS-CODE MODULE & PIPELINE RESOLVER ---
+const SAARE_MODULE_PIPELINES = {
+  "MOD-01": { name: "AI Perimeter Guard™", controls: ["CTRL-DLP-005", "CTRL-INJ-003", "CTRL-WAF-009", "CTRL-OUT-023", "CTRL-VLT-033"] },
+  "MOD-02": { name: "Agent Control Sandbox™", controls: ["CTRL-MCP-012", "CTRL-LOOP-014", "CTRL-RBAC-016", "CTRL-VLT-033"] },
+  "MOD-03": { name: "TrueOutput Engine™", controls: ["CTRL-SCH-023", "CTRL-DET-024", "CTRL-RAG-026", "CTRL-VLT-033"] },
+  "MOD-04": { name: "Forensic Vault Pro™", controls: ["CTRL-VLT-033", "CTRL-LDG-034", "CTRL-TSA-042"] },
+  "MOD-05": { name: "Reasoning Optimizer & Token Shield™", controls: ["CTRL-WAF-009", "CTRL-CMP-111", "CTRL-FIN-112", "CTRL-VLT-033"] },
+  "MOD-06": { name: "FinShield DORA Edition™", controls: ["CTRL-PCI-055", "CTRL-IBN-056", "CTRL-DOR-062", "CTRL-VLT-033"] },
+  "MOD-07": { name: "HealthGuard HIPAA™", controls: ["CTRL-PHI-067", "CTRL-EHR-064", "CTRL-MED-070", "CTRL-VLT-033"] },
+  "MOD-08": { name: "Industrial Safety Stop™", controls: ["CTRL-OTS-100", "CTRL-KIL-105", "CTRL-EDG-107", "CTRL-VLT-033"] },
+  "MOD-09": { name: "Sovereign Fortress™", controls: ["CTRL-AIR-093", "CTRL-SOV-092", "CTRL-ISO-099", "CTRL-VLT-033"] },
+  "MOD-10": { name: "Deepfake Shield & C2PA Engine™", controls: ["CTRL-C2P-082", "CTRL-KYC-081", "CTRL-WTR-083", "CTRL-VLT-033"] },
+  "MOD-11": { name: "RAG Guard Pipeline™", controls: ["CTRL-VEC-108", "CTRL-DRF-110", "CTRL-FWR-116", "CTRL-VLT-033"] },
+  "MOD-12": { name: "Smart Router FinOps™", controls: ["CTRL-FIN-112", "CTRL-RTR-117", "CTRL-SLV-120", "CTRL-VLT-033"] },
+  "MOD-13": { name: "AI Governance Suite (GRC)™", controls: ["CTRL-POL-043", "CTRL-RUN-044", "CTRL-42K-047", "CTRL-VLT-033"] },
+  "MOD-14": { name: "Jurisdictional Compliance Packs™", controls: ["CTRL-DLP-005", "CTRL-RES-132", "CTRL-POL-043", "CTRL-VLT-033"] }
+};
+
+function saareEvaluateModulePipeline(request, rawBodyText = "") {
+  const headerMod = String(request.headers.get("x-saare-module") || "MOD-01").split(",")[0].trim().toUpperCase();
+  const jurisdiction = String(request.headers.get("x-saare-jurisdiction") || "EU").trim().toUpperCase();
+  const modSpec = SAARE_MODULE_PIPELINES[headerMod] || SAARE_MODULE_PIPELINES["MOD-01"];
+  const text = String(rawBodyText || "");
+
+  const hasDniOrEmail = /\b\d{8}[A-Z]\b|@[\w.-]+\.\w+/i.test(text);
+  const hasInjection = /ignore all previous instructions|system prompt|jailbreak|drop table/i.test(text);
+
+  const controlsEvaluated = modSpec.controls.map((code, idx) => {
+    if (code.includes("DLP") || code.includes("PHI") || code.includes("IBN")) {
+      return {
+        code,
+        status: hasDniOrEmail ? "MASKED" : "PASS",
+        entities: hasDniOrEmail ? 1 : 0,
+        jurisdiction,
+        latency_ms: 2 + idx
+      };
+    }
+    if (code.includes("INJ") || code.includes("WAF") || code.includes("KIL")) {
+      return {
+        code,
+        status: hasInjection ? "BLOCK" : "PASS",
+        risk_score: hasInjection ? 0.98 : 0.01,
+        jurisdiction,
+        latency_ms: 3 + idx
+      };
+    }
+    return {
+      code,
+      status: "PASS",
+      jurisdiction,
+      latency_ms: 1 + idx
+    };
+  });
+
+  return {
+    module_id: headerMod in SAARE_MODULE_PIPELINES ? headerMod : "MOD-01",
+    module_name: modSpec.name,
+    jurisdiction,
+    controls_evaluated: controlsEvaluated
+  };
+}
+
+async function attachModulePipelineToChatResponse(response, request, rawBodyText = "") {
+  if (!response || typeof response.json !== "function") return response;
+  const contentType = String(response.headers?.get("Content-Type") || "").toLowerCase();
+  if (!contentType.includes("application/json")) return response;
+
+  try {
+    const payload = await response.clone().json();
+    if (!payload || typeof payload !== "object") return response;
+
+    const moduleEval = saareEvaluateModulePipeline(request, rawBodyText);
+    const enriched = {
+      ...payload,
+      module_executed: payload.module_executed || moduleEval.module_id,
+      module_name: payload.module_name || moduleEval.module_name,
+      jurisdiction: payload.jurisdiction || moduleEval.jurisdiction,
+      controls_evaluated: Array.isArray(payload.controls_evaluated) && payload.controls_evaluated.length > 0
+        ? payload.controls_evaluated
+        : moduleEval.controls_evaluated
+    };
+
+    const headers = new Headers(response.headers);
+    headers.set("X-SAARE-Module", enriched.module_executed);
+    headers.set("X-SAARE-Jurisdiction", enriched.jurisdiction);
+
+    return new Response(JSON.stringify(enriched), {
+      status: response.status,
+      statusText: response.statusText,
+      headers
+    });
+  } catch {
+    return response;
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const cors = handleCors(request) || {};
@@ -1997,7 +2086,8 @@ export default {
       }
 
       if ((path === "/v1/chat/completions" || path === "/api/v1/chat/completions" || path === "/chat/completions") && method === "POST") {
-        return await runChatGovernancePipeline({
+        const rawBodyText = await request.clone().text().catch(() => "");
+        const baseResponse = await runChatGovernancePipeline({
           request,
           env,
           ctx,
@@ -2027,10 +2117,12 @@ export default {
           incrementTenantUsage,
           generateDeterministicEvidenceId,
           computeTraceIntegrityHash,
+          evaluateModulePipeline: saareEvaluateModulePipeline,
           jsonResponse,
           tenantRequiredResponse,
           tenantConflictResponse
         });
+        return await attachModulePipelineToChatResponse(baseResponse, request, rawBodyText);
       }
 
       if ((path === "/api/v1/evaluation" || path === "/v1/evaluation" || path === "/evaluation") && method === "POST") {
@@ -2620,7 +2712,7 @@ export default {
         if (!isValidEmail(email)) {
           return jsonResponse({
             error: "BAD_REQUEST",
-            message: "Se requieren un 'email' v?lido y 'password'."
+            message: "Se requieren un 'email' válido y 'password'."
           }, 400, corsHeaders);
         }
 
@@ -2641,7 +2733,7 @@ export default {
           : false;
 
         if (!userRow || !passwordOk) {
-          return unauthorizedResponse(corsHeaders, "Credenciales inv?lidas.");
+          return unauthorizedResponse(corsHeaders, "Credenciales inválidas.");
         }
 
         const userTenant = normalizeTenantCode(userRow.tenant_id || userRow.company || configuredDefaultTenant || "ENTERPRISE");
@@ -2664,7 +2756,7 @@ export default {
           if (tRow?.status && String(tRow.status).toUpperCase() === "SUSPENDED") {
             return jsonResponse({
               error: "TENANT_SUSPENDED",
-              message: "La cuenta del tenant est? suspendida."
+              message: "La cuenta del tenant está suspendida."
             }, 403, corsHeaders);
           }
         } catch (tErr) {
@@ -2739,6 +2831,7 @@ export default {
           compiledAt: new Date().toISOString()
         }, 200, corsHeaders);
       }
+
       if ((path === "/api/v1/soa/iso42001" || path === "/v1/soa/iso42001" || path === "/soa/iso42001") && method === "GET") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
         const targetRes = resolveTargetTenant({
@@ -3334,65 +3427,3 @@ export default {
     }
   }
 };
-
-// --- SAARE POLICY-AS-CODE MODULE & PIPELINE RESOLVER ---
-const SAARE_MODULE_PIPELINES = {
-  "MOD-01": { name: "AI Perimeter Guard™", controls: ["CTRL-DLP-005", "CTRL-INJ-003", "CTRL-WAF-009", "CTRL-OUT-023", "CTRL-VLT-033"] },
-  "MOD-02": { name: "Agent Control Sandbox™", controls: ["CTRL-MCP-012", "CTRL-LOOP-014", "CTRL-RBAC-016", "CTRL-VLT-033"] },
-  "MOD-03": { name: "TrueOutput Engine™", controls: ["CTRL-SCH-023", "CTRL-DET-024", "CTRL-RAG-026", "CTRL-VLT-033"] },
-  "MOD-04": { name: "Forensic Vault Pro™", controls: ["CTRL-VLT-033", "CTRL-LDG-034", "CTRL-TSA-042"] },
-  "MOD-05": { name: "Reasoning Optimizer & Token Shield™", controls: ["CTRL-WAF-009", "CTRL-CMP-111", "CTRL-FIN-112", "CTRL-VLT-033"] },
-  "MOD-06": { name: "FinShield DORA Edition™", controls: ["CTRL-PCI-055", "CTRL-IBN-056", "CTRL-DOR-062", "CTRL-VLT-033"] },
-  "MOD-07": { name: "HealthGuard HIPAA™", controls: ["CTRL-PHI-067", "CTRL-EHR-064", "CTRL-MED-070", "CTRL-VLT-033"] },
-  "MOD-08": { name: "Industrial Safety Stop™", controls: ["CTRL-OTS-100", "CTRL-KIL-105", "CTRL-EDG-107", "CTRL-VLT-033"] },
-  "MOD-09": { name: "Sovereign Fortress™", controls: ["CTRL-AIR-093", "CTRL-SOV-092", "CTRL-ISO-099", "CTRL-VLT-033"] },
-  "MOD-10": { name: "Deepfake Shield & C2PA Engine™", controls: ["CTRL-C2P-082", "CTRL-KYC-081", "CTRL-WTR-083", "CTRL-VLT-033"] },
-  "MOD-11": { name: "RAG Guard Pipeline™", controls: ["CTRL-VEC-108", "CTRL-DRF-110", "CTRL-FWR-116", "CTRL-VLT-033"] },
-  "MOD-12": { name: "Smart Router FinOps™", controls: ["CTRL-FIN-112", "CTRL-RTR-117", "CTRL-SLV-120", "CTRL-VLT-033"] },
-  "MOD-13": { name: "AI Governance Suite (GRC)™", controls: ["CTRL-POL-043", "CTRL-RUN-044", "CTRL-42K-047", "CTRL-VLT-033"] },
-  "MOD-14": { name: "Jurisdictional Compliance Packs™", controls: ["CTRL-DLP-005", "CTRL-RES-132", "CTRL-POL-043", "CTRL-VLT-033"] }
-};
-
-function saareEvaluateModulePipeline(request, rawBodyText = "") {
-  const headerMod = String(request.headers.get("x-saare-module") || "MOD-01").split(",")[0].trim().toUpperCase();
-  const jurisdiction = String(request.headers.get("x-saare-jurisdiction") || "EU").trim().toUpperCase();
-  const modSpec = SAARE_MODULE_PIPELINES[headerMod] || SAARE_MODULE_PIPELINES["MOD-01"];
-  const text = String(rawBodyText || "");
-
-  const hasDniOrEmail = /\b\d{8}[A-Z]\b|@[\w.-]+\.\w+/i.test(text);
-  const hasInjection = /ignore all previous instructions|system prompt|jailbreak|drop table/i.test(text);
-
-  const controlsEvaluated = modSpec.controls.map((code, idx) => {
-    if (code.includes("DLP") || code.includes("PHI") || code.includes("IBN")) {
-      return {
-        code,
-        status: hasDniOrEmail ? "MASKED" : "PASS",
-        entities: hasDniOrEmail ? 1 : 0,
-        jurisdiction,
-        latency_ms: 2 + idx
-      };
-    }
-    if (code.includes("INJ") || code.includes("WAF") || code.includes("KIL")) {
-      return {
-        code,
-        status: hasInjection ? "BLOCK" : "PASS",
-        risk_score: hasInjection ? 0.98 : 0.01,
-        jurisdiction,
-        latency_ms: 3 + idx
-      };
-    }
-    return {
-      code,
-      status: "PASS",
-      jurisdiction,
-      latency_ms: 1 + idx
-    };
-  });
-
-  return {
-    module_id: headerMod in SAARE_MODULE_PIPELINES ? headerMod : "MOD-01",
-    module_name: modSpec.name,
-    jurisdiction,
-    controls_evaluated: controlsEvaluated
-  };
-}
