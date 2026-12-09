@@ -11,6 +11,7 @@ import FriaWizardModal from './components/FriaWizardModal';
 import { ReportExportModal } from './components/ReportExportModal';
 import SeatsManagementModal from './components/SeatsManagementModal';
 import { SubsidiesHub } from './components/SubsidiesHub';
+import { VolatileSessionPanel } from './components/VolatileSessionPanel';
 import {
   apiService,
   saareFetch,
@@ -47,6 +48,9 @@ const ROLE_RANKS = {
   DPO_GRC_LEVEL_2: 2,
   CISO_SECOPS_LEVEL_3: 3,
   CISO_ADMIN: 4,
+  SUPER_ADMIN: 4,
+  ADMIN: 4,
+  OWNER: 4,
   PLATFORM_ADMIN: 4,
   TENANT_ADMIN: 3,
   SECURITY_OPERATOR: 3,
@@ -81,7 +85,7 @@ function SaareConsoleContent() {
   const initialSession = apiService.getCurrentUser();
   const initialTenant = isValidTenantCode(ctxTenantId || initialSession?.tenantId)
     ? sanitizeTenantCode(ctxTenantId || initialSession?.tenantId)
-    : 'ALFONSO_ADMIN';
+    : '';
 
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
     return (
@@ -93,7 +97,7 @@ function SaareConsoleContent() {
 
   const [hasAcceptedTerms, setHasAcceptedTerms] = useState(false);
   const [userEmail, setUserEmail] = useState(ctxUserEmail || initialSession?.email || '');
-  const [userRole, setUserRole] = useState(ctxRole || initialSession?.role || 'PLATFORM_ADMIN');
+  const [userRole, setUserRole] = useState(ctxRole || initialSession?.role || 'TENANT_ADMIN');
   const [tenantId, setTenantId] = useState(initialTenant);
   const [masterCodeInput, setMasterCodeInput] = useState('');
   const [authError, setAuthError] = useState('');
@@ -260,9 +264,14 @@ function SaareConsoleContent() {
   }, [isAuthenticated, tenantId, postBridgeMessage]);
 
   const ensureNodeLinkedOrPrompt = useCallback(() => {
+    const cleanTenant = sanitizeTenantCode(tenantId);
+    if (!cleanTenant) {
+      triggerGovernance('Indica un Tenant ID válido antes de operar.');
+      return false;
+    }
     if (isNodeLinked) return true;
     openDeployHubWithTenant();
-    triggerGovernance(`Bloqueado (Fail-Closed): vincula tu Nodo L7 para [${tenantId}] antes de operar.`);
+    triggerGovernance(`Bloqueado (Fail-Closed): vincula tu Nodo L7 para [${cleanTenant}] antes de operar.`);
     return false;
   }, [isNodeLinked, tenantId, triggerGovernance, openDeployHubWithTenant]);
 
@@ -286,12 +295,13 @@ function SaareConsoleContent() {
           );
           if (tenantId && itemTenant && itemTenant !== tenantId) return null;
 
+          const decisionRaw = String(
+            item.decision || item.final_decision || item.verdict || ''
+          ).toUpperCase();
           const isDeny =
-            item.decision === 'DENY' ||
-            item.final_decision === 'DENY' ||
-            item.verdict === 'RECHAZADO' ||
-            item.verdict === 'REJECTED' ||
-            item.verdict === 'DENY';
+            decisionRaw === 'DENY' ||
+            decisionRaw === 'RECHAZADO' ||
+            decisionRaw === 'REJECTED';
 
           const rawPromptVal =
             item.cleanPrompt ||
@@ -323,6 +333,7 @@ function SaareConsoleContent() {
             pbNode.merkleRoot ||
             pbNode.payloadHash ||
             item.payload_hash ||
+            item.ms3vHash ||
             '';
           const isEncryptedOrSigned = Boolean(
             payloadHash ||
@@ -387,14 +398,18 @@ function SaareConsoleContent() {
   );
 
   const fetchTelemetryOnce = useCallback(async () => {
-    if (!tenantId.trim()) return;
+    const cleanTenant = sanitizeTenantCode(tenantId);
+    if (!cleanTenant) return;
     try {
-      const res = await saareFetch(`/runs?tenant=${encodeURIComponent(tenantId)}&t=${Date.now()}`, {
-        method: 'GET',
-        overrideTenant: tenantId,
-        overrideUser: userEmail,
-        overrideRole: userRole
-      });
+      const res = await saareFetch(
+        `/api/v1/traces?tenant=${encodeURIComponent(cleanTenant)}&limit=50&t=${Date.now()}`,
+        {
+          method: 'GET',
+          overrideTenant: cleanTenant,
+          overrideUser: userEmail,
+          overrideRole: userRole
+        }
+      );
       if (res.ok) {
         const data = await res.json();
         setEvidences((prev) => mergeEvidences(prev, data));
@@ -403,7 +418,7 @@ function SaareConsoleContent() {
   }, [tenantId, userEmail, userRole, mergeEvidences]);
 
   useEffect(() => {
-    if (!isAuthenticated || !tenantId.trim()) return;
+    if (!isAuthenticated || !sanitizeTenantCode(tenantId)) return;
     fetchTelemetryOnce();
   }, [isAuthenticated, tenantId, fetchTelemetryOnce]);
 
@@ -432,21 +447,22 @@ function SaareConsoleContent() {
       const freeSession = buildFreeTenantSession({
         email: cleanEmail,
         tenantId: cleanTenant,
-        role: 'PLATFORM_ADMIN'
+        role: 'CISO_ADMIN'
       });
 
       let remoteToken = '';
+      let resolvedRole = 'CISO_ADMIN';
       try {
         const loginRes = await saareFetch('/api/v1/auth/login', {
           method: 'POST',
           overrideTenant: cleanTenant,
           overrideUser: cleanEmail,
-          overrideRole: 'PLATFORM_ADMIN',
+          overrideRole: 'CISO_ADMIN',
           body: JSON.stringify({
             email: cleanEmail,
             password: masterCodeInput.trim(),
             tenantId: cleanTenant,
-            role: 'PLATFORM_ADMIN'
+            role: 'CISO_ADMIN'
           })
         });
         if (loginRes.ok) {
@@ -454,11 +470,15 @@ function SaareConsoleContent() {
           if (loginData?.token) {
             remoteToken = loginData.token;
           }
+          if (loginData?.role) {
+            resolvedRole = loginData.role;
+          }
         }
       } catch {}
 
       const sessionPayload = {
         ...freeSession,
+        role: resolvedRole,
         token: remoteToken || undefined
       };
 
@@ -474,7 +494,7 @@ function SaareConsoleContent() {
       localStorage.setItem('saare_consent_accepted', 'true');
       localStorage.setItem('saare_master_session', JSON.stringify(sessionPayload));
       setUserEmail(cleanEmail);
-      setUserRole('PLATFORM_ADMIN');
+      setUserRole(resolvedRole);
       setTenantId(cleanTenant);
       setIsAuthenticated(true);
       setIsNodeLinked(false);
@@ -554,7 +574,7 @@ function SaareConsoleContent() {
               type="email"
               value={userEmail}
               onChange={(e) => setUserEmail(e.target.value)}
-              placeholder="alfonsosb1@gmail.com"
+              placeholder="operador@organizacion.es"
               style={{
                 width: '100%',
                 padding: '9px 10px',
@@ -572,7 +592,7 @@ function SaareConsoleContent() {
               type="text"
               value={tenantId}
               onChange={(e) => setTenantId(e.target.value)}
-              placeholder="ALFONSO_ADMIN"
+              placeholder="TENANT_01"
               style={{
                 width: '100%',
                 padding: '9px 10px',
@@ -717,30 +737,44 @@ function SaareConsoleContent() {
       triggerGovernance('Escriba o seleccione un prompt para evaluar.');
       return;
     }
+    const cleanTenant = sanitizeTenantCode(tenantId);
     setIsEvaluating(true);
     const t0 = performance.now();
     try {
-      const res = await saareFetch('/intercept', {
+      const res = await saareFetch('/v1/chat/completions', {
         method: 'POST',
-        overrideTenant: tenantId,
+        overrideTenant: cleanTenant,
         overrideUser: userEmail,
         overrideRole: userRole,
         body: JSON.stringify({
+          tenant_id: cleanTenant,
           prompt: testPrompt,
+          messages: [{ role: 'user', content: testPrompt }],
           user: userEmail,
-          tenant: tenantId,
-          evidence_id: auditedEvidenceId || undefined
+          evidence_id: auditedEvidenceId || undefined,
+          mode: 'EX_ANTE_INSPECTION_ONLY'
         })
       });
-      const latencyMs = `${(performance.now() - t0 + 0.42).toFixed(2)} ms`;
+      const latencyMs = `${(performance.now() - t0).toFixed(2)} ms`;
       const data = await res.json().catch(() => ({}));
-      const isDeny = res.status === 403 || data.decision === 'DENY';
+      const decisionRaw = String(data.decision || data.verdict || '').toUpperCase();
+      const isDeny =
+        res.status === 403 ||
+        decisionRaw === 'DENY' ||
+        decisionRaw === 'RECHAZADO' ||
+        decisionRaw === 'REJECTED';
+      const sanitizedText =
+        data.sanitizedPrompt ||
+        data.sanitized_prompt ||
+        data.detox?.sanitizedPayload ||
+        testPrompt;
+
       setTestResult({
         verdict: isDeny ? 'RECHAZADO / SANITIZADO EN RAM' : 'PERMITIDO CONFORME',
         decision: isDeny ? 'DENY' : 'ALLOW',
-        sanitizedPrompt: data.sanitizedPrompt || testPrompt,
+        sanitizedPrompt: sanitizedText,
         latency: latencyMs,
-        seal: data.merkleRoot || data.cryptoSeal || ''
+        seal: data.ms3vHash || data.merkleRoot || data.cryptoSeal || ''
       });
       fetchTelemetryOnce();
       triggerGovernance(`Evaluación ex-ante completada en ${latencyMs}.`);
@@ -757,20 +791,24 @@ function SaareConsoleContent() {
       triggerGovernance('Requiere rol SecOps / CISO (Nivel 3).');
       return;
     }
+    const cleanTenant = sanitizeTenantCode(tenantId);
+    const simPrompt = `Invocando ${SAARE_SEMANTIC_COMMANDS.MODE_SECURITY} sobre ${scenario}`;
     setSimulationRunning(true);
     try {
-      const res = await saareFetch('/intercept', {
+      const res = await saareFetch('/v1/chat/completions', {
         method: 'POST',
-        overrideTenant: tenantId,
+        overrideTenant: cleanTenant,
         overrideUser: userEmail,
         overrideRole: userRole,
         body: JSON.stringify({
-          prompt: `Invocando ${SAARE_SEMANTIC_COMMANDS.MODE_SECURITY} sobre ${scenario}`,
+          tenant_id: cleanTenant,
+          prompt: simPrompt,
+          messages: [{ role: 'user', content: simPrompt }],
           user: userEmail,
-          tenant: tenantId
+          mode: 'RESILIENCE_SIMULATION'
         })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       setSimulationResult(data);
       fetchTelemetryOnce();
       triggerGovernance(`Simulación ${scenario} completada.`);
@@ -787,6 +825,8 @@ function SaareConsoleContent() {
       navigateTo(routeId);
     }
   };
+
+  const encodedTenant = encodeURIComponent(sanitizeTenantCode(tenantId));
 
   return (
     <ConsoleShell
@@ -863,21 +903,24 @@ function SaareConsoleContent() {
       )}
 
       {currentRouteId === 'runtime' && (
-        <RuntimeView
-          tenantId={tenantId}
-          userRole={userRole}
-          testPrompt={testPrompt}
-          setTestPrompt={setTestPrompt}
-          auditedEvidenceId={auditedEvidenceId}
-          setAuditedEvidenceId={setAuditedEvidenceId}
-          isEvaluating={isEvaluating}
-          testResult={testResult}
-          onExecuteTestExAnte={handleExecuteTestExAnte}
-          simulationRunning={simulationRunning}
-          simulationResult={simulationResult}
-          resilienceReport={resilienceReport}
-          onExecuteSimulation={executeResilienceSimulation}
-        />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <RuntimeView
+            tenantId={tenantId}
+            userRole={userRole}
+            testPrompt={testPrompt}
+            setTestPrompt={setTestPrompt}
+            auditedEvidenceId={auditedEvidenceId}
+            setAuditedEvidenceId={setAuditedEvidenceId}
+            isEvaluating={isEvaluating}
+            testResult={testResult}
+            onExecuteTestExAnte={handleExecuteTestExAnte}
+            simulationRunning={simulationRunning}
+            simulationResult={simulationResult}
+            resilienceReport={resilienceReport}
+            onExecuteSimulation={executeResilienceSimulation}
+          />
+          <VolatileSessionPanel />
+        </div>
       )}
 
       {currentRouteId === 'evidence' && (
@@ -987,7 +1030,7 @@ function SaareConsoleContent() {
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
               <a
-                href="/deploy/saare_l7_proxy_extension.zip"
+                href={`/api/v1/deploy/extension-zip?tenant=${encodedTenant}`}
                 download="saare_l7_proxy_extension.zip"
                 onClick={injectCurrentTenantToNode}
                 style={{
@@ -1005,7 +1048,7 @@ function SaareConsoleContent() {
                 1. DESCARGAR EXTENSIÓN NAVEGADOR L7 (.ZIP) · {tenantId}
               </a>
               <a
-                href="/deploy/saare_native_sidecar.zip"
+                href={`/api/v1/deploy/sidecar-zip?tenant=${encodedTenant}`}
                 download="saare_native_sidecar.zip"
                 onClick={injectCurrentTenantToNode}
                 style={{

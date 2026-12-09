@@ -1,45 +1,29 @@
-// saare-console/vite.config.js — Configuración SPA optimizada para Vite y Cloudflare Pages
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
-  base: '/',
+  envPrefix: ['VITE_', 'SAARE_'],
   server: {
-    port: 3000,
-    strictPort: true
+    port: 5173,
+    host: true,
+    strictPort: false
   },
   preview: {
     port: 4173,
-    strictPort: true
+    host: true
   },
   build: {
     outDir: 'dist',
-    target: 'es2022',
+    emptyOutDir: true,
     sourcemap: false,
-    chunkSizeWarningLimit: 1000,
+    target: 'es2022',
+    chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          const normalizedId = id.replace(/\\/g, '/');
-
-          if (!normalizedId.includes('/node_modules/')) {
-            return undefined;
-          }
-
-          if (
-            normalizedId.includes('/node_modules/react/') ||
-            normalizedId.includes('/node_modules/react-dom/') ||
-            normalizedId.includes('/node_modules/scheduler/')
-          ) {
-            return 'vendor-react';
-          }
-
-          if (normalizedId.includes('/node_modules/lucide-react/')) {
-            return 'vendor-icons';
-          }
-
-          return 'vendor-deps';
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom'],
+          'vendor-icons': ['lucide-react']
         }
       }
     }

@@ -14,11 +14,15 @@ export default function ConsultantPortfolioAndGRC({
     return Array.isArray(GRC_MASTER_MATRIX?.controls) ? GRC_MASTER_MATRIX.controls : [];
   }, []);
 
-  const workflowSteps = useMemo(() => {
-    return Array.isArray(GRC_MASTER_MATRIX?.consultantWorkflow)
-      ? GRC_MASTER_MATRIX.consultantWorkflow
+  const frameworks = useMemo(() => {
+    return Array.isArray(GRC_MASTER_MATRIX?.legalGovernance?.frameworks)
+      ? GRC_MASTER_MATRIX.legalGovernance.frameworks
       : [];
   }, []);
+
+  const requiresMerkleBatch = Boolean(
+    GRC_MASTER_MATRIX?.consultantWorkflow?.merkleBatchRequiredForGrantExport
+  );
 
   const filteredTenants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -37,16 +41,18 @@ export default function ConsultantPortfolioAndGRC({
       <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 md:flex-row md:items-center">
         <div>
           <h3 className="text-lg font-bold text-white">
-            Cartera Multi-Tenant de ConsultorÃƒÂ­a & AuditorÃƒÂ­a GRC
+            Cartera Multi-Tenant de Consultoría & Auditoría GRC
           </h3>
           <p className="text-xs text-zinc-400">
-            Sincronizado con la Matriz Maestra GRC ({controls.length} controles activos)
+            Sincronizado con {GRC_MASTER_MATRIX?.standard || 'SAARE-GRC-MASTER-MATRIX'} v
+            {GRC_MASTER_MATRIX?.governanceVersion || '1.0.0'} ({controls.length} controles activos)
+            {requiresMerkleBatch ? ' · Lote Merkle obligatorio para exportación de ayudas' : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <label htmlFor="consultant-tenant-search" className="sr-only">
-            Buscar organizaciÃƒÂ³n
+            Buscar organización
           </label>
           <input
             id="consultant-tenant-search"
@@ -67,26 +73,22 @@ export default function ConsultantPortfolioAndGRC({
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200"
           >
             <option value="ALL">Todas las fases</option>
-            <option value="DIAGNOSIS">DiagnÃƒÂ³stico</option>
+            <option value="DIAGNOSIS">Diagnóstico</option>
             <option value="IMPLEMENTATION">Despliegue L7</option>
             <option value="CERTIFIED">Auditado / Sellado</option>
           </select>
         </div>
       </div>
 
-      {workflowSteps.length > 0 && (
-        <div className="grid gap-3 md:grid-cols-4">
-          {workflowSteps.map((step, idx) => (
-            <div
-              key={step.id || idx}
-              className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5"
+      {frameworks.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {frameworks.map((fw) => (
+            <span
+              key={fw}
+              className="rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-300"
             >
-              <div className="text-[11px] font-mono uppercase text-red-400">
-                Fase {idx + 1}
-              </div>
-              <div className="mt-1 text-sm font-semibold text-zinc-100">{step.title}</div>
-              <p className="mt-1 text-xs text-zinc-400">{step.description}</p>
-            </div>
+              {fw}
+            </span>
           ))}
         </div>
       )}
@@ -94,7 +96,7 @@ export default function ConsultantPortfolioAndGRC({
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {filteredTenants.length === 0 ? (
           <div className="col-span-full rounded-xl border border-zinc-800 bg-zinc-950/60 p-8 text-center text-sm text-zinc-400">
-            No se encontraron organizaciones que coincidan con el criterio de bÃƒÂºsqueda.
+            No se encontraron organizaciones que coincidan con el criterio de búsqueda.
           </div>
         ) : (
           filteredTenants.map((tenant) => {
@@ -126,7 +128,10 @@ export default function ConsultantPortfolioAndGRC({
 
                 <div className="mt-4 flex items-center justify-between border-t border-zinc-800/80 pt-3">
                   <span className="text-xs text-zinc-400">
-                    Plazas: <strong className="text-zinc-200">{tenant.seatsUsed ?? 0}/{tenant.seatsLimit ?? 5}</strong>
+                    Plazas:{' '}
+                    <strong className="text-zinc-200">
+                      {tenant.seatsUsed ?? 0}/{tenant.seatsLimit ?? 5}
+                    </strong>
                   </span>
                   {typeof onSelectTenant === 'function' && (
                     <button

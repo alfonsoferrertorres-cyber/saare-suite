@@ -1,4 +1,4 @@
-// saare-l7-extension/content_bridge.js
+// saare-l7-proxy-extension/contentScript.js
 (() => {
   const DEFAULT_GATEWAY = 'https://api.saare.es/v1/chat/completions';
   const CONSOLE_SOURCE = 'SAARE_CONSOLE_WEB';
@@ -43,8 +43,8 @@
     gatewayUrl: normalizeGateway(cfg.gatewayUrl || cfg.apiUrl || DEFAULT_GATEWAY),
     apiUrl: normalizeGateway(cfg.apiUrl || cfg.gatewayUrl || DEFAULT_GATEWAY),
     tenantId: sanitizeTenant(cfg.tenantId || ''),
-    browserProfile: String(cfg.browserProfile || 'Chrome_Perfil_Cliente_01').trim(),
-    clientProfile: String(cfg.clientProfile || 'Perfil_Auditoria_L7').trim(),
+    browserProfile: String(cfg.browserProfile || 'Profile_Default_01').trim(),
+    clientProfile: String(cfg.clientProfile || 'Audit_Profile_L7').trim(),
     userEmail: String(cfg.userEmail || '').trim().toLowerCase(),
     failClosed: cfg.failClosed !== false,
     synced: Boolean(cfg.synced),
@@ -135,8 +135,8 @@
       gatewayUrl: gateway,
       apiUrl: gateway,
       tenantId: cleanTenant,
-      browserProfile: String(rawPayload.browserProfile || 'Chrome_Perfil_Cliente_01').trim(),
-      clientProfile: String(rawPayload.clientProfile || 'Perfil_Auditoria_L7').trim(),
+      browserProfile: String(rawPayload.browserProfile || 'Profile_Default_01').trim(),
+      clientProfile: String(rawPayload.clientProfile || 'Audit_Profile_L7').trim(),
       apiKey: rawPayload.apiKey !== undefined ? String(rawPayload.apiKey || '').trim() : undefined,
       userEmail: String(rawPayload.userEmail || rawPayload.email || '').trim().toLowerCase(),
       failClosed: rawPayload.failClosed !== false,
@@ -189,8 +189,13 @@
     );
   };
 
-  const handleGetNodeConfig = async (origin = window.location.origin) => {
-    const bgResponse = await sendRuntimeMessage({ action: 'GET_NODE_CONFIG' });
+  const handleGetNodeConfig = async (rawPayload = {}, origin = window.location.origin) => {
+    const requestedTenant = sanitizeTenant(rawPayload?.tenantId || rawPayload?.tenant || '');
+    const bgResponse = await sendRuntimeMessage({
+      action: 'GET_NODE_CONFIG',
+      tenantId: requestedTenant
+    });
+
     if (bgResponse?.success && bgResponse?.config) {
       const publicSummary = toPublicNodeSummary(bgResponse.config);
       emitToPage(
@@ -232,7 +237,7 @@
         const filteredTraces = effectiveTenant
           ? allTraces.filter((item) => {
               const itemTenant = sanitizeTenant(item?.tenant_id || item?.tenant || '');
-              return !itemTenant || itemTenant === effectiveTenant;
+              return itemTenant === effectiveTenant;
             })
           : allTraces;
 
@@ -251,10 +256,12 @@
 
   const handleInspectPrompt = async (rawPayload = {}, origin = window.location.origin) => {
     const prompt = String(rawPayload?.prompt ?? rawPayload?.payload ?? '');
+    const tenantFromReq = sanitizeTenant(rawPayload?.tenantId || rawPayload?.tenant || '');
     const bgResponse = await sendRuntimeMessage({
       action: 'INSPECT_PROMPT_EX_ANTE',
       payload: prompt,
       prompt,
+      tenantId: tenantFromReq,
       attachment_content: rawPayload?.attachment_content || '',
       attachment_name: rawPayload?.attachment_name || '',
       userAction: rawPayload?.userAction || 'CONSOLE_BRIDGE_INSPECTION',
@@ -262,7 +269,9 @@
     });
 
     const verdict = bgResponse?.verdict || null;
-    const tenantFromCfg = sanitizeTenant(rawPayload?.tenantId || verdict?.alarm?.tenant || '');
+    const tenantFromCfg = sanitizeTenant(
+      tenantFromReq || verdict?.tenant_id || verdict?.alarm?.tenant || ''
+    );
 
     if (verdict) {
       const traceRecord = {
@@ -305,7 +314,7 @@
         break;
       case 'SAARE_GET_NODE_CONFIG':
       case 'GET_NODE_CONFIG':
-        await handleGetNodeConfig(origin);
+        await handleGetNodeConfig(payload, origin);
         break;
       case 'SAARE_GET_EVIDENCE_TRACES':
       case 'SAARE_SYNC_EVIDENCE_VAULT':
@@ -364,12 +373,24 @@
 
       if (changes.lastDetoxStatus?.newValue) {
         const detox = changes.lastDetoxStatus.newValue;
-        const tenantFromDetox = sanitizeTenant(detox?.alarm?.tenant || '');
+        const activeTenant = sanitizeTenant(
+          changes.saareL7NodeConfig?.newValue?.tenantId ||
+            changes.saareConfig?.newValue?.tenantId ||
+            ''
+        );
+        const tenantFromDetox = sanitizeTenant(
+          detox?.alarm?.tenant || detox?.tenantId || detox?.tenant_id || ''
+        );
+        if (activeTenant && tenantFromDetox && activeTenant !== tenantFromDetox) {
+          return;
+        }
+        const effectiveTenant = tenantFromDetox || activeTenant;
+
         appendEvidenceTraceToCache(
           {
             id: detox.evidence_id || detox.trace_id || `EV-L7-${Date.now()}`,
             evidence_id: detox.evidence_id || detox.trace_id || `EV-L7-${Date.now()}`,
-            tenant_id: tenantFromDetox,
+            tenant_id: effectiveTenant,
             timestamp: detox.timestamp || new Date().toISOString(),
             decision: detox.decision || 'ALLOW',
             verdict: detox.verdict || detox.status || 'CLEAN',
@@ -377,13 +398,16 @@
             prompt: detox.sanitizedPrompt || '',
             source: detox.targetHost || 'browser-l7'
           },
-          tenantFromDetox
+          effectiveTenant
         ).then((traces) => {
+          const scopedTraces = effectiveTenant
+            ? traces.filter((t) => sanitizeTenant(t?.tenant_id || '') === effectiveTenant)
+            : traces;
           emitToPage(
             'SAARE_EVIDENCE_TRACES_STATE',
             {
-              tenantId: tenantFromDetox,
-              traces,
+              tenantId: effectiveTenant,
+              traces: scopedTraces,
               lastDetoxStatus: detox
             },
             window.location.origin

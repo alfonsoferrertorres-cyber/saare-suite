@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { StatusPill, ProgressBar } from '../../components/SharedUI';
-import { apiService, sanitizeTenantCode, saareFetch as defaultSaareFetch } from '../../services/apiService';
+import {
+  apiService,
+  sanitizeTenantCode,
+  isValidTenantCode,
+  saareFetch as defaultSaareFetch
+} from '../../services/apiService';
 import { API_ENDPOINTS } from '../../modules/registry';
 
 export default function AdministrationView({
@@ -23,14 +28,14 @@ export default function AdministrationView({
   const [generatingToken, setGeneratingToken] = useState(false);
   const [tokenError, setTokenError] = useState('');
 
-  const normalizedTenant = sanitizeTenantCode(tenantId || '') || 'SIN_TENANT';
+  const hasValidTenant = isValidTenantCode(tenantId || '');
+  const normalizedTenant = hasValidTenant ? sanitizeTenantCode(tenantId) : 'SIN_TENANT';
 
-  // Sincroniza asientos desde backend D1 al montar o cambiar de tenant
   useEffect(() => {
-    if (typeof onRefreshSeats === 'function' && normalizedTenant !== 'SIN_TENANT') {
+    if (typeof onRefreshSeats === 'function' && hasValidTenant) {
       onRefreshSeats(normalizedTenant);
     }
-  }, [normalizedTenant, onRefreshSeats]);
+  }, [hasValidTenant, normalizedTenant, onRefreshSeats]);
 
   const invokeApi = useCallback(
     async (endpoint, options = {}) => {
@@ -39,7 +44,7 @@ export default function AdministrationView({
       }
       const res = await defaultSaareFetch(endpoint, {
         ...options,
-        overrideTenant: normalizedTenant,
+        overrideTenant: hasValidTenant ? normalizedTenant : '',
       });
       if (res && typeof res.json === 'function') {
         const payload = await res.json().catch(() => ({}));
@@ -53,19 +58,27 @@ export default function AdministrationView({
       }
       return res;
     },
-    [saareFetch, normalizedTenant]
+    [saareFetch, hasValidTenant, normalizedTenant]
   );
 
   const handleVerifyCredential = useCallback(
     async (e) => {
       e.preventDefault();
       const trimmedKey = licenseKeyInput.trim();
-      if (!trimmedKey) return;
+      if (!trimmedKey || verifyingLicense) return;
+
+      if (!hasValidTenant) {
+        setLicenseFeedback({
+          type: 'error',
+          message: 'Selecciona un Tenant ID válido antes de activar la licencia.',
+        });
+        return;
+      }
 
       setVerifyingLicense(true);
       setLicenseFeedback(null);
       try {
-        const res = await invokeApi('/api/v1/auth/verifylicense', {
+        const res = await invokeApi('/auth/verifylicense', {
           method: 'POST',
           body: JSON.stringify({
             tenantId: normalizedTenant,
@@ -90,15 +103,21 @@ export default function AdministrationView({
         setVerifyingLicense(false);
       }
     },
-    [licenseKeyInput, invokeApi, normalizedTenant, userEmail]
+    [licenseKeyInput, verifyingLicense, hasValidTenant, invokeApi, normalizedTenant, userEmail]
   );
 
   const handleGenerateAuditToken = useCallback(async () => {
+    if (generatingToken) return;
+    if (!hasValidTenant) {
+      setTokenError('Selecciona un Tenant ID válido antes de emitir un token de auditoría.');
+      return;
+    }
+
     setGeneratingToken(true);
     setTokenError('');
     setCopiedToken(false);
     try {
-      const res = await invokeApi('/api/v1/auth/audit-token', {
+      const res = await invokeApi('/auth/audit-token', {
         method: 'POST',
         body: JSON.stringify({
           tenantId: normalizedTenant,
@@ -118,7 +137,7 @@ export default function AdministrationView({
     } finally {
       setGeneratingToken(false);
     }
-  }, [invokeApi, normalizedTenant]);
+  }, [generatingToken, hasValidTenant, invokeApi, normalizedTenant]);
 
   const handleCopyToken = useCallback(async () => {
     if (!auditToken || typeof navigator === 'undefined' || !navigator.clipboard) return;
@@ -133,7 +152,7 @@ export default function AdministrationView({
 
   const handleOpenSeatsManager = () => {
     if (typeof onOpenSeatsModal === 'function') {
-      onOpenSeatsModal(normalizedTenant);
+      onOpenSeatsModal(hasValidTenant ? normalizedTenant : '');
     }
   };
 
@@ -141,7 +160,7 @@ export default function AdministrationView({
     <section className="space-y-6" aria-label="Administración del Tenant y Licencias">
       <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center">
         <div>
-          <h2 className="text-xl font-bold text-white">Administración & Soberanía del Tenant</h2>
+          <h2 className="text-xl font-bold text-white">Administración &amp; Soberanía del Tenant</h2>
           <p className="text-sm text-zinc-400">
             Organización: <span className="font-mono text-zinc-200">{normalizedTenant}</span> ·
             Operador: <span className="text-zinc-200">{userEmail || 'Sesión local'}</span> ·
@@ -161,7 +180,6 @@ export default function AdministrationView({
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        {/* Bloque de Licencia */}
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-white">Estado de Licencia SAARE</h3>
@@ -188,7 +206,11 @@ export default function AdministrationView({
               />
               <button
                 type="submit"
-                disabled={verifyingLicense || !licenseKeyInput.trim() || typeof apiService?.verifyToken !== 'function'}
+                disabled={
+                  verifyingLicense ||
+                  !licenseKeyInput.trim() ||
+                  typeof apiService?.verifyToken !== 'function'
+                }
                 className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
               >
                 {verifyingLicense ? 'Validando...' : 'Activar'}
@@ -210,7 +232,6 @@ export default function AdministrationView({
           )}
         </div>
 
-        {/* Bloque de Plazas (Fuente única: backend D1 vía props) */}
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-white">Gestión de Plazas (Seats)</h3>
@@ -234,7 +255,6 @@ export default function AdministrationView({
           </button>
         </div>
 
-        {/* Token de Auditoría Externa */}
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5 lg:col-span-2">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div>

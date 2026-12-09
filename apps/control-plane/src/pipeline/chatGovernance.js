@@ -9,6 +9,7 @@ import { generateProofBundle } from "../services/proofBundle.js";
 import { computeSha256 } from "../services/keyManager.js";
 
 const MAX_CHAT_BODY_BYTES = 1024 * 1024; // 1 MB
+const GENESIS_TRACE_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
 
 function defaultRespond(payload, status = 200, corsHeaders = {}, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
@@ -145,7 +146,6 @@ async function runSemanticDetoxSafe(rawPrompt, rulesEnabled, activeTenant, env) 
     }
   } catch (detoxErr) {
     console.error("[runChatGovernancePipeline] Error en motor de desintoxicación:", detoxErr?.message || detoxErr);
-    // Fail-closed ante fallo del motor de seguridad
     return {
       sanitizedText: rawPrompt,
       rulesTriggered: ["DETOX_ENGINE_ERROR_FAIL_CLOSED"],
@@ -178,6 +178,7 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
     tenantConflictResponse,
     getTenantRulesEnabled,
     getTenantProtocolCommands,
+    getLatestTenantTraceHash,
     parseSemanticCommand,
     isProtocolCommandEnabled,
     checkTenantQuotaAndStatus,
@@ -319,6 +320,9 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
         ).catch(() => `EV-L7-${Date.now()}`)
       : `EV-L7-${Date.now()}`;
 
+    const eventTimestamp = new Date().toISOString();
+    const traceId = `tr_${evidenceId}`;
+
     const canonicalPayload = canonicalizeRfc8785({
       tenant: activeTenant,
       evidenceId,
@@ -327,19 +331,25 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
       blocked: isBlocked
     });
 
-    const payloadSha256 = await computeSha256(canonicalPayload);
+    const [payloadSha256, prevHash] = await Promise.all([
+      computeSha256(canonicalPayload),
+      typeof getLatestTenantTraceHash === "function"
+        ? getLatestTenantTraceHash(env?.DB, activeTenant).catch(() => GENESIS_TRACE_HASH)
+        : Promise.resolve(GENESIS_TRACE_HASH)
+    ]);
 
     const integrityHash = typeof computeTraceIntegrityHash === "function"
       ? await computeTraceIntegrityHash({
-          traceId: `tr_${evidenceId}`,
+          traceId,
           evidenceId,
           tenantId: activeTenant,
           user: safeActor,
           decision: isBlocked ? "DENY" : "ALLOW",
           verdict: isBlocked ? "RECHAZADO" : "PERMITIDO",
-          timestamp: new Date().toISOString(),
+          timestamp: eventTimestamp,
           sanitizedPayload: sanitizedText,
           payloadHash: payloadSha256,
+          prevHash,
           canonicalJcs: canonicalPayload
         }).catch(() => payloadSha256)
       : payloadSha256;
@@ -367,7 +377,7 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
     );
 
     const proofBundle = signedEnvelope.proofBundle;
-    const traceId = signedEnvelope.trace_id;
+    const resolvedTraceId = signedEnvelope.trace_id || traceId;
     const verdictId = signedEnvelope.verdictId;
     const resolvedIntegrityHash = integrityHash || proofBundle.payloadHash;
 
@@ -382,10 +392,11 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
           error: "GOVERNANCE_POLICY_BLOCK",
           blocked: true,
           tenant: activeTenant,
-          trace_id: traceId,
+          trace_id: resolvedTraceId,
           evidenceId,
           rulesTriggered,
           mahalanobis,
+          prevHash,
           integrityHash: resolvedIntegrityHash,
           proofBundle
         },
@@ -403,7 +414,7 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
       {
         success: true,
         id: `chatcmpl-${evidenceId}`,
-        trace_id: traceId,
+        trace_id: resolvedTraceId,
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
         model: modelName,
@@ -414,8 +425,9 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
           sanitized: sanitizedText !== rawPrompt,
           mahalanobis,
           evidenceId,
-          traceId,
+          traceId: resolvedTraceId,
           verdictId,
+          prevHash,
           integrityHash: resolvedIntegrityHash
         },
         proofBundle,

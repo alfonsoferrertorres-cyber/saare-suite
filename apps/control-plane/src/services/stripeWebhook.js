@@ -1,16 +1,16 @@
-// apps/control-plane/src/services/stripeWebhook.js
 import { computeSha256 } from "./keyManager.js";
 import { sanitizePlanId, getPlanEntitlements } from "../packages/entitlements.js";
 
 function normalizeTenantId(rawId) {
   if (!rawId || typeof rawId !== "string") return "";
-  return rawId
+  const cleaned = rawId
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, "_")
     .replace(/_+/g, "_")
     .replace(/^_|_$/g, "")
     .slice(0, 32);
+  return /^[A-Z0-9_-]{2,32}$/.test(cleaned) ? cleaned : "";
 }
 
 async function hashPasswordPbkdf2(password) {
@@ -178,11 +178,11 @@ async function resolveExistingTenantId(
   if (adminEmail && db) {
     const cleanEmail = String(adminEmail).trim().toLowerCase();
     const userRow = await db
-      .prepare("SELECT company FROM users WHERE email = ? LIMIT 1")
+      .prepare("SELECT tenant_id, company FROM users WHERE email = ? LIMIT 1")
       .bind(cleanEmail)
       .first()
       .catch(() => null);
-    const existingByUser = normalizeTenantId(userRow?.company);
+    const existingByUser = normalizeTenantId(userRow?.tenant_id || userRow?.company);
     if (existingByUser) return existingByUser;
   }
   const cleanCompany = String(fallbackCompany || "TENANT_PRO")
@@ -258,14 +258,16 @@ export async function provisionTenantFromBilling({
     if (cleanEmail) {
       statements.push(
         env.DB.prepare(`
-          INSERT INTO users (email, password_hash, name, company, role, is_verified)
-          VALUES (?, ?, ?, ?, 'CISO_ADMIN', 1)
+          INSERT INTO users (email, tenant_id, password_hash, name, company, role, is_verified)
+          VALUES (?, ?, ?, ?, ?, 'CISO_ADMIN', 1)
           ON CONFLICT(email) DO UPDATE SET
+            tenant_id = excluded.tenant_id,
             company = excluded.company,
             role = 'CISO_ADMIN',
             is_verified = 1
         `).bind(
           cleanEmail,
+          cleanTenant,
           passwordHash,
           `Admin ${companyName || cleanTenant}`,
           cleanTenant

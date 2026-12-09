@@ -1,5 +1,3 @@
-// control-plane/telemetryServer.js — Servidor SSE Telemetry Stream S.A.A.R.E. (SGP 1.0 / V12.2 Producción)
-
 function normalizeTenantId(rawTenant) {
   if (!rawTenant || typeof rawTenant !== "string") return "";
   const cleaned = rawTenant
@@ -86,10 +84,7 @@ export class TelemetryServer {
 
             if (results?.length > 0) {
               initialEvidences = results
-                .filter((row) => {
-                  const rowTenant = normalizeTenantId(row?.tenant || "");
-                  return !rowTenant || rowTenant === cleanTenantId;
-                })
+                .filter((row) => normalizeTenantId(row?.tenant || "") === cleanTenantId)
                 .map((row) => {
                   let parsedPayload = {};
                   if (row.payload_json) {
@@ -142,10 +137,8 @@ export class TelemetryServer {
               initialEvidences = kvData
                 .filter((item) => {
                   if (!item || typeof item !== "object") return false;
-                  const itemTenant = normalizeTenantId(
-                    item.tenant || item.tenant_id || ""
-                  );
-                  if (itemTenant && itemTenant !== cleanTenantId) return false;
+                  const itemTenant = normalizeTenantId(item.tenant || item.tenant_id || "");
+                  if (itemTenant !== cleanTenantId) return false;
                   if (currentUser && !isAdminRole && item.user !== currentUser) return false;
                   return true;
                 })

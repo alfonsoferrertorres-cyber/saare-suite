@@ -9,6 +9,18 @@ function normalizeTenantCode(raw) {
   return sanitizeTenantCode(raw || '');
 }
 
+function getControlFrameworks(control) {
+  const mappings = control?.mappings || {};
+  const list = [];
+  if (Array.isArray(mappings.iso42001) && mappings.iso42001.length) list.push('ISO/IEC 42001');
+  if (Array.isArray(mappings.aiAct) && mappings.aiAct.length) list.push('EU AI Act');
+  if (Array.isArray(mappings.rgpd) && mappings.rgpd.length) list.push('RGPD / LOPDGDD');
+  if (Array.isArray(mappings.ccnStic863) && mappings.ccnStic863.length) list.push('CCN-STIC 863');
+  if (Array.isArray(mappings.iso27037) && mappings.iso27037.length) list.push('ISO/IEC 27037');
+  if (Array.isArray(mappings.dora) && mappings.dora.length) list.push('DORA');
+  return list;
+}
+
 export default function GovernanceView({
   tenantId,
   policies = [],
@@ -19,7 +31,7 @@ export default function GovernanceView({
   onOpenRuleModal,
 }) {
   const [activeSubTab, setActiveSubTab] = useState('FRAMEWORKS');
-  const [selectedFrameworkId, setSelectedFrameworkId] = useState('ALL');
+  const [selectedFramework, setSelectedFramework] = useState('ALL');
 
   const normalizedTenantId = useMemo(() => {
     const clean = normalizeTenantCode(tenantId);
@@ -32,41 +44,76 @@ export default function GovernanceView({
       : [];
   }, []);
 
-  const controls = useMemo(() => {
+  const readinessContext = useMemo(() => {
+    const hasActivePolicies =
+      Array.isArray(policies) && policies.some((p) => Boolean(p?.enabled));
+    const hasActiveDlp =
+      hasActivePolicies || (Array.isArray(activeRules) && activeRules.length > 0);
+    const isFailClosed = Boolean(auditStats?.isFailClosed ?? true);
+    const hasAuditHistory = Boolean(
+      (auditStats?.totalInterceptions ?? auditStats?.totalTraces ?? 0) > 0
+    );
+    const hasMerkleSeal = Boolean(auditStats?.hasMerkleSeal);
+
+    return {
+      hasActivePolicies,
+      hasActiveDlp,
+      isFailClosed,
+      hasAuditHistory,
+      hasMerkleSeal,
+    };
+  }, [policies, activeRules, auditStats]);
+
+  const evaluatedControls = useMemo(() => {
     const rawControls = Array.isArray(GRC_MASTER_MATRIX?.controls)
       ? GRC_MASTER_MATRIX.controls
       : [];
-    if (selectedFrameworkId === 'ALL') return rawControls;
-    return rawControls.filter(
-      (ctrl) =>
-        ctrl.frameworkId === selectedFrameworkId ||
-        (Array.isArray(ctrl.frameworks) && ctrl.frameworks.includes(selectedFrameworkId))
-    );
-  }, [selectedFrameworkId]);
+
+    const mapped = rawControls.map((ctrl, idx) => {
+      const id = ctrl.controlId || ctrl.id || `CTRL-${idx + 1}`;
+      const readinessState = evaluateControlReadiness(ctrl, readinessContext);
+      const isVerified = readinessState === 'VERIFICADO';
+      const controlFrameworks = getControlFrameworks(ctrl);
+
+      return {
+        id,
+        title: ctrl.domain || ctrl.title || ctrl.name || id,
+        enforcementMode: ctrl.enforcementMode || 'EX_ANTE_POLICY',
+        frameworks: controlFrameworks,
+        readinessState,
+        status: isVerified ? 'COMPLIANT' : 'PARTIAL',
+        evidenceNote: Array.isArray(ctrl.requiredEvidence)
+          ? ctrl.requiredEvidence.join(' · ')
+          : '',
+      };
+    });
+
+    if (selectedFramework === 'ALL') return mapped;
+    return mapped.filter((item) => item.frameworks.includes(selectedFramework));
+  }, [readinessContext, selectedFramework]);
 
   const readinessSummary = useMemo(() => {
-    if (typeof evaluateControlReadiness === 'function') {
-      return evaluateControlReadiness({
-        policies,
-        activeRules,
-        auditStats,
-      });
-    }
-    const total = controls.length || 1;
-    const passed = controls.filter((c) => c.status === 'COMPLIANT').length;
+    const allControls = Array.isArray(GRC_MASTER_MATRIX?.controls)
+      ? GRC_MASTER_MATRIX.controls
+      : [];
+    const total = allControls.length || 1;
+    const passed = allControls.filter(
+      (c) => evaluateControlReadiness(c, readinessContext) === 'VERIFICADO'
+    ).length;
+
     return {
       score: Math.round((passed / total) * 100),
       passedCount: passed,
       totalCount: total,
     };
-  }, [controls, policies, activeRules, auditStats]);
+  }, [readinessContext]);
 
   return (
     <section className="space-y-6" aria-label="Gobernanza y Cumplimiento Normativo">
       <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-white">
-            Gobernanza Determinista & Matriz GRC
+            Gobernanza Determinista &amp; Matriz GRC
           </h2>
           <p className="text-sm text-zinc-400">
             Tenant activo: <span className="font-mono text-zinc-200">{normalizedTenantId}</span> ·
@@ -86,7 +133,7 @@ export default function GovernanceView({
                 : 'border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
             }`}
           >
-            Marcos & Controles
+            Marcos &amp; Controles
           </button>
           <button
             type="button"
@@ -126,15 +173,18 @@ export default function GovernanceView({
               </div>
               <div className="mt-2 flex items-baseline justify-between">
                 <span className="text-2xl font-bold text-white">
-                  {readinessSummary?.score ?? 0}%
+                  {readinessSummary.score}%
                 </span>
                 <StatusPill
-                  status={(readinessSummary?.score ?? 0) >= 80 ? 'COMPLIANT' : 'PARTIAL'}
+                  status={readinessSummary.score >= 80 ? 'COMPLIANT' : 'PARTIAL'}
                 />
               </div>
               <div className="mt-3">
-                <ProgressBar value={readinessSummary?.score ?? 0} />
+                <ProgressBar value={readinessSummary.score} />
               </div>
+              <p className="mt-2 text-[11px] text-zinc-400">
+                {readinessSummary.passedCount} de {readinessSummary.totalCount} controles verificados
+              </p>
             </div>
 
             <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
@@ -158,14 +208,14 @@ export default function GovernanceView({
                 </label>
                 <select
                   id="grc-framework-filter"
-                  value={selectedFrameworkId}
-                  onChange={(e) => setSelectedFrameworkId(e.target.value)}
+                  value={selectedFramework}
+                  onChange={(e) => setSelectedFramework(e.target.value)}
                   className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200"
                 >
                   <option value="ALL">Todos los marcos normativos</option>
-                  {frameworks.map((fw) => (
-                    <option key={fw.id} value={fw.id}>
-                      {fw.name || fw.id}
+                  {frameworks.map((fwName) => (
+                    <option key={fwName} value={fwName}>
+                      {fwName}
                     </option>
                   ))}
                 </select>
@@ -178,33 +228,40 @@ export default function GovernanceView({
               <thead className="border-b border-zinc-800 bg-zinc-900/80 text-xs uppercase text-zinc-400">
                 <tr>
                   <th className="px-4 py-3">Control</th>
-                  <th className="px-4 py-3">Marco</th>
-                  <th className="px-4 py-3">Mecanismo Técnico SAARE</th>
+                  <th className="px-4 py-3">Marcos</th>
+                  <th className="px-4 py-3">Modo / Evidencia Requerida</th>
                   <th className="px-4 py-3">Estado</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/80">
-                {controls.length === 0 ? (
+                {evaluatedControls.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-4 py-8 text-center text-zinc-400">
                       No hay controles definidos para el filtro seleccionado.
                     </td>
                   </tr>
                 ) : (
-                  controls.map((control) => (
+                  evaluatedControls.map((control) => (
                     <tr key={control.id} className="hover:bg-zinc-900/40">
                       <td className="px-4 py-3 font-medium text-zinc-100">
                         <div className="font-mono text-xs text-red-400">{control.id}</div>
-                        <div>{control.title || control.name}</div>
+                        <div>{control.title}</div>
                       </td>
                       <td className="px-4 py-3 text-xs text-zinc-300">
-                        {control.frameworkId || (control.frameworks || []).join(', ')}
+                        {control.frameworks.join(', ') || 'General'}
                       </td>
                       <td className="px-4 py-3 text-xs text-zinc-400">
-                        {control.technicalMapping || control.description || 'Interceptación L7'}
+                        <div className="font-mono text-[11px] text-zinc-300">
+                          {control.enforcementMode}
+                        </div>
+                        {control.evidenceNote && (
+                          <div className="mt-0.5 text-[11px] text-zinc-400">
+                            {control.evidenceNote}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3">
-                        <StatusPill status={control.status || 'COMPLIANT'} />
+                        <StatusPill status={control.status} label={control.readinessState} />
                       </td>
                     </tr>
                   ))

@@ -10,6 +10,7 @@ import {
 } from '../domain/contracts';
 
 const DEFAULT_LOCAL_SIDECAR_URL = 'http://127.0.0.1:8080/api/v1/validate';
+const DEFAULT_TIMEOUT_MS = 15000;
 const ROUTE_MODE_KEY = 'SAARE_ROUTE_MODE';
 const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
 
@@ -156,6 +157,24 @@ function normalizeControlPlaneEndpoint(endpoint = '') {
   return `/api/v1${cleanEndpoint}`;
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
+  if (typeof AbortController === 'undefined' || options.signal) {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function safeParseJson(res) {
+  if (!res || typeof res.json !== 'function') return {};
+  return res.json().catch(() => ({}));
+}
+
 export function getAuthContext() {
   const cleanRoot = resolveControlPlaneRoot();
   const baseUrl = `${cleanRoot}/api/v1`;
@@ -229,26 +248,37 @@ export async function saareFetch(endpoint, options = {}) {
   ).trim();
 
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const customHeaders = options.headers || {};
+  const hasExplicitContentType = Object.keys(customHeaders).some(
+    (k) => k.toLowerCase() === 'content-type'
+  );
 
   const baseHeaders = {
-    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(!isFormData && !hasExplicitContentType ? { 'Content-Type': 'application/json' } : {}),
     ...(activeTenant ? { 'x-saare-tenant': activeTenant } : {}),
     ...(activeUser ? { 'x-saare-user': activeUser } : {}),
     ...(activeRole ? { 'x-saare-role': activeRole } : {}),
     ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
-    ...(options.headers || {})
+    ...customHeaders
   };
 
-  if (isFormData && baseHeaders['Content-Type'] === 'application/json') {
-    delete baseHeaders['Content-Type'];
-  }
+  const {
+    overrideTenant,
+    overrideUser,
+    overrideRole,
+    overrideToken,
+    timeoutMs,
+    ...fetchOptions
+  } = options;
 
-  const { overrideTenant, overrideUser, overrideRole, overrideToken, ...fetchOptions } = options;
-
-  const response = await fetch(url, {
-    ...fetchOptions,
-    headers: baseHeaders
-  });
+  const response = await fetchWithTimeout(
+    url,
+    {
+      ...fetchOptions,
+      headers: baseHeaders
+    },
+    timeoutMs || DEFAULT_TIMEOUT_MS
+  );
 
   if (response && response.status === 401) {
     notifyUnauthorized(normalizedEndpoint);
@@ -327,7 +357,7 @@ export const apiService = {
           ...(targetTenant ? { tenantId: targetTenant, tenant: targetTenant } : {})
         })
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await safeParseJson(res);
       const isAuthenticated = Boolean(res?.ok && data?.authenticated === true);
       return {
         ...data,
@@ -360,7 +390,7 @@ export const apiService = {
         overrideTenant: targetTenant
       });
       if (!res || !res.ok) return [];
-      const data = await res.json().catch(() => ({}));
+      const data = await safeParseJson(res);
       const list = Array.isArray(data) ? data : data?.tokens || data?.items || [];
       return list.filter((item) => {
         const itemTenant = sanitizeTenantCode(item?.tenantId || item?.tenant_id || item?.tenant || '');
@@ -390,7 +420,7 @@ export const apiService = {
         scopes: Array.isArray(scopes) ? scopes : []
       })
     });
-    const data = await res.json().catch(() => ({}));
+    const data = await safeParseJson(res);
     if (!res.ok) {
       const err = new Error(data?.message || data?.error || `Error creando token (HTTP ${res.status}).`);
       err.status = res.status;
@@ -423,7 +453,7 @@ export const apiService = {
         overrideTenant: targetTenant
       }
     );
-    const data = await res.json().catch(() => ({}));
+    const data = await safeParseJson(res);
     if (!res.ok) {
       const err = new Error(data?.message || data?.error || `Error revocando token (HTTP ${res.status}).`);
       err.status = res.status;
@@ -449,7 +479,7 @@ export const apiService = {
         tenant: targetTenant
       })
     });
-    const data = await res.json().catch(() => ({}));
+    const data = await safeParseJson(res);
     if (!res.ok) {
       const err = new Error(data?.message || data?.error || `Error rotando token (HTTP ${res.status}).`);
       err.status = res.status;
@@ -487,7 +517,7 @@ export const apiService = {
       })
     });
 
-    const data = await res.json().catch(() => ({}));
+    const data = await safeParseJson(res);
     if (!res.ok) {
       const err = new Error(
         data?.message || data?.error || `Error al revocar asiento (HTTP ${res.status}).`
@@ -535,7 +565,6 @@ export const apiService = {
   },
 
   clearSession() {
-    writeStorage(LOGGED_OUT_FLAG_KEY, '1');
     writeStorageKeys(TOKEN_KEYS, '');
     writeStorageKeys(TENANT_KEYS, '');
     writeStorageKeys(USER_KEYS, '');
@@ -557,7 +586,7 @@ export const apiService = {
     const cleanTenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
     const { cleanRoot } = getAuthContext();
 
-    const res = await fetch(`${cleanRoot}/api/v1/auth/login`, {
+    const res = await fetchWithTimeout(`${cleanRoot}/api/v1/auth/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -572,7 +601,7 @@ export const apiService = {
       })
     });
 
-    const data = await res.json().catch(() => ({}));
+    const data = await safeParseJson(res);
     if (!res.ok) {
       if (res.status === 401) {
         notifyUnauthorized('/api/v1/auth/login');
@@ -627,19 +656,23 @@ export const apiService = {
     const sidecarUrl = resolveLocalSidecarUrl();
 
     if (targetMode === 'LOCAL_SIDECAR') {
-      const probe = await fetch(sidecarUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(tenant ? { 'x-saare-tenant': tenant } : {}),
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
+      const probe = await fetchWithTimeout(
+        sidecarUrl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(tenant ? { 'x-saare-tenant': tenant } : {}),
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({
+            prompt: 'PING_HEALTH_CHECK',
+            scenario: 'HEALTH',
+            ...(tenant ? { tenant_id: tenant, tenant } : {})
+          })
         },
-        body: JSON.stringify({
-          prompt: 'PING_HEALTH_CHECK',
-          scenario: 'HEALTH',
-          ...(tenant ? { tenant_id: tenant, tenant } : {})
-        })
-      });
+        5000
+      );
       if (!probe.ok) {
         throw new Error(`El agente local respondió con estado HTTP ${probe.status}.`);
       }
@@ -690,7 +723,7 @@ export const apiService = {
         return { unauthorized: true, status: 401 };
       }
       if (res && res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = await safeParseJson(res);
         const rows = Array.isArray(data?.data) ? data.data : [];
         const scopedRows = rows.filter(
           (r) => sanitizeTenantCode(r?.tenant_id || r?.tenantId || r?.tenant) === activeTenant
@@ -755,7 +788,7 @@ export const apiService = {
         return [];
       }
       if (res && res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = await safeParseJson(res);
         const list = Array.isArray(data)
           ? data
           : data.traces || data.evidences || data.runs || [];
@@ -794,7 +827,7 @@ export const apiService = {
         return { unauthorized: true, status: 401, healthy: false };
       }
       if (res && res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = await safeParseJson(res);
         return normalizeNodeStatus(
           {
             ...data,
@@ -883,28 +916,34 @@ export const apiService = {
 
     if (routeMode === 'LOCAL_SIDECAR') {
       try {
-        const localRes = await fetch(sidecarUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...profileHeaders,
-            'x-saare-tenant': resolvedTenant,
-            ...(cleanBody.user ? { 'x-saare-user': String(cleanBody.user).trim().toLowerCase() } : {}),
-            ...(cleanBody.role ? { 'x-saare-role': String(cleanBody.role).trim() } : {}),
-            ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {})
+        const localRes = await fetchWithTimeout(
+          sidecarUrl,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...profileHeaders,
+              'x-saare-tenant': resolvedTenant,
+              ...(cleanBody.user
+                ? { 'x-saare-user': String(cleanBody.user).trim().toLowerCase() }
+                : {}),
+              ...(cleanBody.role ? { 'x-saare-role': String(cleanBody.role).trim() } : {}),
+              ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {})
+            },
+            body: JSON.stringify({
+              prompt: cleanBody.prompt || '',
+              scenario: cleanBody.scenarioId || cleanBody.scenario || 'DEFAULT',
+              tenant_id: resolvedTenant,
+              tenant: resolvedTenant,
+              simulation: isSimulation,
+              ...(cleanBody.commandCode ? { commandCode: cleanBody.commandCode } : {}),
+              ...(cleanBody.dossierRef ? { dossierRef: cleanBody.dossierRef } : {})
+            })
           },
-          body: JSON.stringify({
-            prompt: cleanBody.prompt || '',
-            scenario: cleanBody.scenarioId || cleanBody.scenario || 'DEFAULT',
-            tenant_id: resolvedTenant,
-            tenant: resolvedTenant,
-            simulation: isSimulation,
-            ...(cleanBody.commandCode ? { commandCode: cleanBody.commandCode } : {}),
-            ...(cleanBody.dossierRef ? { dossierRef: cleanBody.dossierRef } : {})
-          })
-        });
+          5000
+        );
 
-        const localData = await localRes.json().catch(() => ({}));
+        const localData = await safeParseJson(localRes);
         const isDeny =
           localData?.verdict === 'DENY' || localRes.status === 403 || !localRes.ok;
 
@@ -937,8 +976,8 @@ export const apiService = {
           {
             decision: 'DENY',
             verdict: 'LOCAL_SIDECAR_UNREACHABLE',
-            error: e.message,
-            message: e.message
+            error: e?.message || 'Error conectando con el agente local.',
+            message: e?.message || 'Error conectando con el agente local.'
           },
           { simulation: isSimulation, tenantId: resolvedTenant }
         );
@@ -961,7 +1000,7 @@ export const apiService = {
         body: requestBody
       });
 
-      const data = await res?.json().catch(() => ({}));
+      const data = await safeParseJson(res);
       if (res && res.ok) {
         return normalizeVerdictResponse(data, {
           simulation: isSimulation,
@@ -993,8 +1032,8 @@ export const apiService = {
         {
           decision: 'DENY',
           verdict: 'FAIL_CLOSED',
-          error: e.message,
-          message: e.message
+          error: e?.message || 'Error en intercepción de prompt.',
+          message: e?.message || 'Error en intercepción de prompt.'
         },
         { simulation: isSimulation, tenantId: resolvedTenant }
       );
@@ -1035,7 +1074,7 @@ export const apiService = {
           ...extra
         })
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await safeParseJson(res);
       if (!res.ok) {
         return normalizeSignatureVerifyResponse(
           {
@@ -1081,7 +1120,7 @@ export const apiService = {
           enable2of3Custody: params.enable2of3Custody !== false
         })
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await safeParseJson(res);
       if (!res.ok) {
         return normalizeBatchSealResponse(
           {
@@ -1128,7 +1167,7 @@ export const apiService = {
           body: JSON.stringify({ tenantId: activeTenant, tenant: activeTenant })
         });
       }
-      const data = await res?.json().catch(() => ({}));
+      const data = await safeParseJson(res);
       if (res && res.ok) {
         return {
           ...data,
@@ -1149,7 +1188,7 @@ export const apiService = {
         ok: false,
         tenant: activeTenant,
         status: EXECUTION_STATUS.FAILED,
-        error: e.message
+        error: e?.message || 'Error sincronizando bóveda.'
       };
     }
   }

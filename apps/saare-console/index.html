@@ -1,55 +1,119 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#4A5258" />
-    <meta name="description" content="S.A.A.R.E. Platform — Consola de Auditoría Ex-Ante, Bóveda Dual L7 e Infraestructura Soberana de Gobierno de IA." />
-
-    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-
-    <title>S.A.A.R.E. Platform | Dual-Vault L7 & Audit Console</title>
-
+    <title>SAARE Suite — Gobernanza Soberana de IA y Control del Ciclo de Vida</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <script>
-      (function() {
+      (function () {
         try {
-          const readKey = (k) =>
-            window.sessionStorage?.getItem(k) || window.localStorage?.getItem(k) || '';
-          const writeKey = (k, v) => {
-            if (!v) return;
-            window.localStorage?.setItem(k, v);
-            window.sessionStorage?.setItem(k, v);
+          var isExplicitLogout = function () {
+            try {
+              if (window.sessionStorage && window.sessionStorage.getItem('saare_explicit_logout') === '1') {
+                return true;
+              }
+            } catch (_e) {}
+            try {
+              if (window.localStorage && window.localStorage.getItem('saare_explicit_logout') === '1') {
+                return true;
+              }
+            } catch (_e) {}
+            return false;
           };
 
-          if (readKey('saare_explicit_logout') === '1') {
+          var readKey = function (k) {
+            try {
+              var s = window.sessionStorage ? window.sessionStorage.getItem(k) : null;
+              if (s !== null && s !== undefined && String(s).trim() !== '') return String(s).trim();
+            } catch (_e) {}
+            try {
+              var l = window.localStorage ? window.localStorage.getItem(k) : null;
+              if (l !== null && l !== undefined && String(l).trim() !== '') return String(l).trim();
+            } catch (_e) {}
+            return '';
+          };
+
+          var writeSessionAndLocal = function (k, v) {
+            if (!v) return;
+            try {
+              if (window.sessionStorage) window.sessionStorage.setItem(k, v);
+            } catch (_e) {}
+            try {
+              if (window.localStorage) window.localStorage.setItem(k, v);
+            } catch (_e) {}
+          };
+
+          if (isExplicitLogout()) {
+            try {
+              if (window.sessionStorage) {
+                window.sessionStorage.removeItem('saare_active_tenant');
+                window.sessionStorage.removeItem('saare_session_user');
+                window.sessionStorage.removeItem('saare_user_email');
+                window.sessionStorage.removeItem('saare_user_role');
+              }
+            } catch (_e) {}
             return;
           }
 
-          const storedEmail = readKey('saare_user_email');
-          const storedRole = readKey('saare_user_role');
-          const storedTenant = readKey('saare_tenant_domain') || readKey('saare_tenant');
+          var t = readKey('saare_active_tenant');
+          if (!t) {
+            var q = '';
+            try {
+              q = new URLSearchParams(window.location.search || '').get('tenant') || '';
+            } catch (_e) {}
+            if (q && String(q).trim() !== '') {
+              t = String(q).trim();
+            } else {
+              var h = String(window.location.hostname || '').toLowerCase();
+              if (h && !h.endsWith('.pages.dev') && h !== 'localhost' && h !== '127.0.0.1') {
+                var sub = h.split('.')[0] || '';
+                if (sub && sub !== 'saare-console' && sub !== 'console' && sub !== 'app') {
+                  t = sub;
+                }
+              }
+            }
+          }
+          if (t) {
+            writeSessionAndLocal('saare_active_tenant', t);
+          }
 
-          if (storedTenant) {
-            writeKey('saare_tenant_domain', storedTenant);
-            writeKey('saare_tenant', storedTenant);
+          var email = readKey('saare_user_email');
+          var role = readKey('saare_user_role');
+          if (email) writeSessionAndLocal('saare_user_email', email);
+          if (role) writeSessionAndLocal('saare_user_role', role);
+
+          var rawUser = readKey('saare_session_user');
+          if (rawUser) {
+            try {
+              var parsed = JSON.parse(rawUser);
+              if (parsed && typeof parsed === 'object') {
+                if (email) parsed.email = email;
+                if (role) parsed.role = role;
+                if (!parsed.name && parsed.email) {
+                  parsed.name = String(parsed.email).split('@')[0];
+                }
+                writeSessionAndLocal('saare_session_user', JSON.stringify(parsed));
+              }
+            } catch (_e) {}
+          } else if (email || role) {
+            var userObj = {
+              email: email || '',
+              role: role || 'READ_ONLY',
+              name: email ? String(email).split('@')[0] : 'Usuario SAARE'
+            };
+            writeSessionAndLocal('saare_session_user', JSON.stringify(userObj));
           }
-          if (storedEmail && !readKey('saare_session_user')) {
-            const sessionPayload = JSON.stringify({
-              email: storedEmail,
-              role: storedRole || 'READ_ONLY',
-              tenantId: storedTenant || ''
-            });
-            window.localStorage?.setItem('saare_session_user', sessionPayload);
-            window.sessionStorage?.setItem('saare_session_user', sessionPayload);
-          }
-        } catch (e) {
-          console.warn('[SAARE_INIT] Error sincronizando estado inicial de sesión:', e);
-        }
+        } catch (_e) {}
       })();
     </script>
   </head>
-  <body style="margin: 0; padding: 0; background-color: #F6F6F5; color: #1A1D20;">
+  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

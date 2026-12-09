@@ -1,9 +1,15 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { StatusPill } from '../../components/SharedUI';
 import { useExtensionBridge } from '../../components/hooks/useExtensionBridge';
-import { apiService, sanitizeTenantCode } from '../../services/apiService';
+import { apiService, sanitizeTenantCode, isValidTenantCode } from '../../services/apiService';
 import { ProofEngine } from '../../services/proofEngine';
 import { API_ENDPOINTS } from '../../modules/registry';
+
+function formatSafeDate(rawTs) {
+  if (!rawTs) return '—';
+  const parsed = new Date(rawTs);
+  return Number.isNaN(parsed.getTime()) ? String(rawTs) : parsed.toLocaleString();
+}
 
 export default function EvidenceView({
   tenantId,
@@ -11,9 +17,10 @@ export default function EvidenceView({
   onSealBatch,
   onExportManifest,
 }) {
+  const hasValidTenant = isValidTenantCode(tenantId || '');
   const normalizedTenant = useMemo(
-    () => sanitizeTenantCode(tenantId || '') || 'DEFAULT',
-    [tenantId]
+    () => (hasValidTenant ? sanitizeTenantCode(tenantId) : ''),
+    [hasValidTenant, tenantId]
   );
 
   const { bridgeTraces, requestExtensionSync } = useExtensionBridge(normalizedTenant);
@@ -27,8 +34,20 @@ export default function EvidenceView({
 
   const combinedTraces = useMemo(() => {
     const map = new Map();
-    [...traces, ...backendTraces, ...bridgeTraces].forEach((item, idx) => {
-      const key = item?.id || item?.hash || item?.trace_id || `trace-${idx}`;
+    const safeTraces = Array.isArray(traces) ? traces : [];
+    const safeBackend = Array.isArray(backendTraces) ? backendTraces : [];
+    const safeBridge = Array.isArray(bridgeTraces) ? bridgeTraces : [];
+
+    [...safeTraces, ...safeBackend, ...safeBridge].forEach((item, idx) => {
+      if (!item || typeof item !== 'object') return;
+      const key =
+        item.evidenceId ||
+        item.evidence_id ||
+        item.traceId ||
+        item.trace_id ||
+        item.id ||
+        item.hash ||
+        `trace-${idx}`;
       if (!map.has(key)) {
         map.set(key, item);
       }
@@ -55,6 +74,10 @@ export default function EvidenceView({
       if (typeof requestExtensionSync === 'function') {
         requestExtensionSync();
       }
+      if (!normalizedTenant) {
+        setBackendTraces([]);
+        return;
+      }
       if (typeof apiService?.getTelemetryTraces === 'function') {
         const remote = await apiService.getTelemetryTraces({
           tenant: normalizedTenant,
@@ -73,6 +96,13 @@ export default function EvidenceView({
   }, [normalizedTenant, requestExtensionSync]);
 
   const handleSeal = async () => {
+    if (sealing) return;
+    if (!normalizedTenant) {
+      setIsErrorFeedback(true);
+      setFeedback('Selecciona un Tenant ID válido antes de sellar un lote de evidencias.');
+      return;
+    }
+
     setSealing(true);
     setFeedback('');
     setIsErrorFeedback(false);
@@ -84,8 +114,8 @@ export default function EvidenceView({
           tenantId: normalizedTenant,
           count: filteredTraces.length,
         });
-        if (res?.error) {
-          throw new Error(res.error);
+        if (res?.ok === false || res?.error) {
+          throw new Error(res.error || 'No se pudo completar el sellado del lote.');
         }
       }
       setFeedback('Lote de evidencias sellado criptográficamente.');
@@ -103,12 +133,13 @@ export default function EvidenceView({
         onExportManifest(list, tId);
         return;
       }
+      const targetLabel = tId || 'SIN_TENANT';
       const bundles = list.map((item) => ProofEngine.buildProofBundle(item));
       const blob = new Blob(
         [
           JSON.stringify(
             {
-              tenantId: tId,
+              tenantId: targetLabel,
               trustAnchor: API_ENDPOINTS.vaultAnchor,
               scheduleMode: exportScheduleMode,
               exportedAt: new Date().toISOString(),
@@ -121,12 +152,15 @@ export default function EvidenceView({
         ],
         { type: 'application/json' }
       );
+      if (typeof document === 'undefined' || typeof URL?.createObjectURL !== 'function') return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `saare_manifest_${tId}.json`;
+      a.download = `saare_manifest_${targetLabel.toLowerCase()}.json`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
     [onExportManifest, exportScheduleMode]
   );
@@ -137,7 +171,8 @@ export default function EvidenceView({
         <div>
           <h2 className="text-xl font-bold text-white">Evidencias Forenses Capa 7</h2>
           <p className="text-sm text-zinc-400">
-            Trazas inmutables de <span className="font-mono text-zinc-200">{normalizedTenant}</span> (
+            Trazas inmutables de{' '}
+            <span className="font-mono text-zinc-200">{normalizedTenant || 'SIN_TENANT'}</span> (
             {filteredTraces.length} registros) · Volcado:{' '}
             <span className="font-mono text-zinc-300">
               {exportScheduleMode === 'MANUAL' ? 'Bajo demanda (Manual)' : 'Programado'}
@@ -240,7 +275,7 @@ export default function EvidenceView({
                 return (
                   <tr key={trace.id || trace.hash || i} className="hover:bg-zinc-900/40">
                     <td className="px-4 py-3 font-mono text-xs text-zinc-300">
-                      {trace.timestamp ? new Date(trace.timestamp).toLocaleString() : '—'}
+                      {formatSafeDate(trace.timestamp)}
                     </td>
                     <td className="px-4 py-3 text-xs text-zinc-200">
                       {trace.provider || trace.target || 'LLM Endpoint'}

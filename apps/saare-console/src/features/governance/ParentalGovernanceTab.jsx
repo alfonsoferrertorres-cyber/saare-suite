@@ -1,9 +1,42 @@
 import React, { useState, useEffect } from 'react';
 import { StatusPill } from '../../components/SharedUI';
 
+const LEGAL_AGE_PROFILES = [
+  {
+    value: '13',
+    label: '13 AÑOS',
+    law: 'Estándar COPPA',
+    activeClass: 'border-red-500 bg-red-600 text-white',
+    idleClass: 'border-red-500/40 bg-red-950/30 text-red-200 hover:bg-red-900/40',
+  },
+  {
+    value: '14',
+    label: '14 AÑOS',
+    law: 'LOPDGDD España',
+    activeClass: 'border-amber-500 bg-amber-600 text-white',
+    idleClass: 'border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/40',
+  },
+  {
+    value: '16',
+    label: '16 AÑOS',
+    law: 'Estándar UE GDPR',
+    activeClass: 'border-blue-500 bg-blue-600 text-white',
+    idleClass: 'border-blue-500/40 bg-blue-950/30 text-blue-200 hover:bg-blue-900/40',
+  },
+  {
+    value: '18',
+    label: '18 AÑOS',
+    law: 'Mayoría de edad',
+    activeClass: 'border-emerald-500 bg-emerald-600 text-white',
+    idleClass: 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200 hover:bg-emerald-900/40',
+  },
+];
+
 export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
   const [strictMinorMode, setStrictMinorMode] = useState(true);
   const [ageThreshold, setAgeThreshold] = useState('16');
+  const [linkedAgentEmail, setLinkedAgentEmail] = useState('');
+  const [linkedMinorTenantId, setLinkedMinorTenantId] = useState('');
   const [blockSelfHarmAndGrooming, setBlockSelfHarmAndGrooming] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
@@ -16,15 +49,22 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
         const res = await saareFetch(
           `/api/v1/parental/policy?tenant=${encodeURIComponent(tenantId)}`
         );
-        if (!active || !res) return;
-        if (typeof res.strictMinorMode === 'boolean') {
-          setStrictMinorMode(res.strictMinorMode);
+        const data = res && typeof res.json === 'function' ? await res.json() : res;
+        if (!active || !data) return;
+        if (typeof data.strictMinorMode === 'boolean') {
+          setStrictMinorMode(data.strictMinorMode);
         }
-        if (res.ageThreshold !== undefined && res.ageThreshold !== null) {
-          setAgeThreshold(String(res.ageThreshold));
+        if (data.ageThreshold !== undefined && data.ageThreshold !== null) {
+          setAgeThreshold(String(data.ageThreshold));
         }
-        if (typeof res.blockSelfHarmAndGrooming === 'boolean') {
-          setBlockSelfHarmAndGrooming(res.blockSelfHarmAndGrooming);
+        if (typeof data.blockSelfHarmAndGrooming === 'boolean') {
+          setBlockSelfHarmAndGrooming(data.blockSelfHarmAndGrooming);
+        }
+        if (data.linkedAgentEmail) {
+          setLinkedAgentEmail(String(data.linkedAgentEmail));
+        }
+        if (data.linkedMinorTenantId) {
+          setLinkedMinorTenantId(String(data.linkedMinorTenantId));
         }
       } catch {
         // Conserva valores por defecto si no hay conexión al backend
@@ -41,19 +81,26 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
     setSaving(true);
     setStatusMessage('');
 
+    const targetTenant = (linkedMinorTenantId || tenantId || '').trim().toUpperCase();
+
     try {
       if (typeof saareFetch === 'function') {
         await saareFetch('/api/v1/parental/policy', {
           method: 'POST',
+          overrideTenant: targetTenant || tenantId,
           body: JSON.stringify({
-            tenantId,
+            parentTenantId: tenantId,
+            tenantId: targetTenant || tenantId,
+            linkedAgentEmail: linkedAgentEmail.trim().toLowerCase(),
             strictMinorMode,
             ageThreshold: Number(ageThreshold),
             blockSelfHarmAndGrooming,
           }),
         });
       }
-      setStatusMessage('Reglas de protección de menores guardadas y propagadas al nodo L7.');
+      setStatusMessage(
+        `Reglas de edad (${ageThreshold} años) aplicadas sobre ${targetTenant || tenantId}${linkedAgentEmail ? ` (${linkedAgentEmail.trim().toLowerCase()})` : ''}.`
+      );
     } catch (err) {
       setStatusMessage(err?.message || 'Error al guardar la configuración de protección.');
     } finally {
@@ -76,8 +123,61 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
         </div>
         <StatusPill
           status={strictMinorMode ? 'ACTIVE' : 'WARNING'}
-          label={strictMinorMode ? 'PROTEGIDO' : 'ESTÁNDAR'}
+          label={strictMinorMode ? `PROTEGIDO · ${ageThreshold}+` : 'ESTÁNDAR'}
         />
+      </div>
+
+      <div>
+        <span className="mb-2 block text-xs font-medium text-zinc-300">
+          Selecciona perfil legal por edad (LOPDGDD / GDPR-K / COPPA)
+        </span>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {LEGAL_AGE_PROFILES.map((tier) => {
+            const isSelected = ageThreshold === tier.value;
+            return (
+              <button
+                key={tier.value}
+                type="button"
+                onClick={() => setAgeThreshold(tier.value)}
+                className={`rounded-lg border px-3 py-2.5 text-left transition ${
+                  isSelected ? tier.activeClass : tier.idleClass
+                }`}
+              >
+                <span className="block text-xs font-extrabold">{tier.label}</span>
+                <span className="block text-[11px] opacity-90">{tier.law}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div>
+          <label htmlFor="parental-agent-email" className="mb-1 block text-xs font-medium text-zinc-300">
+            Correo del agente / menor vinculado
+          </label>
+          <input
+            id="parental-agent-email"
+            type="email"
+            value={linkedAgentEmail}
+            onChange={(e) => setLinkedAgentEmail(e.target.value)}
+            placeholder="hijo16@dominio.com"
+            className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100"
+          />
+        </div>
+        <div>
+          <label htmlFor="parental-minor-tenant" className="mb-1 block text-xs font-medium text-zinc-300">
+            Tenant vinculado (vacío = {tenantId})
+          </label>
+          <input
+            id="parental-minor-tenant"
+            type="text"
+            value={linkedMinorTenantId}
+            onChange={(e) => setLinkedMinorTenantId(e.target.value)}
+            placeholder={tenantId}
+            className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100"
+          />
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
@@ -110,23 +210,6 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
             Cortafuegos determinista inmediato con registro de auditoría local sin fuga de datos.
           </label>
         </div>
-      </div>
-
-      <div className="max-w-xs">
-        <label htmlFor="parental-age-threshold" className="mb-1 block text-xs font-medium text-zinc-300">
-          Umbral de edad aplicable (LOPDGDD / GDPR-K)
-        </label>
-        <select
-          id="parental-age-threshold"
-          value={ageThreshold}
-          onChange={(e) => setAgeThreshold(e.target.value)}
-          className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100"
-        >
-          <option value="13">13 años (Estándar COPPA)</option>
-          <option value="14">14 años (LOPDGDD España)</option>
-          <option value="16">16 años (Estándar UE GDPR)</option>
-          <option value="18">18 años (Mayoría de edad)</option>
-        </select>
       </div>
 
       {statusMessage && (

@@ -1,8 +1,9 @@
-// S.A.A.R.E. Enterprise L7 Service Worker (SGP 1.0 Production + Semantic Detox + ISO 42001 Alarms + Multi-Profile + Node Link)
+// S.A.A.R.E. Enterprise L7 Service Worker (SGP 1.0 Multi-Tenant Production + Semantic Detox + ISO 42001 Alarms + Multi-Profile + Node Link)
 
 const DEFAULT_GATEWAY = "https://api.saare.es/v1/chat/completions";
 const DEFAULT_TRUST_ANCHOR = "https://vault.saare.es";
 const DEFAULT_ENGINE = "v1.5-DETOX-RAM-ISO42001-RFC8785-MAHALANOBIS";
+const TENANT_STATE_MAP_KEY = "saareTenantLastDetoxMap";
 
 const TRUSTED_CONSOLE_ORIGINS = [
   "https://console.saare.es",
@@ -40,7 +41,7 @@ function normalizeGatewayUrl(rawUrl = "") {
   }
 }
 
-async function resolveEffectiveConfig() {
+async function resolveEffectiveConfig(requestedTenant = "") {
   let managed = {};
   try {
     managed = await chrome.storage.managed.get([
@@ -55,7 +56,7 @@ async function resolveEffectiveConfig() {
       "EnableExAnteEnforcement"
     ]);
   } catch {
-    // Entorno sin políticas GPO administradas
+    // Entorno sin políticas administradas
   }
 
   let local = {};
@@ -71,23 +72,24 @@ async function resolveEffectiveConfig() {
         : {};
     local = { ...baseCfg, ...nodeCfg };
   } catch {
-    // Ignorar errores de acceso a chrome.storage.local
+    // Ignorar errores de acceso a almacenamiento local
   }
 
   const resolvedTenant =
-    sanitizeTenant(managed.TenantId || local.tenantId) || "DEMO_ENTERPRISE";
+    sanitizeTenant(requestedTenant || managed.TenantId || local.tenantId) ||
+    "DEFAULT_TENANT";
   const resolvedBrowserProfile = String(
-    managed.BrowserProfile || local.browserProfile || "Chrome_Perfil_Cliente_01"
+    managed.BrowserProfile || local.browserProfile || "Profile_Default_01"
   ).trim();
   const resolvedClientProfile = String(
-    managed.ClientProfile || local.clientProfile || "Perfil_Auditoria_L7"
+    managed.ClientProfile || local.clientProfile || "Audit_Profile_L7"
   ).trim();
   const resolvedApiKey = String(managed.LicenseKey || local.apiKey || "").trim();
   const resolvedGateway = normalizeGatewayUrl(
     managed.ProxyGateway || local.gatewayUrl || local.apiUrl || DEFAULT_GATEWAY
   );
   const resolvedUserEmail = String(
-    local.userEmail || managed.OperatorEmail || "operador_l7@saare.local"
+    local.userEmail || managed.OperatorEmail || "operator_l7@tenant.local"
   )
     .trim()
     .toLowerCase();
@@ -124,6 +126,52 @@ async function resolveEffectiveConfig() {
   };
 }
 
+async function persistTenantDetoxState(tenantId, statusObj) {
+  const cleanTenant = sanitizeTenant(tenantId) || "DEFAULT_TENANT";
+  const scopedStatus = {
+    ...statusObj,
+    tenantId: cleanTenant,
+    alarm: {
+      ...(statusObj?.alarm || {}),
+      tenant: cleanTenant
+    }
+  };
+
+  try {
+    const stored = await chrome.storage.local.get([TENANT_STATE_MAP_KEY]);
+    const currentMap =
+      stored?.[TENANT_STATE_MAP_KEY] && typeof stored[TENANT_STATE_MAP_KEY] === "object"
+        ? stored[TENANT_STATE_MAP_KEY]
+        : {};
+    currentMap[cleanTenant] = scopedStatus;
+
+    await chrome.storage.local.set({
+      [TENANT_STATE_MAP_KEY]: currentMap,
+      lastDetoxStatus: scopedStatus
+    });
+  } catch {
+    // Ignorar errores de escritura
+  }
+}
+
+async function readTenantDetoxState(tenantId) {
+  const cleanTenant = sanitizeTenant(tenantId) || "DEFAULT_TENANT";
+  try {
+    const stored = await chrome.storage.local.get([TENANT_STATE_MAP_KEY, "lastDetoxStatus"]);
+    const map = stored?.[TENANT_STATE_MAP_KEY];
+    if (map && typeof map === "object" && map[cleanTenant]) {
+      return map[cleanTenant];
+    }
+    const fallback = stored?.lastDetoxStatus || null;
+    if (fallback && sanitizeTenant(fallback?.alarm?.tenant || fallback?.tenantId) === cleanTenant) {
+      return fallback;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function buildInspectionBody(rawPrompt, attachmentContent, attachmentName, config, originHost, userAction) {
   const cleanAttachment = typeof attachmentContent === "string" ? attachmentContent.trim() : "";
   const combinedContent = cleanAttachment
@@ -148,13 +196,14 @@ function buildInspectionBody(rawPrompt, attachmentContent, attachmentName, confi
 }
 
 async function linkNodeFromConsole(payload = {}, sender = null) {
-  const current = await resolveEffectiveConfig();
-  const nextTenant = sanitizeTenant(payload.tenantId || payload.tenant) || current.tenantId;
+  const requestedTenant = sanitizeTenant(payload.tenantId || payload.tenant || "");
+  const current = await resolveEffectiveConfig(requestedTenant);
+  const nextTenant = requestedTenant || current.tenantId;
   const nextBrowserProfile = String(
-    payload.browserProfile || current.browserProfile || "Chrome_Perfil_Cliente_01"
+    payload.browserProfile || current.browserProfile || "Profile_Default_01"
   ).trim();
   const nextClientProfile = String(
-    payload.clientProfile || current.clientProfile || "Perfil_Auditoria_L7"
+    payload.clientProfile || current.clientProfile || "Audit_Profile_L7"
   ).trim();
   const nextApiKey =
     payload.apiKey !== undefined
@@ -164,7 +213,7 @@ async function linkNodeFromConsole(payload = {}, sender = null) {
     payload.gatewayUrl || payload.apiUrl || payload.gateway || current.gateway || DEFAULT_GATEWAY
   );
   const nextUserEmail = String(
-    payload.userEmail || payload.email || current.userEmail || "operador_l7@saare.local"
+    payload.userEmail || payload.email || current.userEmail || "operator_l7@tenant.local"
   )
     .trim()
     .toLowerCase();
@@ -206,33 +255,31 @@ async function linkNodeFromConsole(payload = {}, sender = null) {
     // Mantener host por defecto
   }
 
-  await chrome.storage.local.set({
-    lastDetoxStatus: {
-      engine: DEFAULT_ENGINE,
-      status: nextSynced ? "SYNCED" : "LINKED",
-      decision: "ALLOW",
-      verdict: nextSynced ? "NODO_SINCRONIZADO" : "NODO_VINCULADO",
+  await persistTenantDetoxState(nextTenant, {
+    engine: DEFAULT_ENGINE,
+    status: nextSynced ? "SYNCED" : "LINKED",
+    decision: "ALLOW",
+    verdict: nextSynced ? "NODE_SYNCED" : "NODE_LINKED",
+    rulesTriggered: [],
+    findings: [],
+    browserProfile: nextBrowserProfile,
+    clientProfile: nextClientProfile,
+    profile_context: {
+      browserProfile: nextBrowserProfile,
+      clientProfile: nextClientProfile
+    },
+    alarm: {
+      triggered: false,
+      tenant: nextTenant,
+      severity: "INFO",
+      iso42001_controls: [],
       rulesTriggered: [],
       findings: [],
-      browserProfile: nextBrowserProfile,
-      clientProfile: nextClientProfile,
-      profile_context: {
-        browserProfile: nextBrowserProfile,
-        clientProfile: nextClientProfile
-      },
-      alarm: {
-        triggered: false,
-        tenant: nextTenant,
-        severity: "INFO",
-        iso42001_controls: [],
-        rulesTriggered: [],
-        findings: [],
-        requiresUserDecision: false,
-        allowedActions: ["ALLOW"]
-      },
-      timestamp: new Date().toISOString(),
-      targetHost: sourceHost
-    }
+      requiresUserDecision: false,
+      allowedActions: ["ALLOW"]
+    },
+    timestamp: new Date().toISOString(),
+    targetHost: sourceHost
   });
 
   return saareConfig;
@@ -256,12 +303,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.action === "GET_NODE_CONFIG") {
     (async () => {
       try {
-        const config = await resolveEffectiveConfig();
-        const stored = await chrome.storage.local.get("lastDetoxStatus");
+        const config = await resolveEffectiveConfig(msg.tenantId || msg.tenant || "");
+        const tenantDetox = await readTenantDetoxState(config.tenantId);
         sendResponse({
           success: true,
           config,
-          lastDetoxStatus: stored?.lastDetoxStatus || null
+          lastDetoxStatus: tenantDetox
         });
       } catch (err) {
         sendResponse({
@@ -301,6 +348,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const attachmentContent = msg.attachment_content || "";
     const attachmentName = msg.attachment_name || "";
     const userAction = msg.userAction || "DEFAULT_POLICY";
+    const requestedTenant = msg.tenantId || msg.tenant || "";
 
     let originHost = msg.origin || "browser-l7";
     if (!msg.origin && sender?.tab?.url) {
@@ -312,7 +360,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     (async () => {
-      const config = await resolveEffectiveConfig();
+      const config = await resolveEffectiveConfig(requestedTenant);
 
       if (!config.enableEnforcement) {
         sendResponse({
@@ -321,10 +369,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           verdict: {
             decision: "ALLOW",
             verdict: "PERMITIDO",
+            tenant_id: config.tenantId,
             sanitizedPrompt: rawPrompt,
             browserProfile: config.browserProfile,
             clientProfile: config.clientProfile,
-            alarm: { triggered: false, severity: "INFO", allowedActions: ["ALLOW"] },
+            alarm: { triggered: false, tenant: config.tenantId, severity: "INFO", allowedActions: ["ALLOW"] },
             detox: { status: "DISABLED", rulesTriggered: [], engine: DEFAULT_ENGINE }
           }
         });
@@ -380,45 +429,52 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           engine: DEFAULT_ENGINE
         };
 
-        const alarmInfo = data.alarm || {
-          triggered: Array.isArray(detoxInfo.rulesTriggered) && detoxInfo.rulesTriggered.length > 0,
+        const alarmInfo = {
+          ...(data.alarm || {}),
+          triggered:
+            data.alarm?.triggered !== undefined
+              ? Boolean(data.alarm.triggered)
+              : Array.isArray(detoxInfo.rulesTriggered) && detoxInfo.rulesTriggered.length > 0,
           tenant: config.tenantId,
-          severity: decision === "DENY" ? "HIGH" : "INFO",
-          iso42001_controls: [],
-          rulesTriggered: detoxInfo.rulesTriggered || [],
-          findings: detoxInfo.findings || [],
-          requiresUserDecision: false,
-          allowedActions: decision === "DENY" ? ["BLOCK"] : ["ALLOW"]
+          severity: data.alarm?.severity || (decision === "DENY" ? "HIGH" : "INFO"),
+          iso42001_controls: data.alarm?.iso42001_controls || [],
+          rulesTriggered: data.alarm?.rulesTriggered || detoxInfo.rulesTriggered || [],
+          findings: data.alarm?.findings || detoxInfo.findings || [],
+          requiresUserDecision: Boolean(data.alarm?.requiresUserDecision),
+          allowedActions:
+            data.alarm?.allowedActions || (decision === "DENY" ? ["BLOCK"] : ["ALLOW"])
         };
 
-        try {
-          await chrome.storage.local.set({
-            lastDetoxStatus: {
-              ...detoxInfo,
-              decision,
-              verdict,
-              browserProfile: data.profile_context?.browserProfile || config.browserProfile,
-              clientProfile: data.profile_context?.clientProfile || config.clientProfile,
-              profile_context: data.profile_context || {
-                browserProfile: config.browserProfile,
-                clientProfile: config.clientProfile
-              },
-              alarm: alarmInfo,
-              timestamp: new Date().toISOString(),
-              targetHost: originHost
-            }
-          });
-        } catch {
-          // Ignorar errores de escritura en storage
-        }
+        const resolvedSanitized =
+          detoxInfo.sanitizedPayload ||
+          data.sanitizedPrompt ||
+          data.sanitized_prompt ||
+          rawPrompt;
+
+        await persistTenantDetoxState(config.tenantId, {
+          ...detoxInfo,
+          decision,
+          verdict,
+          sanitizedPrompt: resolvedSanitized,
+          browserProfile: data.profile_context?.browserProfile || config.browserProfile,
+          clientProfile: data.profile_context?.clientProfile || config.clientProfile,
+          profile_context: data.profile_context || {
+            browserProfile: config.browserProfile,
+            clientProfile: config.clientProfile
+          },
+          alarm: alarmInfo,
+          timestamp: new Date().toISOString(),
+          targetHost: originHost
+        });
 
         const normalizedVerdict = {
           ...data,
+          tenant_id: config.tenantId,
           decision,
           verdict,
           browserProfile: config.browserProfile,
           clientProfile: config.clientProfile,
-          sanitizedPrompt: detoxInfo.sanitizedPayload || data.sanitizedPrompt || rawPrompt,
+          sanitizedPrompt: resolvedSanitized,
           alarm: alarmInfo,
           detox: detoxInfo
         };
@@ -459,27 +515,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           allowedActions: config.failClosed ? ["BLOCK"] : ["ALLOW"]
         };
 
-        try {
-          await chrome.storage.local.set({
-            lastDetoxStatus: {
-              ...errorDetox,
-              decision,
-              verdict,
-              browserProfile: config.browserProfile,
-              clientProfile: config.clientProfile,
-              alarm: errorAlarm,
-              timestamp: new Date().toISOString(),
-              targetHost: originHost
-            }
-          });
-        } catch {
-          // Ignorar errores de escritura en storage
-        }
+        await persistTenantDetoxState(config.tenantId, {
+          ...errorDetox,
+          decision,
+          verdict,
+          sanitizedPrompt: rawPrompt,
+          browserProfile: config.browserProfile,
+          clientProfile: config.clientProfile,
+          alarm: errorAlarm,
+          timestamp: new Date().toISOString(),
+          targetHost: originHost
+        });
 
         sendResponse({
           success: true,
           failClosed: config.failClosed,
           verdict: {
+            tenant_id: config.tenantId,
             decision,
             verdict,
             browserProfile: config.browserProfile,
@@ -527,7 +579,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   if (msg.action === "GET_NODE_CONFIG") {
     (async () => {
       try {
-        const config = await resolveEffectiveConfig();
+        const config = await resolveEffectiveConfig(msg.tenantId || msg.tenant || "");
         sendResponse({ success: true, config });
       } catch (err) {
         sendResponse({

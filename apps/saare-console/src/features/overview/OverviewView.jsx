@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { StatusPill, ProgressBar } from '../../components/SharedUI';
 import { useExtensionBridge } from '../../components/hooks/useExtensionBridge';
+import { sanitizeTenantCode, isValidTenantCode } from '../../services/apiService';
 
 export default function OverviewView({
   tenantId,
@@ -10,57 +11,72 @@ export default function OverviewView({
   onRevokeSeat,
   onNavigateTab,
 }) {
-  const normalizedTenant = useMemo(
-    () =>
-      String(tenantId || 'DEFAULT')
-        .trim()
-        .toUpperCase()
-        .replace(/[^A-Z0-9_-]/g, '_'),
-    [tenantId]
-  );
+  const normalizedTenant = useMemo(() => {
+    const clean = sanitizeTenantCode(tenantId || '');
+    return isValidTenantCode(tenantId || '') ? clean : '';
+  }, [tenantId]);
 
   const { extensionConnected, bridgeTraces, lastSyncAt, requestExtensionSync } =
     useExtensionBridge(normalizedTenant);
 
   const [seatEmailToRevoke, setSeatEmailToRevoke] = useState('');
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [revoking, setRevoking] = useState(false);
   const [revokeFeedback, setRevokeFeedback] = useState(null);
 
   const totalIntercepted = Number(auditStats?.totalIntercepted ?? bridgeTraces.length ?? 0);
   const blockedCount = Number(auditStats?.blockedCount ?? 0);
   const redactedCount = Number(auditStats?.redactedCount ?? 0);
-  const complianceScore = Number(auditStats?.complianceScore ?? 92);
+  const hasComplianceScore =
+    auditStats?.complianceScore !== undefined &&
+    auditStats?.complianceScore !== null &&
+    Number.isFinite(Number(auditStats.complianceScore));
+  const complianceScore = hasComplianceScore
+    ? Math.max(0, Math.min(100, Number(auditStats.complianceScore)))
+    : 0;
 
-  const handleRevokeClick = (e) => {
+  const handleRevokeClick = async (e) => {
     e.preventDefault();
+    if (revoking) return;
+
     const targetEmail = seatEmailToRevoke.trim().toLowerCase();
     if (!targetEmail || typeof onRevokeSeat !== 'function') return;
+
+    if (!normalizedTenant) {
+      setRevokeFeedback({
+        type: 'error',
+        message: 'Selecciona un Tenant ID válido antes de revocar un asiento.',
+      });
+      return;
+    }
 
     if (!confirmRevoke) {
       setConfirmRevoke(true);
       setRevokeFeedback({
         type: 'warning',
-        message: `Confirma retirar el asiento de "${targetEmail}". Pulsa de nuevo para ejecutar.`,
+        message: `Confirma retirar el asiento de "${targetEmail}" en [${normalizedTenant}]. Pulsa de nuevo para ejecutar.`,
       });
       return;
     }
 
-    Promise.resolve(onRevokeSeat(targetEmail, normalizedTenant))
-      .then(() => {
-        setSeatEmailToRevoke('');
-        setConfirmRevoke(false);
-        setRevokeFeedback({
-          type: 'success',
-          message: `Plaza revocada para ${targetEmail}.`,
-        });
-      })
-      .catch((err) => {
-        setConfirmRevoke(false);
-        setRevokeFeedback({
-          type: 'error',
-          message: err?.message || 'No se pudo revocar el asiento.',
-        });
+    setRevoking(true);
+    try {
+      await onRevokeSeat({ email: targetEmail, tenantId: normalizedTenant, tenant: normalizedTenant });
+      setSeatEmailToRevoke('');
+      setConfirmRevoke(false);
+      setRevokeFeedback({
+        type: 'success',
+        message: `Plaza revocada para ${targetEmail}.`,
       });
+    } catch (err) {
+      setConfirmRevoke(false);
+      setRevokeFeedback({
+        type: 'error',
+        message: err?.message || 'No se pudo revocar el asiento.',
+      });
+    } finally {
+      setRevoking(false);
+    }
   };
 
   return (
@@ -69,7 +85,8 @@ export default function OverviewView({
         <div>
           <h2 className="text-xl font-bold text-white">Centro de Control Ejecutivo · L7</h2>
           <p className="text-sm text-zinc-400">
-            Tenant: <span className="font-mono text-zinc-200">{normalizedTenant}</span> ·
+            Tenant:{' '}
+            <span className="font-mono text-zinc-200">{normalizedTenant || 'SIN_TENANT'}</span> ·
             Última sincronización bridge:{' '}
             <span className="font-mono text-zinc-300">
               {lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString() : 'Pendiente'}
@@ -84,7 +101,7 @@ export default function OverviewView({
           />
           <button
             type="button"
-            onClick={requestExtensionSync}
+            onClick={() => typeof requestExtensionSync === 'function' && requestExtensionSync()}
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
           >
             Sincronizar Bridge
@@ -114,7 +131,9 @@ export default function OverviewView({
 
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
           <div className="text-xs uppercase text-zinc-400">Cumplimiento GRC</div>
-          <div className="mt-2 text-2xl font-bold text-emerald-400">{complianceScore}%</div>
+          <div className="mt-2 text-2xl font-bold text-emerald-400">
+            {hasComplianceScore ? `${complianceScore}%` : '—'}
+          </div>
           <div className="mt-2">
             <ProgressBar value={complianceScore} variant="emerald" />
           </div>
@@ -140,6 +159,7 @@ export default function OverviewView({
                 id="revoke-seat-email"
                 type="email"
                 value={seatEmailToRevoke}
+                disabled={revoking}
                 onChange={(e) => {
                   setSeatEmailToRevoke(e.target.value);
                   setConfirmRevoke(false);
@@ -150,14 +170,14 @@ export default function OverviewView({
               />
               <button
                 type="submit"
-                disabled={!seatEmailToRevoke.trim()}
+                disabled={revoking || !seatEmailToRevoke.trim()}
                 className={`rounded-lg px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-40 ${
                   confirmRevoke
                     ? 'bg-red-700 ring-2 ring-red-400 hover:bg-red-600'
                     : 'bg-zinc-800 hover:bg-red-600'
                 }`}
               >
-                {confirmRevoke ? 'Confirmar Retiro' : 'Retirar asiento'}
+                {revoking ? 'Revocando...' : confirmRevoke ? 'Confirmar Retiro' : 'Retirar asiento'}
               </button>
             </div>
           </form>
@@ -169,8 +189,8 @@ export default function OverviewView({
                 revokeFeedback.type === 'success'
                   ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
                   : revokeFeedback.type === 'warning'
-                  ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
-                  : 'border-red-500/40 bg-red-950/40 text-red-300'
+                    ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
+                    : 'border-red-500/40 bg-red-950/40 text-red-300'
               }`}
             >
               {revokeFeedback.message}
@@ -187,21 +207,21 @@ export default function OverviewView({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => onNavigateTab && onNavigateTab('EVIDENCE')}
+              onClick={() => typeof onNavigateTab === 'function' && onNavigateTab('EVIDENCE')}
               className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500"
             >
-              Ver Evidencias & Sellado
+              Ver Evidencias &amp; Sellado
             </button>
             <button
               type="button"
-              onClick={() => onNavigateTab && onNavigateTab('RUNTIME')}
+              onClick={() => typeof onNavigateTab === 'function' && onNavigateTab('RUNTIME')}
               className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
             >
               Inspeccionar Runtime
             </button>
             <button
               type="button"
-              onClick={() => onNavigateTab && onNavigateTab('GOVERNANCE')}
+              onClick={() => typeof onNavigateTab === 'function' && onNavigateTab('GOVERNANCE')}
               className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
             >
               Matriz GRC

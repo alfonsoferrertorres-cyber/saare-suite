@@ -133,15 +133,19 @@ export async function sealForensicBatch(
       keyId: `KEY-${batchId}`
     });
 
+    const threshold = encrypted?.custody?.threshold ?? 2;
+    const totalShares = encrypted?.custody?.totalShares ?? encrypted?.shares?.length ?? 3;
+    const shares = encrypted?.custody?.shares ?? encrypted?.shares ?? [];
+
     custody2of3 = {
       tenantId: cleanTenant,
       algorithm: encrypted.algorithm,
-      threshold: encrypted.custody.threshold,
-      totalShares: encrypted.custody.totalShares,
+      threshold,
+      totalShares,
       ivHex: encrypted.ivHex,
       ciphertextHex: encrypted.ciphertextHex,
-      meta: encrypted.custody.meta,
-      shares: encrypted.custody.shares
+      meta: encrypted?.custody?.meta ?? { keyId: `KEY-${batchId}`, tenantId: cleanTenant },
+      shares
     };
   }
 
@@ -204,7 +208,7 @@ export async function unlockBatchManifest2of3(custody2of3, providedShares = [], 
       ivHex: custody2of3.ivHex,
       ciphertextHex: custody2of3.ciphertextHex
     },
-    providedShares
+    { shares: providedShares }
   );
 
   const parsed = JSON.parse(plainJson);

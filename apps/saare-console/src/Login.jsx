@@ -8,6 +8,7 @@ import apiService, {
 import { SAARE_CONFIG } from './config/saareState';
 
 const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
+const DEFAULT_CONTROL_PLANE_URL = 'https://api.saare.es';
 
 const DEPLOY_PROFILES = [
   {
@@ -106,10 +107,16 @@ const normalizeTenant = (value = '') =>
 function resolveControlPlaneRoot() {
   const envUrl =
     typeof import.meta !== 'undefined'
-      ? import.meta.env?.VITE_CONTROL_PLANE_URL || import.meta.env?.VITE_API_URL
+      ? import.meta.env?.VITE_CONTROL_PLANE_URL ||
+        import.meta.env?.VITE_SAARE_API_BASE_URL ||
+        import.meta.env?.VITE_API_BASE_URL ||
+        import.meta.env?.VITE_API_URL
       : '';
   return String(
-    envUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || SAARE_CONFIG?.API_BASE_URL || '[https://api.saare.es](https://api.saare.es)'
+    envUrl ||
+      SAARE_CONFIG?.CONTROL_PLANE_URL ||
+      SAARE_CONFIG?.API_BASE_URL ||
+      DEFAULT_CONTROL_PLANE_URL
   )
     .trim()
     .replace(/\/+$/, '')
@@ -773,7 +780,7 @@ export default function Login({
                 type="text"
                 value={gatewayEndpoint}
                 onChange={(e) => setGatewayEndpoint(e.target.value)}
-                placeholder="[https://api.saare.es/api/v1/chat/completions](https://api.saare.es/api/v1/chat/completions)"
+                placeholder="https://api.saare.es/api/v1/chat/completions"
                 className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
               />
             </div>

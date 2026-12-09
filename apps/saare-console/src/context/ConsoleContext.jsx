@@ -29,6 +29,7 @@ const EXTRA_SESSION_KEYS = [
   'saare_plan_id',
   'saare_session',
   'saare_session_user',
+  'saare_master_session',
   'saare_consent_accepted',
   'saare_email_verified',
   'saare_linked_node_payload',
@@ -280,6 +281,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
 
   const activeTenantRef = useRef(startTenant);
   const nodeRequestSeqRef = useRef(0);
+  const activitySeqRef = useRef(0);
 
   useEffect(() => {
     activeTenantRef.current = tenantId;
@@ -347,8 +349,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   }, []);
 
   const pushActivity = useCallback((entry = {}) => {
+    activitySeqRef.current += 1;
     const item = {
-      id: toSafeText(entry.id, `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
+      id: toSafeText(entry.id, `act_${Date.now()}_${activitySeqRef.current}`),
       timestamp: toSafeText(entry.timestamp, new Date().toISOString()),
       module: toSafeText(entry.module, 'SYSTEM'),
       action: toSafeText(entry.action, 'OPERATION'),
@@ -376,7 +379,9 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
     if (typeof window === 'undefined') return undefined;
 
     const handleBridgeMessage = (detail) => {
-      if (!detail || detail.source !== 'SAARE_L7_EXTENSION') return;
+      if (!detail || typeof detail !== 'object' || detail.source !== 'SAARE_L7_EXTENSION') {
+        return;
+      }
       if (isExplicitLogoutFlagSet()) {
         setBridgeEvidenceTraces([]);
         return;

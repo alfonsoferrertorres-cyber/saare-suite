@@ -40,7 +40,12 @@ const AGE_TIERS = Object.freeze([
 ]);
 
 const DEFAULT_PARENTAL_POLICY = Object.freeze({
-  ageTier: "AGE_13_PLUS",
+  ageTier: "AGE_16_PLUS",
+  ageThreshold: 16,
+  strictMinorMode: true,
+  blockSelfHarmAndGrooming: true,
+  linkedAgentEmail: "",
+  linkedMinorTenantId: "",
   parentalLockPinHash: null,
   remoteControlEnabled: true,
   apps: {
@@ -301,11 +306,39 @@ function tenantConflictResponse(corsHeaders, headerTenant, bodyTenant, message =
   });
 }
 
+function ageTierToThreshold(ageTier = "AGE_16_PLUS") {
+  const match = String(ageTier || "").match(/AGE_(\d+)_PLUS/i);
+  if (match) return Math.max(0, Math.min(18, Number(match[1])));
+  return 16;
+}
+
+function thresholdToAgeTier(threshold = 16) {
+  const n = Number(threshold);
+  if (n >= 18) return "AGE_18_PLUS";
+  if (n >= 16) return "AGE_16_PLUS";
+  if (n >= 13) return "AGE_13_PLUS";
+  if (n >= 10) return "AGE_10_PLUS";
+  if (n >= 6) return "AGE_6_PLUS";
+  return "AGE_3_PLUS";
+}
+
 function sanitizeParentalPolicy(raw = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
-  const ageTier = AGE_TIERS.includes(String(src.ageTier || "").toUpperCase())
-    ? String(src.ageTier).toUpperCase()
-    : DEFAULT_PARENTAL_POLICY.ageTier;
+  const hasExplicitAgeTier = AGE_TIERS.includes(String(src.ageTier || "").toUpperCase());
+  const hasExplicitAgeThreshold = src.ageThreshold !== undefined && src.ageThreshold !== null && Number.isFinite(Number(src.ageThreshold));
+
+  let ageThreshold = DEFAULT_PARENTAL_POLICY.ageThreshold;
+  let ageTier = DEFAULT_PARENTAL_POLICY.ageTier;
+
+  if (hasExplicitAgeThreshold && !hasExplicitAgeTier) {
+    ageThreshold = Math.max(0, Math.min(18, Number(src.ageThreshold)));
+    ageTier = thresholdToAgeTier(ageThreshold);
+  } else if (hasExplicitAgeTier) {
+    ageTier = String(src.ageTier).toUpperCase();
+    ageThreshold = hasExplicitAgeThreshold
+      ? Math.max(0, Math.min(18, Number(src.ageThreshold)))
+      : ageTierToThreshold(ageTier);
+  }
 
   const incomingApps = src.apps && typeof src.apps === "object" ? src.apps : {};
   const apps = {};
@@ -340,6 +373,13 @@ function sanitizeParentalPolicy(raw = {}) {
 
   return {
     ageTier,
+    ageThreshold,
+    strictMinorMode: typeof src.strictMinorMode === "boolean" ? src.strictMinorMode : DEFAULT_PARENTAL_POLICY.strictMinorMode,
+    blockSelfHarmAndGrooming: typeof src.blockSelfHarmAndGrooming === "boolean"
+      ? src.blockSelfHarmAndGrooming
+      : DEFAULT_PARENTAL_POLICY.blockSelfHarmAndGrooming,
+    linkedAgentEmail: sanitizeEmail(src.linkedAgentEmail || ""),
+    linkedMinorTenantId: normalizeTenantCode(src.linkedMinorTenantId || ""),
     parentalLockPinHash: src.parentalLockPinHash ? String(src.parentalLockPinHash).slice(0, 128) : null,
     remoteControlEnabled: typeof src.remoteControlEnabled === "boolean" ? src.remoteControlEnabled : true,
     apps,
@@ -389,6 +429,97 @@ async function saveParentalPolicy(env, tenantId, childProfile, policyObj) {
     await kv.put(`${key}:hash`, policySha256);
   }
   return { policy: cleanPolicy, policySha256, updatedAt: new Date().toISOString() };
+}
+
+function evaluateParentalPolicyAgainstPayload(policy, body = {}, request = null) {
+  const appId = String(body.appId || body.app || "ai_chat_llms").trim().toLowerCase();
+  const rawText = String(body.text || body.prompt || "");
+  const c2paStatus = String(body.c2paStatus || "NOT_APPLICABLE").toUpperCase();
+  const actorEmail = sanitizeEmail(
+    body.agentEmail || body.userEmail || body.user || request?.headers?.get("x-saare-user") || ""
+  );
+  const actorTenant = normalizeTenantCode(
+    body.minorTenantId || body.tenantId || body.tenant || request?.headers?.get("x-saare-tenant") || ""
+  );
+
+  const matchesLinkedAgent = Boolean(
+    (policy.linkedAgentEmail && actorEmail && policy.linkedAgentEmail === actorEmail) ||
+    (policy.linkedMinorTenantId && actorTenant && policy.linkedMinorTenantId === actorTenant)
+  );
+
+  const effectiveAge = Number.isFinite(Number(body.declaredAge))
+    ? Number(body.declaredAge)
+    : Number(policy.ageThreshold ?? 16);
+
+  const appRule = policy.apps?.[appId];
+  if (appRule && appRule.enabled === false) {
+    return {
+      decision: "DENY",
+      verdict: "RECHAZADO",
+      reason: "APP_DISABLED_BY_PARENT",
+      appId,
+      matchedLinkedProfile: matchesLinkedAgent,
+      sanitizedText: ""
+    };
+  }
+
+  if (appRule && policy.strictMinorMode && effectiveAge < Number(appRule.ageMin ?? 18)) {
+    return {
+      decision: "DENY",
+      verdict: "RECHAZADO",
+      reason: "AGE_THRESHOLD_RESTRICTED_FOR_APP",
+      appId,
+      requiredAge: Number(appRule.ageMin ?? 18),
+      effectiveAge,
+      matchedLinkedProfile: matchesLinkedAgent,
+      sanitizedText: ""
+    };
+  }
+
+  if (policy.syntheticMediaGuard?.enabled && c2paStatus === "TAMPERED" && policy.syntheticMediaGuard?.c2paMode === "BLOCK") {
+    return {
+      decision: "DENY",
+      verdict: "RECHAZADO",
+      reason: "SYNTHETIC_MEDIA_TAMPERED_C2PA",
+      matchedLinkedProfile: matchesLinkedAgent,
+      sanitizedText: ""
+    };
+  }
+
+  let sanitizedText = rawText;
+  let matchedRule = null;
+  for (const rule of policy.customPhrases || []) {
+    try {
+      const flags = rule.caseSensitive ? "g" : "gi";
+      const rx = rule.isRegex
+        ? new RegExp(rule.pattern, flags)
+        : new RegExp(rule.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
+      if (rx.test(sanitizedText)) {
+        matchedRule = rule;
+        if (rule.action === "BLOCK") {
+          return {
+            decision: "DENY",
+            verdict: "RECHAZADO",
+            reason: "CUSTOM_PHRASE_BLOCKED",
+            ruleId: rule.id,
+            matchedLinkedProfile: matchesLinkedAgent,
+            sanitizedText: ""
+          };
+        }
+        sanitizedText = sanitizedText.replace(rx, "[BLOQUEADO_SAARE]");
+      }
+    } catch {
+      // Expresión regular inválida ignorada de forma segura
+    }
+  }
+
+  return {
+    decision: matchedRule ? "SANITIZE" : "ALLOW",
+    verdict: matchedRule ? "SANEADO" : "PERMITIDO",
+    matchedRuleId: matchedRule?.id || null,
+    matchedLinkedProfile: matchesLinkedAgent,
+    sanitizedText
+  };
 }
 
 function resolveClientProfileContext(request, payloadBody = {}, identity = null, cfIdentity = null) {
@@ -1944,6 +2075,7 @@ export default {
           tenantId: targetTenant,
           childProfile,
           policy,
+          ...policy,
           policySha256,
           zeroDiskRamOnly: true
         }, 200, corsHeaders, { "Cache-Control": "no-store" });
@@ -1957,7 +2089,7 @@ export default {
         const targetRes = resolveTargetTenant({
           isGlobalAdmin,
           boundTenant,
-          requestedTenant: body.tenantId || body.tenant || requestedTenantHeader,
+          requestedTenant: body.tenantId || body.tenant || body.linkedMinorTenantId || requestedTenantHeader,
           fallbackTenant: scopedTenantId
         });
         if (targetRes.conflict) {
@@ -1989,7 +2121,8 @@ export default {
           status: "UPDATED",
           tenantId: targetTenant,
           childProfile,
-          ...saved
+          ...saved,
+          ...saved.policy
         }, 200, corsHeaders);
       }
 
@@ -2011,64 +2144,10 @@ export default {
 
         const policy = await loadParentalPolicy(env, targetTenant, childProfile);
         const policySha256 = await computeSha256(canonicalizeRfc8785(policy));
-        const appId = String(body.appId || body.app || "ai_chat_llms").trim().toLowerCase();
-        const rawText = String(body.text || body.prompt || "");
-        const c2paStatus = String(body.c2paStatus || "NOT_APPLICABLE").toUpperCase();
-
-        const appRule = policy.apps?.[appId];
-        if (appRule && appRule.enabled === false) {
-          return jsonResponse({
-            decision: "DENY",
-            verdict: "RECHAZADO",
-            reason: "APP_DISABLED_BY_PARENT",
-            appId,
-            childProfile,
-            policySha256
-          }, 200, corsHeaders);
-        }
-
-        if (policy.syntheticMediaGuard?.enabled && c2paStatus === "TAMPERED" && policy.syntheticMediaGuard?.c2paMode === "BLOCK") {
-          return jsonResponse({
-            decision: "DENY",
-            verdict: "RECHAZADO",
-            reason: "SYNTHETIC_MEDIA_TAMPERED_C2PA",
-            childProfile,
-            policySha256
-          }, 200, corsHeaders);
-        }
-
-        let sanitizedText = rawText;
-        let matchedRule = null;
-        for (const rule of policy.customPhrases || []) {
-          try {
-            const flags = rule.caseSensitive ? "g" : "gi";
-            const rx = rule.isRegex
-              ? new RegExp(rule.pattern, flags)
-              : new RegExp(rule.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
-            if (rx.test(sanitizedText)) {
-              matchedRule = rule;
-              if (rule.action === "BLOCK") {
-                return jsonResponse({
-                  decision: "DENY",
-                  verdict: "RECHAZADO",
-                  reason: "CUSTOM_PHRASE_BLOCKED",
-                  ruleId: rule.id,
-                  childProfile,
-                  policySha256
-                }, 200, corsHeaders);
-              }
-              sanitizedText = sanitizedText.replace(rx, "[BLOQUEADO_SAARE]");
-            }
-          } catch {
-            // Expresión regular inválida ignorada de forma segura
-          }
-        }
+        const evaluation = evaluateParentalPolicyAgainstPayload(policy, body, request);
 
         return jsonResponse({
-          decision: matchedRule ? "SANITIZE" : "ALLOW",
-          verdict: matchedRule ? "SANEADO" : "PERMITIDO",
-          matchedRuleId: matchedRule?.id || null,
-          sanitizedText,
+          ...evaluation,
           zeroDiskRamOnly: true,
           childProfile,
           policySha256
@@ -3415,6 +3494,111 @@ export default {
             headers: { ...corsHeaders, "Content-Type": "text/event-stream" }
           });
         }
+      }
+
+      if ((path === "/api/v1/vault/sync" || path === "/v1/vault/sync" || path === "/vault/sync") && method === "POST") {
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        const body = await request.json().catch(() => ({}));
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: body.tenantId || body.tenant_id || body.tenant || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        if (!targetRes.tenantId) return tenantRequiredResponse(corsHeaders);
+
+        await ensureD1TablesExist(env?.DB);
+        const latestHash = await getLatestTenantTraceHash(env?.DB, targetRes.tenantId);
+        return jsonResponse({
+          success: true,
+          ok: true,
+          synced: true,
+          tenantId: targetRes.tenantId,
+          latestTraceHash: latestHash,
+          timestamp: new Date().toISOString()
+        }, 200, corsHeaders);
+      }
+
+      if ((path === "/api/v1/custom-rules" || path === "/v1/custom-rules" || path === "/custom-rules") && (method === "GET" || method === "POST")) {
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        if (!targetRes.tenantId) return tenantRequiredResponse(corsHeaders);
+
+        await ensureD1TablesExist(env?.DB);
+
+        if (method === "GET") {
+          const rows = env?.DB
+            ? await env.DB.prepare(
+                "SELECT id, tenant_id, name, pattern, action, priority, enabled, description, created_at, updated_at FROM custom_rules WHERE tenant_id = ? ORDER BY priority ASC, rowid DESC"
+              ).bind(targetRes.tenantId).all().catch(() => ({ results: [] }))
+            : { results: [] };
+          return jsonResponse({
+            success: true,
+            ok: true,
+            tenantId: targetRes.tenantId,
+            rules: rows?.results || []
+          }, 200, corsHeaders);
+        }
+
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
+        const body = await request.json().catch(() => ({}));
+        const ruleName = String(body.name || "").trim().slice(0, 120);
+        const pattern = String(body.pattern || "").trim().slice(0, 500);
+        const action = normalizeRuleAction(body.action || "BLOCK");
+        if (!ruleName || !pattern || !action) {
+          return jsonResponse({
+            success: false,
+            error: "BAD_REQUEST",
+            message: "Se requieren 'name', 'pattern' y una 'action' válida (BLOCK, ALLOW, SANITIZE, QUARANTINE, AUDIT)."
+          }, 400, corsHeaders);
+        }
+
+        const ruleId = String(body.id || `rule_${crypto.randomUUID().slice(0, 8)}`).slice(0, 64);
+        const priority = Number.isFinite(Number(body.priority)) ? Number(body.priority) : 100;
+        const enabled = body.enabled === false ? 0 : 1;
+        const description = String(body.description || "").slice(0, 240);
+        const nowIso = new Date().toISOString();
+
+        if (env?.DB) {
+          await env.DB.prepare(`
+            INSERT INTO custom_rules (id, tenant_id, name, pattern, action, priority, enabled, description, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(tenant_id, id) DO UPDATE SET
+              name = excluded.name,
+              pattern = excluded.pattern,
+              action = excluded.action,
+              priority = excluded.priority,
+              enabled = excluded.enabled,
+              description = excluded.description,
+              updated_at = excluded.updated_at
+          `).bind(ruleId, targetRes.tenantId, ruleName, pattern, action, priority, enabled, description, nowIso, nowIso).run();
+        }
+
+        return jsonResponse({
+          success: true,
+          ok: true,
+          tenantId: targetRes.tenantId,
+          rule: {
+            id: ruleId,
+            name: ruleName,
+            pattern,
+            action,
+            priority,
+            enabled: Boolean(enabled),
+            description
+          }
+        }, 201, corsHeaders);
       }
 
       return jsonResponse({ error: "NOT_FOUND", message: `Ruta no encontrada: ${path}` }, 404, corsHeaders);

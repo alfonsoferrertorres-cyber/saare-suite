@@ -23,12 +23,22 @@ export function parseTelemetryTrace(rawTrace) {
     rawTrace.id ||
     `EVID-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
-  const rawDecision = String(rawTrace.decision || rawTrace.verdict || '').toUpperCase();
+  const rawDecision = String(
+    rawTrace.decision || rawTrace.verdict || rawTrace.status || ''
+  ).toUpperCase();
+
   const isDeny =
-    rawDecision === 'DENY' || rawDecision === 'RECHAZADO' || rawDecision === 'REJECTED';
+    rawDecision === 'DENY' ||
+    rawDecision === 'BLOCK' ||
+    rawDecision === 'BLOQUEADO' ||
+    rawDecision === 'RECHAZADO' ||
+    rawDecision === 'REJECTED';
+
   const isSanitized =
-    rawDecision === 'SANITIZED' ||
-    Boolean(rawTrace.sanitizedInRam || rawTrace.enforcement?.sanitizedInRam);
+    !isDeny &&
+    (rawDecision === 'SANITIZED' ||
+      rawDecision === 'REDACT' ||
+      Boolean(rawTrace.sanitizedInRam || rawTrace.enforcement?.sanitizedInRam));
 
   let prompt = rawTrace.prompt || rawTrace.promptInput || rawTrace.rawPrompt || '';
   let response =

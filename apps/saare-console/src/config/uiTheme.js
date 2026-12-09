@@ -1,6 +1,6 @@
 // saare-console/src/config/uiTheme.js
 
-export const UI_THEME = {
+export const UI_THEME = Object.freeze({
   // Superficies y contenedores
   cardBg: '#FFFFFF',
   softBg: '#F8FAFC',
@@ -47,38 +47,40 @@ export const UI_THEME = {
   redDark: '#7F1D1D',
   redBg: '#FEE2E2',
   redSoftBg: '#FEF2F2',
-  redBorder: '#FCA5A5',
-};
+  redBorder: '#FCA5A5'
+});
 
-export const STATUS_TONES = {
-  neutral: {
+export const STATUS_TONES = Object.freeze({
+  neutral: Object.freeze({
     bg: UI_THEME.softBg,
     color: UI_THEME.textSecondary,
-    border: UI_THEME.border,
-  },
-  teal: {
+    border: UI_THEME.border
+  }),
+  teal: Object.freeze({
     bg: UI_THEME.tealBg,
     color: UI_THEME.teal,
-    border: UI_THEME.tealBorder,
-  },
-  green: {
+    border: UI_THEME.tealBorder
+  }),
+  green: Object.freeze({
     bg: UI_THEME.greenBg,
     color: UI_THEME.green,
-    border: UI_THEME.greenBorder,
-  },
-  blue: {
+    border: UI_THEME.greenBorder
+  }),
+  blue: Object.freeze({
     bg: UI_THEME.blueBg,
     color: UI_THEME.blue,
-    border: UI_THEME.blueBorder,
-  },
-  amber: {
+    border: UI_THEME.blueBorder
+  }),
+  amber: Object.freeze({
     bg: UI_THEME.amberBg,
     color: UI_THEME.amber,
-    border: UI_THEME.amberBorder,
-  },
-  red: {
+    border: UI_THEME.amberBorder
+  }),
+  red: Object.freeze({
     bg: UI_THEME.redBg,
     color: UI_THEME.red,
-    border: UI_THEME.redBorder,
-  },
-};
+    border: UI_THEME.redBorder
+  })
+});
+
+export default UI_THEME;

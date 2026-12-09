@@ -1,40 +1,15 @@
-// Runtime environment types for Cloudflare Workers/Pages bindings and Vite env vars.
-// Regenerate base bindings with: npx wrangler types
+// Definiciones manuales complementarias para entornos locales / CI sin `wrangler types`.
+// Las variables VITE_* de entorno en cliente se declaran en `vite-env.d.ts`.
 
-interface Env {
-  VITE_SAARE_SPEC_VERSION: string;
-  VITE_SGP_PROTOCOL_VERSION: string;
-  VITE_CONTROL_PLANE_URL: string;
-  VITE_API_BASE_URL: string;
-  VITE_DEFAULT_ORGANISMO_ID: string;
-  VITE_DEFAULT_EXPEDIENTE_ID: string;
-  VITE_DEFAULT_USUARIO_EMAIL: string;
-  VITE_DEFAULT_USUARIO_ROL: string;
-  VITE_DEFAULT_EXPEDIENTE_TITULO: string;
-  VITE_DEFAULT_EXPEDIENTE_SUBTIPO: string;
+export interface WorkerRuntimeBindings {
+  SAARE_ENV?: string;
+  CONTROL_PLANE_URL?: string;
+  API_BASE_URL?: string;
+  SAARE_TRUST_ANCHOR?: string;
+  SAARE_TELEMETRY_ENDPOINT?: string;
+  SAARE_TELEMETRY_API_KEY?: string;
+  SAARE_AUDIT_STORE?: KVNamespace;
+  SAARE_DB?: D1Database;
 }
 
-declare namespace Cloudflare {
-  interface Env extends globalThis.Env {}
-}
-
-interface ImportMetaEnv {
-  readonly VITE_SAARE_SPEC_VERSION: string;
-  readonly VITE_SGP_PROTOCOL_VERSION: string;
-  readonly VITE_CONTROL_PLANE_URL: string;
-  readonly VITE_API_BASE_URL: string;
-  readonly VITE_DEFAULT_ORGANISMO_ID: string;
-  readonly VITE_DEFAULT_EXPEDIENTE_ID: string;
-  readonly VITE_DEFAULT_USUARIO_EMAIL: string;
-  readonly VITE_DEFAULT_USUARIO_ROL: string;
-  readonly VITE_DEFAULT_EXPEDIENTE_TITULO: string;
-  readonly VITE_DEFAULT_EXPEDIENTE_SUBTIPO: string;
-}
-
-interface ImportMeta {
-  readonly env: ImportMetaEnv;
-}
-
-declare namespace NodeJS {
-  interface ProcessEnv extends globalThis.Env {}
-}
+export type ManualWorkerEnv = WorkerRuntimeBindings;

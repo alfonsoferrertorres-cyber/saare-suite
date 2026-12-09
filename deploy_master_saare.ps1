@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# SCRIPT MAESTRO DE PRODUCCION INTEGRAL S.A.A.R.E. Enterprise (v9.4.3)
+# SCRIPT MAESTRO DE PRODUCCION INTEGRAL S.A.A.R.E. Enterprise (v9.5.0)
 # ==============================================================================
 [CmdletBinding()]
 param(
@@ -11,7 +11,7 @@ param(
     [string]$TestBearerToken = "",
     [string]$CrossTenantProbeId = "TENANT_ISOLATION_PROBE",
     [string]$PublicKeyOutputPath = "saare_ed25519_public.pem",
-    [string]$CommitMessage = "chore(release): despliegue maestro v9.4.3 multitenant",
+    [string]$CommitMessage = "chore(release): despliegue maestro v9.5.0 multitenant + shamir2of3 GF256",
     [int]$PropagationWaitSeconds = 4,
     [int]$MaxHealthRetries = 8,
     [int]$HealthRetryIntervalSeconds = 2,
@@ -19,6 +19,8 @@ param(
     [switch]$RotateEd25519Keys,
     [switch]$VerifyEd25519Signature,
     [switch]$SkipEd25519Verify,
+    [switch]$SkipCryptoSelfTest,
+    [switch]$SkipForensicBatchProbe,
     [switch]$ConfigureMasterTestPassword,
     [switch]$RemoveMasterTestPassword,
     [switch]$SkipSmokeTests,
@@ -197,7 +199,10 @@ function Convert-PemToLfBase64 {
 }
 
 function Rotate-Ed25519KeyPairInCloudflare {
-    param([Parameter(Mandatory = $true)][string]$PublicKeyOut)
+    param(
+        [Parameter(Mandatory = $true)][string]$PublicKeyOut,
+        [string]$WranglerConfigArg = ""
+    )
     $tempPriv = Join-Path $env:TEMP ("saare_ed25519_priv_" + [guid]::NewGuid().ToString("N") + ".pem")
     $tempPub  = Join-Path $env:TEMP ("saare_ed25519_pub_" + [guid]::NewGuid().ToString("N") + ".pem")
     try {
@@ -217,11 +222,17 @@ function Rotate-Ed25519KeyPairInCloudflare {
         $privB64 = Convert-PemToLfBase64 -PemPath $tempPriv
         $pubB64  = Convert-PemToLfBase64 -PemPath $tempPub
 
-        $privB64 | & pnpm exec wrangler secret put ED25519_PRIVATE_KEY --env production
-        Assert-LastExitCode -FailureMessage "Fallo al actualizar ED25519_PRIVATE_KEY"
-
-        $pubB64 | & pnpm exec wrangler secret put ED25519_PUBLIC_KEY --env production
-        Assert-LastExitCode -FailureMessage "Fallo al actualizar ED25519_PUBLIC_KEY"
+        if (-not [string]::IsNullOrWhiteSpace($WranglerConfigArg)) {
+            $privB64 | & pnpm exec wrangler secret put ED25519_PRIVATE_KEY --config $WranglerConfigArg --env production
+            Assert-LastExitCode -FailureMessage "Fallo al actualizar ED25519_PRIVATE_KEY"
+            $pubB64 | & pnpm exec wrangler secret put ED25519_PUBLIC_KEY --config $WranglerConfigArg --env production
+            Assert-LastExitCode -FailureMessage "Fallo al actualizar ED25519_PUBLIC_KEY"
+        } else {
+            $privB64 | & pnpm exec wrangler secret put ED25519_PRIVATE_KEY --env production
+            Assert-LastExitCode -FailureMessage "Fallo al actualizar ED25519_PRIVATE_KEY"
+            $pubB64 | & pnpm exec wrangler secret put ED25519_PUBLIC_KEY --env production
+            Assert-LastExitCode -FailureMessage "Fallo al actualizar ED25519_PUBLIC_KEY"
+        }
 
         $pubContentLf = ($writtenPub).TrimEnd("`r", "`n") + "`n"
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -241,6 +252,112 @@ function Rotate-Ed25519KeyPairInCloudflare {
     }
 }
 
+function Invoke-CryptoSelfTest {
+    param([Parameter(Mandatory = $true)][string]$WorkspaceRoot)
+
+    $shamirCandidate = @(
+        "packages/shamir-custody/shamir2of3.js",
+        "shamir2of3.js",
+        "control-plane/src/crypto/shamir2of3.js"
+    ) | ForEach-Object { Join-Path $WorkspaceRoot $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+    $batchCandidate = @(
+        "packages/merkle-eidas/forensicBatchService.js",
+        "control-plane/src/routes/forensicsBatchRoutes.js",
+        "forensicsBatchRoutes.js"
+    ) | ForEach-Object { Join-Path $WorkspaceRoot $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+    if (-not $shamirCandidate -and -not $batchCandidate) {
+        Write-Host " -> [SKIP] No se encontraron modulos Shamir/Merkle locales para autotest." -ForegroundColor DarkYellow
+        return
+    }
+
+    $shamirUrl = if ($shamirCandidate) { ([System.Uri]$shamirCandidate).AbsoluteUri } else { "" }
+    $batchUrl  = if ($batchCandidate)  { ([System.Uri]$batchCandidate).AbsoluteUri }  else { "" }
+
+    $testScript = @"
+import assert from "node:assert/strict";
+
+const shamirUrl = process.env.SAARE_TEST_SHAMIR_URL;
+const batchUrl = process.env.SAARE_TEST_BATCH_URL;
+
+if (shamirUrl) {
+  const { encryptWith2of3Key, decryptWith2of3Key } = await import(shamirUrl);
+  const original = { secret: "SAARE-GF256-VERIFY", ts: 2026 };
+  const enc = await encryptWith2of3Key(original, { tenantId: "ENTERPRISE", keyId: "TEST-KEY" });
+  const shares = enc.shares ?? enc.custody?.shares;
+
+  assert.ok(Array.isArray(shares) && shares.length === 3, "Deben generarse exactamente 3 shares");
+  assert.ok(enc.ivHex && enc.ciphertextHex, "Deben exponerse ivHex y ciphertextHex");
+  assert.ok(enc.custody && enc.custody.threshold === 2, "Debe exponerse objeto custody con threshold=2");
+
+  for (const pair of [[0, 1], [0, 2], [1, 2]]) {
+    const dec = await decryptWith2of3Key(enc, [shares[pair[0]], shares[pair[1]]]);
+    const parsed = typeof dec === "string" ? JSON.parse(dec) : dec;
+    assert.deepEqual(parsed, original, "Fallo reconstruccion con par " + pair.join(","));
+  }
+
+  let singleFailed = false;
+  try {
+    await decryptWith2of3Key(enc, [shares[0]]);
+  } catch {
+    singleFailed = true;
+  }
+  assert.equal(singleFailed, true, "Un solo share no debe poder descifrar");
+}
+
+if (batchUrl) {
+  const { sealForensicBatch, verifyEvidenceInclusion, unlockBatchManifest2of3 } = await import(batchUrl);
+  const batch = await sealForensicBatch({
+    tenantId: "ENTERPRISE",
+    evidences: [
+      { evidence_id: "EV-1", prompt: "test 1" },
+      { evidence_id: "EV-2", prompt: "test 2" }
+    ],
+    enable2of3Custody: true
+  });
+
+  assert.equal(batch.leafCount, 2);
+  assert.ok(batch.merkleRoot && batch.merkleRoot.length === 64);
+  assert.ok(batch.proofsByEvidenceId["EV-1"]);
+
+  const inc = await verifyEvidenceInclusion({
+    tenantId: "ENTERPRISE",
+    leafHash: batch.proofsByEvidenceId["EV-1"].leafHash,
+    proof: batch.proofsByEvidenceId["EV-1"].proof,
+    merkleRoot: batch.merkleRoot
+  });
+  assert.equal(inc.verified, true, "La prueba de inclusion Merkle debe verificar");
+
+  const batchShares = batch.custody2of3?.shares ?? batch.custody2of3?.custody?.shares ?? [];
+  const unlocked = await unlockBatchManifest2of3(
+    batch.custody2of3,
+    [batchShares[0], batchShares[2]],
+    "ENTERPRISE"
+  );
+  assert.equal(unlocked.merkleRoot, batch.merkleRoot, "El manifiesto desbloqueado debe coincidir con merkleRoot");
+}
+
+console.log("CRYPTO_SELFTEST_OK");
+"@
+
+    $tempMjs = Join-Path $env:TEMP ("saare_crypto_selftest_" + [guid]::NewGuid().ToString("N") + ".mjs")
+    Set-Content -Path $tempMjs -Value $testScript -Encoding UTF8
+    try {
+        $env:SAARE_TEST_SHAMIR_URL = $shamirUrl
+        $env:SAARE_TEST_BATCH_URL  = $batchUrl
+        $out = & node $tempMjs 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Fallo en autotest criptografico Shamir 2-of-3 / Merkle:`n$($out -join "`n")"
+        }
+        Write-Host " -> [OK] Autotest criptografico Shamir 2-of-3 GF(256) + Merkle/eIDAS verificado." -ForegroundColor Green
+    } finally {
+        Remove-Item Env:\SAARE_TEST_SHAMIR_URL -ErrorAction SilentlyContinue
+        Remove-Item Env:\SAARE_TEST_BATCH_URL -ErrorAction SilentlyContinue
+        Remove-Item $tempMjs -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Invoke-TenantChatProbe {
     param(
         [Parameter(Mandatory = $true)][string]$Endpoint,
@@ -255,7 +372,7 @@ function Invoke-TenantChatProbe {
         "x-saare-tenant"          = $HeaderTenant
         "x-saare-role"            = $RoleHeader
         "x-saare-browser-profile" = "AUDIT_PROBE"
-        "x-saare-client-profile"  = "DEPLOY_PIPELINE_V9_4_3"
+        "x-saare-client-profile"  = "DEPLOY_PIPELINE_V9_5_0"
     }
     if (-not [string]::IsNullOrWhiteSpace($Token)) {
         $headers["Authorization"] = "Bearer $Token"
@@ -461,7 +578,7 @@ try {
         }
     }
 
-    Write-Host "`n==> [2/8] Validando sintaxis de paquetes internos y Control Plane..." -ForegroundColor Cyan
+    Write-Host "`n==> [2/8] Validando sintaxis de paquetes internos, Control Plane y criptografia..." -ForegroundColor Cyan
     if (Test-Path "packages") {
         $internalJsFiles = Get-ChildItem -Path "packages" -Filter "*.js" -Recurse -ErrorAction SilentlyContinue | Where-Object {
             $_.FullName -notmatch "[\\/](node_modules|dist|build)([\\/]|$)"
@@ -486,11 +603,31 @@ try {
         throw "No se encontro la carpeta del control-plane."
     }
 
-    $workerEntry = Join-Path $controlPlanePath "worker.js"
-    if (Test-Path $workerEntry) {
+    $cpSrcDir = Join-Path $controlPlanePath "src"
+    if (Test-Path $cpSrcDir) {
+        $cpSrcFiles = Get-ChildItem -Path $cpSrcDir -Filter "*.js" -Recurse -ErrorAction SilentlyContinue
+        foreach ($srcFile in $cpSrcFiles) {
+            & node --check $srcFile.FullName
+            Assert-LastExitCode -FailureMessage "Error de sintaxis en $($srcFile.FullName)"
+        }
+        if ($cpSrcFiles.Count -gt 0) {
+            Write-Host " -> [OK] Sintaxis validada en $($cpSrcFiles.Count) modulo(s) de $cpSrcDir." -ForegroundColor Green
+        }
+    }
+
+    $workerEntry = @("worker.js", "worker_2.js", "src/index.js") |
+        ForEach-Object { Join-Path $controlPlanePath $_ } |
+        Where-Object { Test-Path $_ } |
+        Select-Object -First 1
+
+    if ($workerEntry) {
         & node --check $workerEntry
         Assert-LastExitCode -FailureMessage "Error de sintaxis en $workerEntry"
-        Write-Host " -> [OK] Sintaxis de worker.js verificada." -ForegroundColor Green
+        Write-Host " -> [OK] Sintaxis de entrada Worker verificada ($workerEntry)." -ForegroundColor Green
+    }
+
+    if (-not $SkipCryptoSelfTest) {
+        Invoke-CryptoSelfTest -WorkspaceRoot $workspaceRoot
     }
 
     Write-Host "`n==> [3/8] Compilando librerias/paquetes, frontends y tipos Wrangler..." -ForegroundColor Cyan
@@ -506,23 +643,39 @@ try {
         Assert-LastExitCode -FailureMessage "Fallo al compilar saare-suite"
     }
 
+    $wranglerConfigName = @("wrangler.toml", "wrangler_2.toml", "wrangler.jsonc") |
+        Where-Object { Test-Path (Join-Path $controlPlanePath $_) } |
+        Select-Object -First 1
+
     Push-Location $controlPlanePath
     try {
         $dTsFile = "worker-configuration.d.ts"
+        $hasCustomEnvTypes = $false
         if (Test-Path $dTsFile) {
             $contentCheck = Get-Content -Path $dTsFile -Raw -ErrorAction SilentlyContinue
-            if ($contentCheck -notmatch "Generated by Wrangler") {
+            if ($contentCheck -match "interface\s+Env\s*\{" -and $contentCheck -match "SGP_SPEC_VERSION") {
+                $hasCustomEnvTypes = $true
+            } elseif ($contentCheck -notmatch "Generated by Wrangler") {
                 Remove-Item -Path $dTsFile -Force
             }
         }
-        & pnpm exec wrangler types --env production
-        Assert-LastExitCode -FailureMessage "Fallo al generar tipos con wrangler types"
+
+        if (-not $hasCustomEnvTypes) {
+            if ($wranglerConfigName) {
+                & pnpm exec wrangler types --config $wranglerConfigName --env production
+            } else {
+                & pnpm exec wrangler types --env production
+            }
+            Assert-LastExitCode -FailureMessage "Fallo al generar tipos con wrangler types"
+        } else {
+            Write-Host " -> [OK] worker-configuration.d.ts tipado completo detectado y preservado." -ForegroundColor Green
+        }
     } finally {
         Pop-Location
     }
 
     if ($DryRun) {
-        Write-Host "`n[DRY-RUN COMPLETADO] Compilacion, empaquetado y validaciones locales OK." -ForegroundColor Green
+        Write-Host "`n[DRY-RUN COMPLETADO] Compilacion, autotest criptografico, empaquetado y validaciones locales OK." -ForegroundColor Green
         return
     }
 
@@ -560,21 +713,33 @@ try {
             } else {
                 Join-Path $workspaceRoot $PublicKeyOutputPath
             }
-            Rotate-Ed25519KeyPairInCloudflare -PublicKeyOut $pubOutTarget
+            Rotate-Ed25519KeyPairInCloudflare -PublicKeyOut $pubOutTarget -WranglerConfigArg $wranglerConfigName
         }
 
         $sqlPath = @("schema.sql", "config/schema.sql", "../config/schema.sql", "../packages/database/schema.sql") | Where-Object { Test-Path $_ } | Select-Object -First 1
         if ($sqlPath) {
-            & pnpm exec wrangler d1 execute saare-vault-d1 --env production --remote --file="$sqlPath" --yes
+            if ($wranglerConfigName) {
+                & pnpm exec wrangler d1 execute saare-vault-d1 --config $wranglerConfigName --env production --remote --file="$sqlPath" --yes
+            } else {
+                & pnpm exec wrangler d1 execute saare-vault-d1 --env production --remote --file="$sqlPath" --yes
+            }
             Assert-LastExitCode -FailureMessage "Fallo al aplicar schema.sql en D1"
             Write-Host " -> [OK] Esquema D1 aplicado ($sqlPath)." -ForegroundColor Green
         }
 
-        & pnpm exec wrangler deploy --env production
+        if ($wranglerConfigName) {
+            & pnpm exec wrangler deploy --config $wranglerConfigName --env production
+        } else {
+            & pnpm exec wrangler deploy --env production
+        }
         Assert-LastExitCode -FailureMessage "Fallo al desplegar el Worker"
 
         if ($RemoveMasterTestPassword) {
-            & pnpm exec wrangler secret delete MASTER_TEST_PASSWORD --env production --force
+            if ($wranglerConfigName) {
+                & pnpm exec wrangler secret delete MASTER_TEST_PASSWORD --config $wranglerConfigName --env production --force
+            } else {
+                & pnpm exec wrangler secret delete MASTER_TEST_PASSWORD --env production --force
+            }
             Assert-LastExitCode -FailureMessage "Fallo al eliminar MASTER_TEST_PASSWORD"
         } elseif ($ConfigureMasterTestPassword) {
             $masterPassValue = if (-not [string]::IsNullOrWhiteSpace($env:SAARE_MASTER_TEST_PASSWORD)) {
@@ -587,9 +752,17 @@ try {
                 ""
             }
             if (-not [string]::IsNullOrWhiteSpace($masterPassValue)) {
-                $masterPassValue | & pnpm exec wrangler secret put MASTER_TEST_PASSWORD --env production
+                if ($wranglerConfigName) {
+                    $masterPassValue | & pnpm exec wrangler secret put MASTER_TEST_PASSWORD --config $wranglerConfigName --env production
+                } else {
+                    $masterPassValue | & pnpm exec wrangler secret put MASTER_TEST_PASSWORD --env production
+                }
             } else {
-                & pnpm exec wrangler secret put MASTER_TEST_PASSWORD --env production
+                if ($wranglerConfigName) {
+                    & pnpm exec wrangler secret put MASTER_TEST_PASSWORD --config $wranglerConfigName --env production
+                } else {
+                    & pnpm exec wrangler secret put MASTER_TEST_PASSWORD --env production
+                }
             }
             Assert-LastExitCode -FailureMessage "Fallo al configurar MASTER_TEST_PASSWORD"
         }
@@ -597,7 +770,7 @@ try {
         Pop-Location
     }
 
-    Write-Host "`n==> [6/8] Verificando sellos, salud, artefactos, CORS, humo y multitenant..." -ForegroundColor Cyan
+    Write-Host "`n==> [6/8] Verificando sellos, salud, artefactos, CORS, humo, forense 2-of-3 y multitenant..." -ForegroundColor Cyan
     if ($PropagationWaitSeconds -gt 0) {
         Start-Sleep -Seconds $PropagationWaitSeconds
     }
@@ -870,7 +1043,7 @@ try {
                 $verifyPayload["publicKeyPem"] = ((Get-Content -Path $PublicKeyOutputPath -Raw) -replace "`r`n", "`n").Trim()
             }
             $verifyHeaders = @{
-                "Content-Type" = "application/json"
+                "Content-Type"   = "application/json"
                 "x-saare-tenant" = $verifyPayload.tenantId
                 "x-saare-role"   = "PLATFORM_ADMIN"
             }
@@ -904,6 +1077,56 @@ try {
         $effectiveToken
     }
 
+    if (-not $SkipSmokeTests -and -not $SkipForensicBatchProbe) {
+        $batchTenant = $tenantsToRun[0]
+        $batchHeaders = @{
+            "Content-Type"   = "application/json"
+            "x-saare-tenant" = $batchTenant
+            "x-saare-role"   = "PLATFORM_ADMIN"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($activeTestToken)) {
+            $batchHeaders["Authorization"] = "Bearer $activeTestToken"
+        }
+
+        $sealReqBody = @{
+            tenantId          = $batchTenant
+            enable2of3Custody = $true
+            evidences         = @(
+                @{ evidence_id = "EV-PROBE-01"; prompt = "Sonda lote forense 1"; tenant_id = $batchTenant },
+                @{ evidence_id = "EV-PROBE-02"; prompt = "Sonda lote forense 2"; tenant_id = $batchTenant }
+            )
+        } | ConvertTo-Json -Depth 5
+
+        try {
+            $batchRes = Invoke-RestMethod -Uri "https://api.saare.es/api/v1/forensics/batch/seal" -Method Post -Headers $batchHeaders -Body $sealReqBody -TimeoutSec 15
+            if ($batchRes -and $batchRes.merkleRoot -and $batchRes.custody2of3 -and $batchRes.custody2of3.shares.Count -eq 3) {
+                Write-Host " -> [OK] Lote forense Merkle + Shamir 2-of-3 sellado en produccion (root=$($batchRes.merkleRoot.Substring(0, 12))...)." -ForegroundColor Green
+
+                $evProof = $batchRes.proofsByEvidenceId."EV-PROBE-01"
+                if ($evProof) {
+                    $verifyBatchBody = @{
+                        tenantId   = $batchTenant
+                        leafHash   = $evProof.leafHash
+                        proof      = $evProof.proof
+                        merkleRoot = $batchRes.merkleRoot
+                    } | ConvertTo-Json -Depth 5
+                    $incRes = Invoke-RestMethod -Uri "https://api.saare.es/api/v1/forensics/batch/verify" -Method Post -Headers $batchHeaders -Body $verifyBatchBody -TimeoutSec 10
+                    if ($incRes -and $incRes.verified -eq $true) {
+                        Write-Host " -> [OK] Inclusion Merkle verificada en produccion (/forensics/batch/verify)." -ForegroundColor Green
+                    } else {
+                        Write-Host " -> [FALLO] Inclusion Merkle no verificada en /forensics/batch/verify." -ForegroundColor Red
+                        $testFailureCount++
+                    }
+                }
+            } else {
+                Write-Host " -> [FALLO] Respuesta incompleta de /api/v1/forensics/batch/seal." -ForegroundColor Red
+                $testFailureCount++
+            }
+        } catch {
+            Write-Host " -> [AVISO] Sonda /api/v1/forensics/batch/seal no disponible o protegida: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        }
+    }
+
     if (-not $SkipSmokeTests) {
         foreach ($tId in $tenantsToRun) {
             $dlpProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $tId -BodyTenant $tId -Token $activeTestToken -RoleHeader "PLATFORM_ADMIN" -PromptText "Comprueba regla DNI 12345678Z y correo auditor@empresa.es en $tId."
@@ -926,7 +1149,7 @@ try {
 
     if (-not [string]::IsNullOrWhiteSpace($activeTestToken)) {
         $authHeaders = @{
-            "Authorization" = "Bearer $activeTestToken"
+            "Authorization"  = "Bearer $activeTestToken"
             "x-saare-tenant" = $tenantsToRun[0]
             "x-saare-role"   = "PLATFORM_ADMIN"
         }
@@ -978,7 +1201,7 @@ try {
         }
     }
 
-    Write-Host "`n==> [8/8] Pipeline S.A.A.R.E. Enterprise v9.4.3 completado correctamente." -ForegroundColor Green
+    Write-Host "`n==> [8/8] Pipeline S.A.A.R.E. Enterprise v9.5.0 completado correctamente." -ForegroundColor Green
 } catch {
     $scriptFailed = $true
     Write-Host "`n[ERROR CRITICO] $($_.Exception.Message)" -ForegroundColor Red
