@@ -361,10 +361,13 @@ try {
       c23.fragments ??
       [];
 
-    if (Array.isArray(batchShares) && batchShares.length >= 2) {
+    const validShares = (Array.isArray(batchShares) ? batchShares : []).filter(
+      (s) => s && s.index !== undefined && s.index !== null && typeof s.shareHex === "string" && s.shareHex.length > 0
+    );
+    if (validShares.length >= 2) {
       const unlocked = await unlockBatchManifest2of3(
         c23,
-        [batchShares[0], batchShares[batchShares.length - 1]],
+        [validShares[0], validShares[validShares.length - 1]],
         "ENTERPRISE"
       );
       const unlockedRoot = unlocked?.merkleRoot ?? unlocked?.manifest?.merkleRoot ?? unlocked;
