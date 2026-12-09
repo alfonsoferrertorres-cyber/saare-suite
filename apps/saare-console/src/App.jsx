@@ -62,7 +62,7 @@ const ROLE_RANKS = {
 const INITIAL_POLICIES = [
   {
     id: 'POL-42001',
-    name: 'ISO/IEC 42001 - Sistema de GestiÃ³n de IA (SGIA)',
+    name: 'ISO/IEC 42001 - Sistema de Gestión de IA (SGIA)',
     active: true,
     enabled: true,
     standard: 'ISO/IEC 42001:2023 (Annex A.6 / A.8)',
@@ -78,7 +78,7 @@ const INITIAL_POLICIES = [
   },
   {
     id: 'POL-AIACT-PII',
-    name: 'EU AI Act - PrevenciÃ³n de Fugas PII',
+    name: 'EU AI Act - Prevención de Fugas PII',
     active: true,
     enabled: true,
     standard: 'Articles 10 & 15',
@@ -102,7 +102,7 @@ const INITIAL_POLICIES = [
   },
   {
     id: 'POL-L7-HOOK',
-    name: 'L7 Hook - IntercepciÃ³n de Prompts LLM',
+    name: 'L7 Hook - Intercepción de Prompts LLM',
     active: true,
     enabled: true,
     standard: 'Runtime Guardrail v1.0',
@@ -110,7 +110,7 @@ const INITIAL_POLICIES = [
   },
   {
     id: 'POL-ED25519',
-    name: 'Firma CriptogrÃ¡fica Ed25519 En Vivo',
+    name: 'Firma Criptográfica Ed25519 En Vivo',
     active: true,
     enabled: true,
     standard: 'RFC 8032 Standard',
@@ -118,7 +118,7 @@ const INITIAL_POLICIES = [
   },
   {
     id: 'POL-OWASP-LLM',
-    name: 'SanitizaciÃ³n de Archivos y Adjuntos',
+    name: 'Sanitización de Archivos y Adjuntos',
     active: true,
     enabled: true,
     standard: 'OWASP LLM01 / LLM06',
@@ -403,7 +403,7 @@ function SaareConsoleContent() {
   const ensureNodeLinkedOrPrompt = useCallback(() => {
     const cleanTenant = sanitizeTenantCode(tenantId);
     if (!cleanTenant) {
-      triggerGovernance('Indica un Tenant ID vÃ¡lido antes de operar.');
+      triggerGovernance('Indica un Tenant ID válido antes de operar.');
       return false;
     }
     if (isNodeLinked) return true;
@@ -612,11 +612,11 @@ function SaareConsoleContent() {
     const cleanTenant = normalizeFreeTenantId(tenantId, cleanEmail);
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      setAuthError('Introduce un correo electrÃ³nico vÃ¡lido.');
+      setAuthError('Introduce un correo electrónico válido.');
       return;
     }
     if (!hasAcceptedTerms) {
-      setAuthError('Debes aceptar los tÃ©rminos de operaciÃ³n L7.');
+      setAuthError('Debes aceptar los términos de operación L7.');
       return;
     }
     if (!validateMasterFreeCode(masterCodeInput)) {
@@ -691,7 +691,7 @@ function SaareConsoleContent() {
       apiService.clearSession();
     }
     if (typeof clearSession === 'function') {
-      clearSession('SesiÃ³n cerrada.');
+      clearSession('Sesión cerrada.');
     }
     try {
       localStorage.removeItem('saare_consent_accepted');
@@ -701,7 +701,7 @@ function SaareConsoleContent() {
     setHasAcceptedTerms(false);
     setMasterCodeInput('');
     setIsNodeLinked(false);
-    triggerGovernance('SesiÃ³n cerrada.');
+    triggerGovernance('Sesión cerrada.');
   }, [clearSession, triggerGovernance]);
 
   const totalInspecciones = evidences.length;
@@ -759,7 +759,7 @@ function SaareConsoleContent() {
       } catch {}
 
       const statusLabel = nextActive ? 'activada' : 'desactivada';
-      triggerGovernance(`PolÃ­tica "${target.name}" ${statusLabel}.`);
+      triggerGovernance(`Política "${target.name}" ${statusLabel}.`);
       recordLog('POLICY_TOGGLED', `${policyId} -> ${statusLabel}`, 'OK');
     },
     [policies, tenantId, userEmail, userRole, triggerGovernance, recordLog]
@@ -810,7 +810,7 @@ function SaareConsoleContent() {
             traces: list
           });
           await fetchTelemetryOnce();
-          triggerGovernance(`Lote sellado en bÃ³veda para [${cleanTenant}].`);
+          triggerGovernance(`Lote sellado en bóveda para [${cleanTenant}].`);
           recordLog('MERKLE_BATCH_SEALED', `${list.length} trazas en ${cleanTenant}`, 'OK');
           return sealed;
         }
@@ -864,7 +864,7 @@ function SaareConsoleContent() {
         const bytes = new Uint8Array(buf);
         const isZip = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
         if (!isZip) {
-          throw new Error('El artefacto descargado no es un ZIP vÃ¡lido (cabecera PK ausente).');
+          throw new Error('El artefacto descargado no es un ZIP válido (cabecera PK ausente).');
         }
 
         triggerBlobDownload(
@@ -876,7 +876,7 @@ function SaareConsoleContent() {
         recordLog('ARTIFACT_ZIP_DOWNLOADED', `${baseFilename}_${safeTenant}.zip`, 'OK');
       } catch (err) {
         triggerGovernance(
-          `Error descargando ${label} (${err?.message || 'no disponible'}). Generando configuraciÃ³n alternativa...`
+          `Error descargando ${label} (${err?.message || 'no disponible'}). Generando configuración alternativa...`
         );
         const fallbackBundle = {
           tenantId: safeTenant,
@@ -925,7 +925,7 @@ function SaareConsoleContent() {
     const safeTenant = getSafeTenantSlug(tenantId);
     const cleanRoot = getCleanControlPlaneRoot();
     const ps1Content = [
-      `# ConfiguraciÃ³n local de nodo S.A.A.R.E. L7 para tenant ${safeTenant}`,
+      `# Configuración local de nodo S.A.A.R.E. L7 para tenant ${safeTenant}`,
       `$env:SAARE_TENANT_ID = "${safeTenant}"`,
       `$env:SAARE_VAULT_HOST = "${cleanRoot}"`,
       `$env:SAARE_GATEWAY_URL = "${cleanRoot}/api/v1/chat/completions"`,
@@ -973,18 +973,18 @@ function SaareConsoleContent() {
     () => [
       {
         id: 'extension_zip',
-        label: `1. NAVEGADOR â€” EXTENSIÃ“N L7 (.ZIP) Â· ${tenantId}`,
+        label: `1. NAVEGADOR — EXTENSIÓN L7 (.ZIP) · ${tenantId}`,
         variant: 'primary',
         onClick: () =>
           handleDownloadRealZip(
             '/deploy/saare_l7_proxy_extension.zip',
             'saare_l7_proxy_extension',
-            'ExtensiÃ³n Navegador L7 (.ZIP)'
+            'Extensión Navegador L7 (.ZIP)'
           )
       },
       {
         id: 'sidecar_zip',
-        label: `2. AGENTE LOCAL â€” SIDECAR PYTHON (.ZIP) Â· ${tenantId}`,
+        label: `2. AGENTE LOCAL — SIDECAR PYTHON (.ZIP) · ${tenantId}`,
         variant: 'secondary',
         onClick: () =>
           handleDownloadRealZip(
@@ -995,25 +995,25 @@ function SaareConsoleContent() {
       },
       {
         id: 'gpo_reg',
-        label: `3. EQUIPO WINDOWS â€” POLÃTICA GPO (.REG) Â· ${tenantId}`,
+        label: `3. EQUIPO WINDOWS — POLÍTICA GPO (.REG) · ${tenantId}`,
         variant: 'outline',
         onClick: handleDownloadEnterpriseGpoReg
       },
       {
         id: 'setup_ps1',
-        label: `4. EQUIPO WINDOWS â€” SCRIPT ENTORNO (.PS1) Â· ${tenantId}`,
+        label: `4. EQUIPO WINDOWS — SCRIPT ENTORNO (.PS1) · ${tenantId}`,
         variant: 'outline',
         onClick: handleDownloadWindowsSetupScript
       },
       {
         id: 'manifest_json',
-        label: `5. CONFIGURACIÃ“N DE NODO (.JSON) Â· ${tenantId}`,
+        label: `5. CONFIGURACIÓN DE NODO (.JSON) · ${tenantId}`,
         variant: 'subtle',
         onClick: handleDownloadNodeManifestJson
       },
       {
         id: 'confirm_link',
-        label: `6. CONFIRMAR VINCULACIÃ“N EN ESTE NAVEGADOR Â· ${tenantId}`,
+        label: `6. CONFIRMAR VINCULACIÓN EN ESTE NAVEGADOR · ${tenantId}`,
         variant: 'accent',
         onClick: confirmManualNodeLink
       }
@@ -1071,7 +1071,7 @@ function SaareConsoleContent() {
             />
           </div>
           <h2 style={{ fontSize: '1.2rem', fontWeight: '800', margin: '0 0 12px 0' }}>
-            ACTIVACIÃ“N DE CONSOLA S.A.A.R.E.
+            ACTIVACIÓN DE CONSOLA S.A.A.R.E.
           </h2>
           <div style={{ textAlign: 'left', marginBottom: '16px' }}>
             <label
@@ -1123,7 +1123,7 @@ function SaareConsoleContent() {
               type="password"
               value={masterCodeInput}
               onChange={(e) => setMasterCodeInput(e.target.value)}
-              placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+              placeholder="••••••••"
               style={{
                 width: '100%',
                 padding: '9px 10px',
@@ -1169,7 +1169,7 @@ function SaareConsoleContent() {
               onChange={(e) => setHasAcceptedTerms(e.target.checked)}
             />
             <label htmlFor="acceptTermsGray" style={{ fontSize: '0.78rem' }}>
-              Acepto los tÃ©rminos de operaciÃ³n L7 y custodia multitenant.
+              Acepto los términos de operación L7 y custodia multitenant.
             </label>
           </div>
           <button
@@ -1275,10 +1275,10 @@ function SaareConsoleContent() {
         seal: data.ms3vHash || data.merkleRoot || data.cryptoSeal || ''
       });
       await fetchTelemetryOnce();
-      triggerGovernance(`EvaluaciÃ³n ex-ante completada en ${latencyMs}.`);
+      triggerGovernance(`Evaluación ex-ante completada en ${latencyMs}.`);
       recordLog('EX_ANTE_EVALUATED', `${cleanTenant} (${latencyMs})`, isDeny ? 'DENY' : 'ALLOW');
     } catch (err) {
-      triggerGovernance(`Error en evaluaciÃ³n ex-ante: ${err.message}`);
+      triggerGovernance(`Error en evaluación ex-ante: ${err.message}`);
     } finally {
       setIsEvaluating(false);
     }
@@ -1310,10 +1310,10 @@ function SaareConsoleContent() {
       const { data } = await readFetchResult(rawRes);
       setSimulationResult(data);
       await fetchTelemetryOnce();
-      triggerGovernance(`SimulaciÃ³n ${scenario} completada.`);
+      triggerGovernance(`Simulación ${scenario} completada.`);
       recordLog('RESILIENCE_SIMULATION', `${scenario} (${cleanTenant})`, 'OK');
     } catch (err) {
-      triggerGovernance(`Error en simulaciÃ³n: ${err.message}`);
+      triggerGovernance(`Error en simulación: ${err.message}`);
     } finally {
       setSimulationRunning(false);
     }
@@ -1605,7 +1605,7 @@ function SaareConsoleContent() {
               }}
             >
               <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '800' }}>
-                DESPLIEGUE Y VINCULACIÃ“N DE NODO L7
+                DESPLIEGUE Y VINCULACIÓN DE NODO L7
               </h3>
               <button
                 type="button"
@@ -1618,11 +1618,11 @@ function SaareConsoleContent() {
                   fontSize: '1rem'
                 }}
               >
-                âœ•
+                ✕
               </button>
             </div>
             <p style={{ fontSize: '0.8rem', color: '#4A5258', margin: '0 0 14px 0' }}>
-              Tenant activo: <strong>{tenantId}</strong> Â· Estado:{' '}
+              Tenant activo: <strong>{tenantId}</strong> · Estado:{' '}
               <strong>{isNodeLinked ? 'VINCULADO' : 'PENDIENTE'}</strong>
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', marginBottom: '16px' }}>
@@ -1648,10 +1648,10 @@ function SaareConsoleContent() {
                 lineHeight: 1.45
               }}
             >
-              <strong>Flujo de despliegue:</strong> Descarga el ZIP de la extensiÃ³n (cÃ¡rgalo en{' '}
+              <strong>Flujo de despliegue:</strong> Descarga el ZIP de la extensión (cárgalo en{' '}
               <code>chrome://extensions</code> con <em>Cargar descomprimida</em>) o el ZIP del
-              sidecar local, aplica la polÃ­tica/script del equipo si lo necesitas y confirma la
-              vinculaciÃ³n en este navegador para <code>{tenantId}</code>.
+              sidecar local, aplica la política/script del equipo si lo necesitas y confirma la
+              vinculación en este navegador para <code>{tenantId}</code>.
             </div>
           </div>
         </div>
@@ -1680,7 +1680,7 @@ function SaareConsoleContent() {
               padding: '24px'
             }}
           >
-            <h3 style={{ margin: '0 0 12px 0' }}>TOKEN DE AUDITORÃA</h3>
+            <h3 style={{ margin: '0 0 12px 0' }}>TOKEN DE AUDITORÍA</h3>
             <code
               style={{
                 display: 'block',
@@ -1756,7 +1756,7 @@ function SaareConsoleContent() {
                   cursor: 'pointer'
                 }}
               >
-                âœ•
+                ✕
               </button>
             </div>
             <pre
@@ -1800,7 +1800,7 @@ function SaareConsoleContent() {
               padding: '24px'
             }}
           >
-            <h3 style={{ margin: '0 0 14px 0' }}>AÃ‘ADIR REGLA SINTÃCTICA</h3>
+            <h3 style={{ margin: '0 0 14px 0' }}>AÑADIR REGLA SINTÁCTICA</h3>
             <input
               type="text"
               value={newRuleName}
@@ -1820,7 +1820,7 @@ function SaareConsoleContent() {
               type="text"
               value={newRulePattern}
               onChange={(e) => setNewRulePattern(e.target.value)}
-              placeholder="PatrÃ³n o regex"
+              placeholder="Patrón o regex"
               style={{
                 width: '100%',
                 padding: '10px',
@@ -1862,7 +1862,7 @@ function SaareConsoleContent() {
                   setNewRuleName('');
                   setNewRulePattern('');
                   setShowAddFilterModal(false);
-                  triggerGovernance(`Regla "${created.name}" aÃ±adida.`);
+                  triggerGovernance(`Regla "${created.name}" añadida.`);
                   recordLog('RULE_ADDED', created.name, 'OK');
                 }}
                 style={{
@@ -1927,7 +1927,7 @@ function SaareConsoleContent() {
             fontFamily: 'Arial, sans-serif'
           }}
         >
-          <h1>S.A.A.R.E. â€” RECIBO FORENSE</h1>
+          <h1>S.A.A.R.E. — RECIBO FORENSE</h1>
           <p>
             <strong>ID Evidencia:</strong> {selectedEvidenceForPdf.id}
           </p>
