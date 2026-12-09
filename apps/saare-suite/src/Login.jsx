@@ -1,4 +1,3 @@
-// saare-suite/src/Login.jsx — Acceso y aprovisionamiento alineado con S.A.A.R.E. Console
 import React, { useState } from 'react';
 import { SAARE_CONFIG } from './config/saareState';
 import { API_HOST } from './api/api';
@@ -288,13 +287,6 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     );
   };
 
-  const handlePasswordChange = (nextValue) => {
-    setPassword(nextValue);
-    if (String(nextValue || '').trim() === MASTER_ACCESS_KEY) {
-      setRole(MASTER_DEFAULT_ROLE);
-    }
-  };
-
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -352,7 +344,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
         setErrorMsg(
           data.message ||
             data.error ||
-            'Credenciales inválidas o sesión no autorizada. Use la clave maestra si corresponde.'
+            'Credenciales inválidas o sesión no autorizada.'
         );
         setLoading(false);
       }
@@ -604,7 +596,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
                 type="password"
                 required
                 value={password}
-                onChange={(e) => handlePasswordChange(e.target.value)}
+                onChange={(e) => setPassword(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
               />
             </div>
@@ -729,7 +721,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
                 required
                 minLength={6}
                 value={password}
-                onChange={(e) => handlePasswordChange(e.target.value)}
+                onChange={(e) => setPassword(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
               />
             </div>

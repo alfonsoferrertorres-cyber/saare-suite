@@ -1,8 +1,13 @@
 {
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "S.A.A.R.E. L7 Node Managed Configuration",
   "type": "object",
+  "additionalProperties": false,
   "properties": {
     "TenantId": {
       "type": "string",
+      "minLength": 2,
+      "maxLength": 32,
       "title": "Identificador de Inquilino S.A.A.R.E."
     },
     "OperatorEmail": {
@@ -11,10 +16,12 @@
     },
     "BrowserProfile": {
       "type": "string",
+      "minLength": 1,
       "title": "Perfil de Navegador (ej. Perfil_Cliente_01)"
     },
     "ClientProfile": {
       "type": "string",
+      "minLength": 1,
       "title": "Perfil de Cliente / Operativa L7"
     },
     "LicenseKey": {
@@ -23,6 +30,7 @@
     },
     "ProxyGateway": {
       "type": "string",
+      "minLength": 1,
       "title": "Endpoint Control Plane L7"
     },
     "TrustAnchor": {
@@ -31,10 +39,12 @@
     },
     "FailClosed": {
       "type": "boolean",
+      "default": true,
       "title": "Bloquear si el Control Plane no responde"
     },
     "EnableExAnteEnforcement": {
       "type": "boolean",
+      "default": true,
       "title": "Activar inspección ex-ante en RAM"
     }
   }

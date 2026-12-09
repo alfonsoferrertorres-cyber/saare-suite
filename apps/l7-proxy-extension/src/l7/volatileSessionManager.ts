@@ -76,9 +76,6 @@ export class VolatileExtensionSessionManager {
     };
   }
 
-  /**
-   * Flujo de ida (Ex-Ante en RAM): higieniza el texto o cuerpo saliente antes de enviarlo.
-   */
   public async sanitizeOutboundText(
     rawText: string,
     sessionId?: string
@@ -93,11 +90,6 @@ export class VolatileExtensionSessionManager {
     };
   }
 
-  /**
-   * Flujo de vuelta (Streaming + Cuarentena antes de DOM):
-   * Envuelve un ReadableStream de bytes (SSE/JSON/texto) y emite bytes ya rehidratados
-   * y libres de imágenes/enlaces externos sospechosos.
-   */
   public wrapInboundStream(
     upstreamBody: ReadableStream<Uint8Array> | null,
     sessionId?: string
@@ -107,6 +99,7 @@ export class VolatileExtensionSessionManager {
     const gate = new StreamRehydratorGate(vault);
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
+    let closed = false;
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -118,7 +111,7 @@ export class VolatileExtensionSessionManager {
             if (value && value.byteLength > 0) {
               const decoded = decoder.decode(value, { stream: true });
               const safeText = gate.pushChunk(decoded);
-              if (safeText) {
+              if (safeText && !closed) {
                 controller.enqueue(encoder.encode(safeText));
               }
             }
@@ -126,22 +119,29 @@ export class VolatileExtensionSessionManager {
           const trailingDecoded = decoder.decode();
           if (trailingDecoded) {
             const safeTail = gate.pushChunk(trailingDecoded);
-            if (safeTail) {
+            if (safeTail && !closed) {
               controller.enqueue(encoder.encode(safeTail));
             }
           }
           const flushed = gate.flush();
-          if (flushed) {
+          if (flushed && !closed) {
             controller.enqueue(encoder.encode(flushed));
           }
-          controller.close();
+          if (!closed) {
+            closed = true;
+            controller.close();
+          }
         } catch (err) {
-          controller.error(err);
+          if (!closed) {
+            closed = true;
+            controller.error(err);
+          }
         } finally {
           reader.releaseLock();
         }
       },
       async cancel(reason) {
+        closed = true;
         await reader.cancel(reason).catch(() => {});
       },
     });
@@ -153,9 +153,6 @@ export class VolatileExtensionSessionManager {
     };
   }
 
-  /**
-   * Purga determinista zero-fill (.fill(0)) y destrucción de la bóveda en RAM.
-   */
   public purgeZeroFill(): PurgeSummary | null {
     if (!this.vault) return null;
     const summary = this.vault.purgeAndClose();

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import pdfGeneratorService, { generatePdfFromElement } from '../services/pdfGeneratorService';
 
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
+
 const styles = {
   backdrop: {
     position: 'fixed',
@@ -159,21 +161,38 @@ const styles = {
   }
 };
 
-const readSessionUser = () => {
-  if (typeof window === 'undefined' || !window.localStorage) return {};
+const isLoggedOut = () => {
+  if (typeof window === 'undefined') return false;
   try {
-    return JSON.parse(window.localStorage.getItem('saare_session_user') || '{}') || {};
+    return (
+      window.sessionStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1' ||
+      window.localStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1'
+    );
   } catch {
-    return {};
+    return false;
   }
 };
 
 const readStorageItem = (key) => {
-  if (typeof window === 'undefined' || !window.localStorage) return '';
+  if (typeof window === 'undefined' || isLoggedOut()) return '';
   try {
-    return window.localStorage.getItem(key) || '';
+    return (
+      window.sessionStorage?.getItem(key) ||
+      window.localStorage?.getItem(key) ||
+      ''
+    ).trim();
   } catch {
     return '';
+  }
+};
+
+const readSessionUser = () => {
+  const raw = readStorageItem('saare_session_user');
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) || {};
+  } catch {
+    return {};
   }
 };
 
@@ -230,11 +249,12 @@ export default function OfficialReportModal({
       sessionUser.tenantName ??
       sessionUser.tenantId ??
       readStorageItem('saare_tenant_domain') ??
+      readStorageItem('saare_tenant') ??
       'NO_DEFINIDO';
 
     return {
-      userEmail: resolvedEmail || 'No especificado',
-      tenantDomain: resolvedTenant || 'NO_DEFINIDO'
+      userEmail: String(resolvedEmail || '').trim() || 'No especificado',
+      tenantDomain: String(resolvedTenant || '').trim() || 'NO_DEFINIDO'
     };
   }, [propUserEmail, propTenantId, reportData, evidence]);
 

@@ -3,8 +3,19 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { SAARE_CONFIG } from '../config/saareState';
 import { sanitizeTenantCode, isValidTenantCode } from '../services/apiService';
 
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
+
 const resolveApiBase = () => {
-  const raw = String(SAARE_CONFIG?.API_BASE_URL || 'https://api.saare.es')
+  const envUrl =
+    typeof import.meta !== 'undefined'
+      ? import.meta.env?.VITE_CONTROL_PLANE_URL || import.meta.env?.VITE_API_URL
+      : '';
+  const raw = String(
+    SAARE_CONFIG?.CONTROL_PLANE_URL ||
+      envUrl ||
+      SAARE_CONFIG?.API_BASE_URL ||
+      'https://api.saare.es'
+  )
     .trim()
     .replace(/\/+$/, '');
   return raw
@@ -13,8 +24,20 @@ const resolveApiBase = () => {
     .replace(/\/v1$/i, '');
 };
 
+const isExplicitlyLoggedOut = () => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.sessionStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1' ||
+      window.localStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+};
+
 const readStoredToken = () => {
-  if (typeof window === 'undefined') return '';
+  if (typeof window === 'undefined' || isExplicitlyLoggedOut()) return '';
   try {
     return (
       window.sessionStorage?.getItem('saare_token') ||
@@ -48,6 +71,22 @@ export default function SoaIso42001CompilerButton({
     .replace(/^Bearer\s+/i, '')
     .trim();
 
+  useEffect(() => {
+    setSoaData(null);
+    setErrorMsg('');
+  }, [cleanTenant]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open]);
+
   const buildHeaders = useCallback(() => {
     const headers = { 'Content-Type': 'application/json' };
     if (cleanTenant) headers['x-saare-tenant'] = cleanTenant;
@@ -60,7 +99,8 @@ export default function SoaIso42001CompilerButton({
     setLoading(true);
     setErrorMsg('');
     try {
-      const res = await fetch(`${resolveApiBase()}/api/v1/soa/iso42001`, {
+      const query = `?tenant=${encodeURIComponent(cleanTenant)}`;
+      const res = await fetch(`${resolveApiBase()}/api/v1/soa/iso42001${query}`, {
         method: 'GET',
         headers: buildHeaders()
       });
@@ -110,6 +150,7 @@ export default function SoaIso42001CompilerButton({
         headers: buildHeaders(),
         body: JSON.stringify({
           tenantId: cleanTenant,
+          tenant: cleanTenant,
           standard: 'ISO_IEC_42001_2023',
           scope: scopeInput.trim() || 'Sistema de IA Corporativo y Agentes L7',
           exclusions: exclusionsInput.trim() || 'Ninguna declarada',
@@ -177,6 +218,9 @@ export default function SoaIso42001CompilerButton({
           role="dialog"
           aria-modal="true"
           aria-label="Compilador SoA ISO/IEC 42001"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpen(false);
+          }}
           className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
         >
           <div className="w-full max-w-xl rounded-xl border border-[#B5B7B9] bg-[#F6F6F5] p-5 text-[#1A1D20] shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">

@@ -1,26 +1,114 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { SAARE_CONFIG } from '../config/saareState';
+import { sanitizeTenantCode, isValidTenantCode } from '../services/apiService';
 
-export const KillSwitchToggle = ({ apiBaseUrl = 'https://api.saare.es', authToken = '', tenantId = '' }) => {
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
+
+const isExplicitlyLoggedOut = () => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.sessionStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1' ||
+      window.localStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+};
+
+const readStoredValue = (keys = []) => {
+  if (typeof window === 'undefined' || isExplicitlyLoggedOut()) return '';
+  try {
+    for (const key of keys) {
+      const val =
+        window.sessionStorage?.getItem(key) || window.localStorage?.getItem(key) || '';
+      if (val && String(val).trim()) return String(val).trim();
+    }
+  } catch {
+    // Ignorar restricciones de almacenamiento
+  }
+  return '';
+};
+
+const resolveCleanBaseUrl = (apiBaseUrl) => {
+  const envUrl =
+    typeof import.meta !== 'undefined'
+      ? import.meta.env?.VITE_CONTROL_PLANE_URL || import.meta.env?.VITE_API_URL
+      : '';
+  const raw = String(
+    apiBaseUrl ||
+      SAARE_CONFIG?.CONTROL_PLANE_URL ||
+      envUrl ||
+      SAARE_CONFIG?.API_BASE_URL ||
+      'https://api.saare.es'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  return raw
+    .replace(/\/api\/v1$/i, '')
+    .replace(/\/api$/i, '')
+    .replace(/\/v1$/i, '');
+};
+
+const extractKillswitchState = (data, fallback = false) => {
+  if (!data || typeof data !== 'object') return fallback;
+  if (typeof data.killswitchActive === 'boolean') return data.killswitchActive;
+  if (typeof data.active === 'boolean') return data.active;
+  if (typeof data.locked === 'boolean') return data.locked;
+  if (typeof data.status === 'string') {
+    const upper = data.status.trim().toUpperCase();
+    if (upper === 'LOCKED' || upper === 'ACTIVE' || upper === 'BLOCKED') return true;
+    if (upper === 'OPERATIVE' || upper === 'INACTIVE' || upper === 'UNLOCKED') return false;
+  }
+  return fallback;
+};
+
+export const KillSwitchToggle = ({
+  apiBaseUrl = 'https://api.saare.es',
+  authToken = '',
+  tenantId = ''
+}) => {
   const [isLocked, setIsLocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showConfirm, setShowConfirm] = useState(false);
   const [feedback, setFeedback] = useState({ message: '', isError: false });
 
-  const cleanBaseUrl = String(apiBaseUrl || 'https://api.saare.es').trim().replace(/\/+$/, '');
-  const activeTenant = String(tenantId || '').trim();
+  const cleanBaseUrl = resolveCleanBaseUrl(apiBaseUrl);
+
+  const rawTenant =
+    tenantId || readStoredValue(['saare_tenant_domain', 'saare_tenant']);
+  const activeTenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
+
+  const effectiveToken = String(
+    authToken || readStoredValue(['saare_token', 'saare_auth_token']) || ''
+  )
+    .replace(/^Bearer\s+/i, '')
+    .trim();
 
   const buildHeaders = useCallback(() => {
     const headers = {
       'Content-Type': 'application/json'
     };
-    if (authToken) {
-      headers.Authorization = `Bearer ${authToken}`;
+    if (effectiveToken) {
+      headers.Authorization = `Bearer ${effectiveToken}`;
     }
     if (activeTenant) {
       headers['x-saare-tenant'] = activeTenant;
     }
     return headers;
-  }, [authToken, activeTenant]);
+  }, [effectiveToken, activeTenant]);
+
+  useEffect(() => {
+    if (!showConfirm) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setShowConfirm(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showConfirm]);
 
   useEffect(() => {
     let cancelled = false;
@@ -28,7 +116,10 @@ export const KillSwitchToggle = ({ apiBaseUrl = 'https://api.saare.es', authToke
     const fetchStatus = async () => {
       if (!activeTenant) {
         if (!cancelled) {
-          setFeedback({ message: 'Selecciona un tenant válido para consultar el Kill-Switch.', isError: true });
+          setFeedback({
+            message: 'Selecciona un tenant válido para consultar el Kill-Switch.',
+            isError: true
+          });
           setLoading(false);
         }
         return;
@@ -47,11 +138,14 @@ export const KillSwitchToggle = ({ apiBaseUrl = 'https://api.saare.es', authToke
           throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
         }
         if (!cancelled) {
-          setIsLocked(Boolean(data.killswitchActive));
+          setIsLocked(extractKillswitchState(data, false));
         }
       } catch (err) {
         if (!cancelled) {
-          setFeedback({ message: err?.message || 'No se pudo consultar el estado del Kill-Switch.', isError: true });
+          setFeedback({
+            message: err?.message || 'No se pudo consultar el estado del Kill-Switch.',
+            isError: true
+          });
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -66,7 +160,10 @@ export const KillSwitchToggle = ({ apiBaseUrl = 'https://api.saare.es', authToke
 
   const handleToggle = async () => {
     if (!activeTenant) {
-      setFeedback({ message: 'No hay un tenant activo para modificar el Kill-Switch.', isError: true });
+      setFeedback({
+        message: 'No hay un tenant activo para modificar el Kill-Switch.',
+        isError: true
+      });
       return;
     }
 
@@ -81,17 +178,21 @@ export const KillSwitchToggle = ({ apiBaseUrl = 'https://api.saare.es', authToke
         headers: buildHeaders(),
         body: JSON.stringify({
           tenantId: activeTenant,
-          active: targetState
+          tenant: activeTenant,
+          active: targetState,
+          killswitchActive: targetState
         })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
       }
-      const nextLocked = typeof data.killswitchActive === 'boolean' ? data.killswitchActive : targetState;
+      const nextLocked = extractKillswitchState(data, targetState);
       setIsLocked(nextLocked);
       setFeedback({
-        message: nextLocked ? 'Bloqueo de emergencia L7 activado.' : 'Servicio de inferencia L7 restablecido.',
+        message: nextLocked
+          ? 'Bloqueo de emergencia L7 activado.'
+          : 'Servicio de inferencia L7 restablecido.',
         isError: false
       });
     } catch (err) {
@@ -105,7 +206,11 @@ export const KillSwitchToggle = ({ apiBaseUrl = 'https://api.saare.es', authToke
   };
 
   if (loading) {
-    return <div style={{ color: '#94a3b8', fontSize: '0.85rem' }}>Verificando circuito L7...</div>;
+    return (
+      <div style={{ color: '#94a3b8', fontSize: '0.85rem' }}>
+        Verificando circuito L7...
+      </div>
+    );
   }
 
   return (
@@ -119,9 +224,22 @@ export const KillSwitchToggle = ({ apiBaseUrl = 'https://api.saare.es', authToke
         maxWidth: '480px'
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '12px'
+        }}
+      >
         <div>
-          <h3 style={{ margin: 0, fontSize: '16px', color: isLocked ? '#fca5a5' : '#f8fafc' }}>
+          <h3
+            style={{
+              margin: 0,
+              fontSize: '16px',
+              color: isLocked ? '#fca5a5' : '#f8fafc'
+            }}
+          >
             Corte de Emergencia L7 (Kill-Switch)
           </h3>
           <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
@@ -160,7 +278,9 @@ export const KillSwitchToggle = ({ apiBaseUrl = 'https://api.saare.es', authToke
             padding: '8px 12px',
             borderRadius: '6px',
             fontSize: '12px',
-            background: feedback.isError ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+            background: feedback.isError
+              ? 'rgba(239, 68, 68, 0.15)'
+              : 'rgba(16, 185, 129, 0.15)',
             color: feedback.isError ? '#fca5a5' : '#6ee7b7',
             border: `1px solid ${feedback.isError ? '#ef4444' : '#10b981'}`
           }}

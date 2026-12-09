@@ -1,5 +1,5 @@
 // saare-console/src/Login.jsx — Acceso y aprovisionamiento de sesión multitenant
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import apiService, {
   api,
   sanitizeTenantCode,
@@ -18,7 +18,7 @@ const DEPLOY_PROFILES = [
     endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'Chrome_Perfil_Cliente_01',
     defaultClientProfile: 'Perfil_Auditoria_L7',
-    artifactPath: '/deploy/saare_l7_proxy_extension.zip',
+    artifactEndpoint: '/api/v1/deploy/extension-zip',
     artifactNamePrefix: 'saare_l7_proxy_extension',
     failClosedDefault: true
   },
@@ -29,7 +29,7 @@ const DEPLOY_PROFILES = [
     endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'Sidecar_Node_01',
     defaultClientProfile: 'Perfil_Runtime_L7',
-    artifactPath: '/deploy/saare_native_sidecar.zip',
+    artifactEndpoint: '/api/v1/deploy/sidecar-zip',
     artifactNamePrefix: 'saare_native_sidecar',
     failClosedDefault: true
   },
@@ -40,7 +40,7 @@ const DEPLOY_PROFILES = [
     endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'Enterprise_Fleet_GPO',
     defaultClientProfile: 'Perfil_Cumplimiento_GPO',
-    artifactPath: '/api/v1/deploy/gpo-policy',
+    artifactEndpoint: '/api/v1/deploy/gpo-policy',
     artifactNamePrefix: 'SAARE_L7_POLICY',
     failClosedDefault: true
   },
@@ -51,7 +51,7 @@ const DEPLOY_PROFILES = [
     endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'K8s_Ingress_Gateway',
     defaultClientProfile: 'Perfil_Cluster_L7',
-    artifactPath: '',
+    artifactEndpoint: '',
     artifactNamePrefix: '01-ip-manifest',
     failClosedDefault: true
   }
@@ -113,8 +113,8 @@ function resolveControlPlaneRoot() {
         import.meta.env?.VITE_API_URL
       : '';
   return String(
-    envUrl ||
-      SAARE_CONFIG?.CONTROL_PLANE_URL ||
+    SAARE_CONFIG?.CONTROL_PLANE_URL ||
+      envUrl ||
       SAARE_CONFIG?.API_BASE_URL ||
       DEFAULT_CONTROL_PLANE_URL
   )
@@ -209,92 +209,99 @@ export default function Login({
     }
   };
 
-  const persistSession = ({
-    token,
-    userEmail,
-    userRole,
-    tenantDomain,
-    planId,
-    licenseKey,
-    nodeConfig
-  }) => {
-    const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
-    const cleanTenant = isValidTenantCode(tenantDomain) ? normalizeTenant(tenantDomain) : '';
-    const cleanEmail = String(userEmail || '').trim().toLowerCase();
-    const cleanRole = String(userRole || '').trim();
-    const cleanKey = String(licenseKey || '').trim();
+  const persistSession = useCallback(
+    ({
+      token,
+      userEmail,
+      userRole,
+      tenantDomain,
+      planId,
+      licenseKey,
+      nodeConfig
+    }) => {
+      const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
+      const cleanTenant = isValidTenantCode(tenantDomain) ? normalizeTenant(tenantDomain) : '';
+      const cleanEmail = String(userEmail || '').trim().toLowerCase();
+      const cleanRole = String(userRole || '').trim();
+      const cleanKey = String(licenseKey || '').trim();
 
-    setDualStorage(LOGGED_OUT_FLAG_KEY, '');
+      setDualStorage(LOGGED_OUT_FLAG_KEY, '');
 
-    if (cleanToken) {
-      setDualStorage('saare_token', cleanToken);
-      setDualStorage('saare_auth_token', cleanToken);
-      if (typeof api?.setToken === 'function') {
-        api.setToken(cleanToken, { tenantId: cleanTenant });
+      if (cleanToken) {
+        setDualStorage('saare_token', cleanToken);
+        setDualStorage('saare_auth_token', cleanToken);
+        if (typeof api?.setToken === 'function') {
+          api.setToken(cleanToken, { tenantId: cleanTenant });
+        }
+        if (typeof apiService?.setToken === 'function') {
+          apiService.setToken(cleanToken, { tenantId: cleanTenant });
+        }
       }
-      if (typeof apiService?.setToken === 'function') {
-        apiService.setToken(cleanToken, { tenantId: cleanTenant });
+
+      if (cleanEmail) setDualStorage('saare_user_email', cleanEmail);
+      if (cleanRole) setDualStorage('saare_user_role', cleanRole);
+
+      if (cleanTenant) {
+        setDualStorage('saare_tenant_domain', cleanTenant);
+        setDualStorage('saare_tenant', cleanTenant);
+        if (typeof api?.setTenant === 'function') {
+          api.setTenant(cleanTenant);
+        }
+        if (typeof apiService?.setTenant === 'function') {
+          apiService.setTenant(cleanTenant);
+        }
       }
-    }
 
-    if (cleanEmail) setDualStorage('saare_user_email', cleanEmail);
-    if (cleanRole) setDualStorage('saare_user_role', cleanRole);
-
-    if (cleanTenant) {
-      setDualStorage('saare_tenant_domain', cleanTenant);
-      setDualStorage('saare_tenant', cleanTenant);
-      if (typeof api?.setTenant === 'function') {
-        api.setTenant(cleanTenant);
+      if (planId) setDualStorage('saare_plan_id', String(planId).trim());
+      if (cleanKey) setDualStorage('saare_api_key', cleanKey);
+      if (nodeConfig) {
+        setDualStorage('saare_node_config', JSON.stringify(nodeConfig));
+        setDualStorage('saare_linked_node_payload', JSON.stringify(nodeConfig));
       }
-      if (typeof apiService?.setTenant === 'function') {
-        apiService.setTenant(cleanTenant);
+      setDualStorage('saare_consent_accepted', 'true');
+
+      if (typeof apiService?.setSession === 'function') {
+        apiService.setSession({
+          token: cleanToken || undefined,
+          tenant: cleanTenant || undefined,
+          email: cleanEmail || undefined,
+          role: cleanRole || undefined
+        });
       }
-    }
+    },
+    []
+  );
 
-    if (planId) setDualStorage('saare_plan_id', String(planId).trim());
-    if (cleanKey) setDualStorage('saare_api_key', cleanKey);
-    if (nodeConfig) {
-      setDualStorage('saare_node_config', JSON.stringify(nodeConfig));
-      setDualStorage('saare_linked_node_payload', JSON.stringify(nodeConfig));
-    }
-    setDualStorage('saare_consent_accepted', 'true');
+  const buildNodePayload = useCallback(
+    (cleanTenant, cleanEmail, cleanKey) => {
+      const rawEndpoint =
+        String(gatewayEndpoint || '').trim() ||
+        `${resolveControlPlaneRoot()}${activeDeploySpec.endpointPath}`;
+      const normalizedEndpoint = (
+        rawEndpoint.startsWith('http://') || rawEndpoint.startsWith('https://')
+          ? rawEndpoint
+          : `https://${rawEndpoint}`
+      ).replace(/\/+$/, '');
 
-    if (typeof apiService?.setSession === 'function') {
-      apiService.setSession({
-        token: cleanToken || undefined,
-        tenant: cleanTenant || undefined,
-        email: cleanEmail || undefined,
-        role: cleanRole || undefined
-      });
-    }
-  };
-
-  const buildNodePayload = (cleanTenant, cleanEmail, cleanKey) => {
-    const rawEndpoint =
-      String(gatewayEndpoint || '').trim() ||
-      `${resolveControlPlaneRoot()}${activeDeploySpec.endpointPath}`;
-    const normalizedEndpoint =
-      rawEndpoint.startsWith('http://') || rawEndpoint.startsWith('https://')
-        ? rawEndpoint
-        : `https://${rawEndpoint}`;
-
-    return {
-      deployType,
-      deployLabel: activeDeploySpec.label,
-      apiUrl: normalizedEndpoint,
-      gatewayUrl: normalizedEndpoint,
-      tenantId: cleanTenant,
-      browserProfile:
-        String(browserProfile || '').trim() || activeDeploySpec.defaultBrowserProfile,
-      clientProfile:
-        String(clientProfile || '').trim() || activeDeploySpec.defaultClientProfile,
-      apiKey: cleanKey,
-      userEmail: cleanEmail || '',
-      failClosed: Boolean(failClosed),
-      linkedAt: new Date().toISOString(),
-      synced: false
-    };
-  };
+      return {
+        deployType,
+        deployLabel: activeDeploySpec.label,
+        apiUrl: normalizedEndpoint,
+        gatewayUrl: normalizedEndpoint,
+        tenantId: cleanTenant,
+        browserProfile:
+          String(browserProfile || '').trim() || activeDeploySpec.defaultBrowserProfile,
+        clientProfile:
+          String(clientProfile || '').trim() || activeDeploySpec.defaultClientProfile,
+        apiKey: cleanKey,
+        userEmail: cleanEmail || '',
+        failClosed: Boolean(failClosed),
+        linkedAt: new Date().toISOString(),
+        synced: false
+      };
+    },
+    [gatewayEndpoint, activeDeploySpec, deployType, browserProfile, clientProfile, failClosed]
+  );
 
   const handleLinkNode = async () => {
     const cleanTenant = isValidTenantCode(tenant) ? normalizeTenant(tenant) : '';
@@ -345,19 +352,24 @@ export default function Login({
       }
 
       if (typeof window !== 'undefined') {
-        window.postMessage(
-          {
-            source: 'SAARE_CONSOLE_WEB',
-            type: 'SAARE_INJECT_L7_NODE_CONFIG',
-            payload: nodeConfig
-          },
-          window.location.origin
-        );
+        const bridgeMsg = {
+          source: 'SAARE_CONSOLE_WEB',
+          type: 'SAARE_INJECT_L7_NODE_CONFIG',
+          payload: nodeConfig,
+          ...nodeConfig
+        };
+        try {
+          window.postMessage(bridgeMsg, window.location.origin);
+        } catch {}
+        try {
+          window.dispatchEvent(new CustomEvent('saare:console:bridge', { detail: bridgeMsg }));
+        } catch {}
       }
 
       if (deployType === 'EXTENSION_L7' || deployType === 'SIDECAR_L7') {
+        const artifactUrl = `${baseUrl}${activeDeploySpec.artifactEndpoint}?tenant=${encodeURIComponent(cleanTenant)}`;
         triggerFileUrlDownload(
-          activeDeploySpec.artifactPath,
+          artifactUrl,
           `${activeDeploySpec.artifactNamePrefix}_${cleanTenant}.zip`
         );
       } else if (deployType === 'GPO_ENTERPRISE') {
@@ -423,7 +435,7 @@ export default function Login({
       }
 
       setStatusMsg(
-        `Datos de [${cleanTenant}] inyectados al popup. Abre el popup y pulsa "Sincronizar".`
+        `Datos de [${cleanTenant}] preparados y sincronizados. Abre el popup o consola y pulsa "Sincronizar".`
       );
     } catch (err) {
       setErrorMsg(err?.message || 'No se pudo completar la vinculación del nodo.');
@@ -719,180 +731,4 @@ export default function Login({
                 value={authMode === 'SANDBOX' ? 'CISO_ADMIN' : role}
                 disabled={authMode === 'SANDBOX'}
                 onChange={(e) => setRole(e.target.value)}
-                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] font-semibold focus:outline-none focus:border-[#0f766e] cursor-pointer disabled:opacity-75"
-              >
-                <option value="CISO_ADMIN">CISO ADMIN (L4)</option>
-                <option value="CISO_SECOPS_LEVEL_3">SECOPS (L3)</option>
-                <option value="DPO_GRC_LEVEL_2">DPO GRC (L2)</option>
-                <option value="BOARD_EXECUTIVE_LEVEL_1">EXECUTIVE (L1)</option>
-                <option value="OPERATIONAL_AGENT_USER">AGENT (L0)</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="p-4 bg-[#f8fafc] border border-[#cbd5e1] rounded-xl space-y-3">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px] font-mono font-bold text-[#0f172a] uppercase">
-                Vinculación de Nodo y Despliegue
-              </span>
-              <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-white border border-[#cbd5e1] text-[#475569]">
-                {activeDeploySpec.badge}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
-                  Tipo de despliegue:
-                </label>
-                <select
-                  value={deployType}
-                  onChange={(e) => setDeployType(e.target.value)}
-                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#0f766e] cursor-pointer"
-                >
-                  {DEPLOY_PROFILES.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
-                  API Key / LicenseKey (opcional):
-                </label>
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="API Key o LicenseKey del cliente"
-                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
-                API Gateway Endpoint:
-              </label>
-              <input
-                type="text"
-                value={gatewayEndpoint}
-                onChange={(e) => setGatewayEndpoint(e.target.value)}
-                placeholder="https://api.saare.es/api/v1/chat/completions"
-                className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
-                  Perfil de navegador / nodo:
-                </label>
-                <input
-                  type="text"
-                  value={browserProfile}
-                  onChange={(e) => setBrowserProfile(e.target.value)}
-                  placeholder={activeDeploySpec.defaultBrowserProfile}
-                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
-                  Perfil de cliente:
-                </label>
-                <input
-                  type="text"
-                  value={clientProfile}
-                  onChange={(e) => setClientProfile(e.target.value)}
-                  placeholder={activeDeploySpec.defaultClientProfile}
-                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 pt-1 flex-wrap">
-              <label className="flex items-center gap-2 text-xs text-[#334155] cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={failClosed}
-                  onChange={(e) => setFailClosed(e.target.checked)}
-                  className="accent-[#0f766e] cursor-pointer w-4 h-4"
-                />
-                <span className="font-mono text-[11px]">
-                  Modo Fail-Closed (bloquear si no hay red)
-                </span>
-              </label>
-
-              <button
-                type="button"
-                disabled={linkingNode}
-                onClick={handleLinkNode}
-                className="px-4 py-2 bg-[#0f766e] hover:bg-[#115e59] disabled:bg-[#cbd5e1] text-white font-mono font-bold text-xs rounded-lg transition cursor-pointer"
-              >
-                {linkingNode ? 'Vinculando...' : `Vincular Nodo (${activeDeploySpec.label})`}
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-2 pt-1">
-            <input
-              type="checkbox"
-              id="terms"
-              checked={acceptedTerms}
-              onChange={(e) => setAcceptedTerms(e.target.checked)}
-              className="mt-0.5 accent-[#334155] cursor-pointer w-4 h-4"
-            />
-            <label
-              htmlFor="terms"
-              className="text-[11px] text-[#475569] leading-snug cursor-pointer select-none"
-            >
-              Acepto los términos operativos del tenant y la trazabilidad de auditoría asociada a mi
-              sesión.
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-            <button
-              type="button"
-              onClick={
-                onBack ||
-                (() => {
-                  setEmail('');
-                  setPassword('');
-                  setTenant('');
-                  setApiKey('');
-                  setErrorMsg('');
-                  setStatusMsg('');
-                })
-              }
-              className="w-full py-2.5 bg-white hover:bg-[#f8fafc] text-[#1e293b] border border-[#cbd5e1] rounded-lg text-xs font-semibold transition uppercase tracking-wider cursor-pointer"
-            >
-              {onBack ? 'Volver' : 'Limpiar'}
-            </button>
-
-            <button
-              type="submit"
-              disabled={!acceptedTerms || loading}
-              className="w-full py-2.5 bg-[#334155] hover:bg-[#1e293b] disabled:bg-[#e2e8f0] disabled:text-[#64748b] text-white font-semibold rounded-lg text-xs transition uppercase tracking-wider shadow-xs flex items-center justify-center gap-2 cursor-pointer"
-            >
-              {loading
-                ? 'Procesando...'
-                : authMode === 'SANDBOX'
-                  ? 'Crear entorno y entrar'
-                  : 'Activar sesión y entrar'}
-            </button>
-          </div>
-        </form>
-
-        {SAARE_CONFIG?.TRUST_ANCHOR && (
-          <div className="text-center text-[10px] font-mono text-[#64748b] border-t border-[#e2e8f0] pt-3">
-            Trust Anchor: {SAARE_CONFIG.TRUST_ANCHOR}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+                className="w-full bg-[#f8

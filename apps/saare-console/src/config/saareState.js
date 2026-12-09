@@ -1,5 +1,8 @@
 // saare-console/src/config/saareState.js — Configuración Global Multitenant S.A.A.R.E.
 
+const OVERRIDE_VAULT_STORAGE_KEY = 'saare_override_vault_host';
+const DEFAULT_CONTROL_PLANE_URL = 'https://api.saare.es';
+
 const getEnvVar = (keys, fallback = '') => {
   const keyList = Array.isArray(keys) ? keys : [keys];
   try {
@@ -42,24 +45,66 @@ const parseBooleanEnv = (keys, fallback = true) => {
   return fallback;
 };
 
+const isValidVaultHost = (rawUrl = '') => {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol === 'http:') {
+      const host = parsed.hostname.toLowerCase();
+      return host === '127.0.0.1' || host === 'localhost';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+};
+
+const stripTrailingApiSuffix = (rawUrl = '') =>
+  String(rawUrl || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v1$/i, '')
+    .replace(/\/api$/i, '')
+    .replace(/\/v1$/i, '');
+
+const resolveControlPlaneUrl = () => {
+  if (typeof window !== 'undefined') {
+    try {
+      const savedOverride =
+        window.sessionStorage?.getItem(OVERRIDE_VAULT_STORAGE_KEY) ||
+        window.localStorage?.getItem(OVERRIDE_VAULT_STORAGE_KEY) ||
+        '';
+      if (savedOverride && isValidVaultHost(savedOverride)) {
+        return stripTrailingApiSuffix(savedOverride);
+      }
+    } catch {
+      // Ignorar restricciones de almacenamiento
+    }
+  }
+
+  const configured = getEnvVar(
+    ['VITE_SAARE_CONTROL_PLANE_URL', 'VITE_CONTROL_PLANE_URL', 'VITE_SAARE_API_BASE_URL', 'VITE_API_BASE_URL'],
+    DEFAULT_CONTROL_PLANE_URL
+  );
+  const cleaned = stripTrailingApiSuffix(configured);
+  return cleaned || DEFAULT_CONTROL_PLANE_URL;
+};
+
+const resolvedControlPlaneUrl = resolveControlPlaneUrl();
+const resolvedApiBaseUrl = `${resolvedControlPlaneUrl}/api/v1`;
+
 export const SAARE_CONFIG = Object.freeze({
-  SPEC_VERSION: getEnvVar(['VITE_SPEC_VERSION'], 'v12.1'),
-  SGP_VERSION: getEnvVar(['VITE_SGP_VERSION'], 'SGP 1.0'),
+  SPEC_VERSION: getEnvVar(['VITE_SPEC_VERSION', 'VITE_SAARE_SPEC_VERSION'], 'v12.1'),
+  SGP_VERSION: getEnvVar(['VITE_SGP_VERSION', 'VITE_SGP_PROTOCOL_VERSION'], 'SGP 1.0'),
   BUILD_VERSION: getEnvVar(['VITE_BUILD_VERSION'], 'PRODUCTION'),
   COMPANY_NAME: getEnvVar(['VITE_COMPANY_NAME'], 'S.A.A.R.E. Technologies S.L.'),
 
-  API_BASE_URL: getEnvVar(
-    ['VITE_SAARE_API_BASE_URL', 'VITE_API_BASE_URL'],
-    'https://api.saare.es/api/v1'
-  ),
-  CONTROL_PLANE_URL: getEnvVar(
-    ['VITE_SAARE_CONTROL_PLANE_URL', 'VITE_CONTROL_PLANE_URL'],
-    'https://api.saare.es'
-  ),
+  API_BASE_URL: resolvedApiBaseUrl,
+  CONTROL_PLANE_URL: resolvedControlPlaneUrl,
   LOCAL_SIDECAR_URL: getEnvVar(
     ['VITE_LOCAL_SIDECAR_URL', 'VITE_SAARE_LOCAL_SIDECAR_URL'],
     'http://127.0.0.1:8080/api/v1/validate'
-  ),
+  ).replace(/\/+$/, ''),
   EXTENSION_ID: getEnvVar(['VITE_SAARE_EXTENSION_ID', 'VITE_EXTENSION_ID'], ''),
 
   DEFAULT_TENANT: getEnvVar(['VITE_SAARE_DEFAULT_TENANT', 'VITE_DEFAULT_TENANT'], ''),

@@ -222,6 +222,18 @@ function resolveConfiguredDefaultTenant(env) {
   return normalizeTenantCode(env?.DEFAULT_TENANT || "");
 }
 
+function resolveDeployArtifactUrl(env, artifactKey, fallbackFilename) {
+  const explicitUrl = String(env?.[artifactKey] || "").trim();
+  if (explicitUrl) return explicitUrl;
+
+  const rawConsoleBase = String(env?.CONSOLE_BASE_URL || "https://console.saare.es").trim().replace(/\/+$/, "");
+  const consoleOrigin = rawConsoleBase.startsWith("http://") || rawConsoleBase.startsWith("https://")
+    ? rawConsoleBase
+    : `https://${rawConsoleBase}`;
+
+  return `${consoleOrigin}/deploy/${fallbackFilename}`;
+}
+
 function hasWritePermission(role = "") {
   return ADMIN_WRITE_ROLES.has(String(role || "").trim().toUpperCase());
 }
@@ -1945,6 +1957,16 @@ export default {
       const path = normalizeRoutePath(urlObj.pathname);
       const method = request.method;
 
+      if ((path === "/api/v1/deploy/extension-zip" || path === "/v1/deploy/extension-zip" || path === "/deploy/extension-zip") && method === "GET") {
+        const downloadUrl = resolveDeployArtifactUrl(env, "EXTENSION_DOWNLOAD_URL", "saare_l7_proxy_extension.zip");
+        return Response.redirect(downloadUrl, 302);
+      }
+
+      if ((path === "/api/v1/deploy/sidecar-zip" || path === "/v1/deploy/sidecar-zip" || path === "/deploy/sidecar-zip") && method === "GET") {
+        const sidecarUrl = resolveDeployArtifactUrl(env, "SIDECAR_DOWNLOAD_URL", "saare_native_sidecar.zip");
+        return Response.redirect(sidecarUrl, 302);
+      }
+
       const authHeader = request.headers.get("Authorization") || "";
       const rawBearerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
       const headerUser = sanitizeEmail(request.headers.get("x-saare-user") || urlObj.searchParams.get("user"));
@@ -2663,22 +2685,6 @@ export default {
             "Content-Disposition": `attachment; filename="saare_gpo_${targetTenant.toLowerCase()}.reg"`
           }
         });
-      }
-
-      if ((path === "/api/v1/deploy/extension-zip" || path === "/v1/deploy/extension-zip" || path === "/deploy/extension-zip") && method === "GET") {
-        const downloadUrl = env?.EXTENSION_DOWNLOAD_URL;
-        if (!downloadUrl) {
-          return jsonResponse({ error: "NOT_CONFIGURED", message: "EXTENSION_DOWNLOAD_URL no configurada." }, 404, corsHeaders);
-        }
-        return Response.redirect(downloadUrl, 302);
-      }
-
-      if ((path === "/api/v1/deploy/sidecar-zip" || path === "/v1/deploy/sidecar-zip" || path === "/deploy/sidecar-zip") && method === "GET") {
-        const sidecarUrl = env?.SIDECAR_DOWNLOAD_URL;
-        if (!sidecarUrl) {
-          return jsonResponse({ error: "NOT_CONFIGURED", message: "SIDECAR_DOWNLOAD_URL no configurada." }, 404, corsHeaders);
-        }
-        return Response.redirect(sidecarUrl, 302);
       }
 
       if ((path === "/api/v1/stripe/webhook" || path === "/v1/stripe/webhook" || path === "/stripe/webhook") && method === "POST") {

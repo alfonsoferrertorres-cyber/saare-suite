@@ -27,34 +27,85 @@ export interface QuarantineAlert {
 export interface UseVolatileSessionOptions {
   sessionId?: string;
   proxyBaseUrl?: string; // ej. "http://127.0.0.1:8787"
+  apiBaseUrl?: string;
   authToken?: string;
   tenantId?: string;
   allowedDomains?: string[];
 }
 
+const DEFAULT_ALLOWED_DOMAINS = ["api.saare.es", "api.openai.com", "api.anthropic.com"];
+
+function normalizeDomain(domain: string): string {
+  return String(domain || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .split("/")[0]
+    .replace(/:\d+$/, "");
+}
+
+function resolveIngestTraceUrl(apiBaseUrl?: string): string {
+  const cleanBase = String(apiBaseUrl || "").trim().replace(/\/+$/, "");
+  if (!cleanBase) return "/api/v1/ingest-trace";
+  const normalizedBase = cleanBase
+    .replace(/\/api\/v1$/i, "")
+    .replace(/\/api$/i, "")
+    .replace(/\/v1$/i, "");
+  return `${normalizedBase}/api/v1/ingest-trace`;
+}
+
+function createTimeoutSignal(ms = 4000): AbortSignal | undefined {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return AbortSignal.timeout(ms);
+  }
+  return undefined;
+}
+
 export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
   const vaultRef = useRef<VolatileSessionVault | null>(null);
   const scannerRef = useRef<OutboundScanner | null>(null);
+  const gateRef = useRef<StreamRehydratorGate | null>(null);
+  const allowedDomainsRef = useRef<string[]>(
+    (options.allowedDomains ?? DEFAULT_ALLOWED_DOMAINS)
+      .map(normalizeDomain)
+      .filter(Boolean)
+  );
 
   const [sessionId, setSessionId] = useState<string>("");
   const [active, setActive] = useState<boolean>(false);
   const [protectedEntities, setProtectedEntities] = useState<number>(0);
   const [dryRun, setDryRun] = useState<boolean>(true);
-  const [allowedDomains, setAllowedDomains] = useState<string[]>(
-    options.allowedDomains ?? ["api.saare.es", "api.openai.com", "api.anthropic.com"]
-  );
+  const [allowedDomains, setAllowedDomains] = useState<string[]>(allowedDomainsRef.current);
   const [dictionaryEntries, setDictionaryEntries] = useState<CustomSessionEntry[]>([]);
   const [lastReport, setLastReport] = useState<ScanReport | null>(null);
   const [lastStreamStats, setLastStreamStats] = useState<StreamGateStats | null>(null);
   const [quarantineAlerts, setQuarantineAlerts] = useState<QuarantineAlert[]>([]);
   const [lastPurge, setLastPurge] = useState<PurgeSummary | null>(null);
 
+  const syncDomainAllowlist = useCallback((domains: string[]) => {
+    const target = scannerRef.current as
+      | (OutboundScanner & { setAllowedDomains?: (d: string[]) => void })
+      | null;
+    if (target && typeof target.setAllowedDomains === "function") {
+      target.setAllowedDomains(domains);
+    }
+  }, []);
+
+  useEffect(() => {
+    allowedDomainsRef.current = allowedDomains;
+    syncDomainAllowlist(allowedDomains);
+  }, [allowedDomains, syncDomainAllowlist]);
+
   const ensureVault = useCallback(
     (forcedId?: string) => {
       if (!vaultRef.current) {
         const v = new VolatileSessionVault(forcedId || options.sessionId);
+        const s = new OutboundScanner(v);
+        const g = new StreamRehydratorGate(v);
         vaultRef.current = v;
-        scannerRef.current = new OutboundScanner(v);
+        scannerRef.current = s;
+        gateRef.current = g;
+        syncDomainAllowlist(allowedDomainsRef.current);
         setSessionId(v.sessionId);
         setActive(true);
         setProtectedEntities(v.protectedCount);
@@ -62,29 +113,32 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
       return {
         vault: vaultRef.current,
         scanner: scannerRef.current!,
+        gate: gateRef.current!,
       };
     },
-    [options.sessionId]
+    [options.sessionId, syncDomainAllowlist]
   );
 
   useEffect(() => {
     ensureVault(options.sessionId);
 
-    const onUnload = () => {
+    const purgeOnExit = () => {
       if (vaultRef.current) {
         vaultRef.current.purgeAndClose();
         vaultRef.current = null;
         scannerRef.current = null;
+        gateRef.current = null;
       }
+      setActive(false);
     };
 
-    window.addEventListener("pagehide", onUnload);
-    window.addEventListener("beforeunload", onUnload);
+    window.addEventListener("pagehide", purgeOnExit);
+    window.addEventListener("beforeunload", purgeOnExit);
 
     return () => {
-      window.removeEventListener("pagehide", onUnload);
-      window.removeEventListener("beforeunload", onUnload);
-      onUnload();
+      window.removeEventListener("pagehide", purgeOnExit);
+      window.removeEventListener("beforeunload", purgeOnExit);
+      purgeOnExit();
     };
   }, [ensureVault, options.sessionId]);
 
@@ -92,36 +146,49 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
     async (realValue: string, category = "ENT") => {
       const clean = realValue.trim();
       if (!clean) return null;
+      const normalizedCat = category.trim().toUpperCase() || "ENT";
       const { vault } = ensureVault();
-      const token = await vault.tokenizeEntity(clean, category);
+      const token = await vault.tokenizeEntity(clean, normalizedCat);
       setProtectedEntities(vault.protectedCount);
-      setDictionaryEntries((prev) => [
-        {
-          id: `${Date.now()}_${prev.length + 1}`,
-          realValue: clean,
-          category: category.trim().toUpperCase() || "ENT",
-          token,
-        },
-        ...prev,
-      ]);
+
+      setDictionaryEntries((prev) => {
+        const alreadyExists = prev.some(
+          (item) =>
+            item.realValue.toLowerCase() === clean.toLowerCase() &&
+            item.token === token
+        );
+        if (alreadyExists) return prev;
+        return [
+          {
+            id: `${Date.now()}_${prev.length + 1}`,
+            realValue: clean,
+            category: normalizedCat,
+            token,
+          },
+          ...prev,
+        ];
+      });
+
       return token;
     },
     [ensureVault]
   );
 
   const addAllowedDomain = useCallback((domain: string) => {
-    const clean = domain.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0];
+    const clean = normalizeDomain(domain);
     if (!clean) return;
     setAllowedDomains((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
   }, []);
 
   const removeAllowedDomain = useCallback((domain: string) => {
-    setAllowedDomains((prev) => prev.filter((d) => d !== domain));
+    const clean = normalizeDomain(domain);
+    setAllowedDomains((prev) => prev.filter((d) => d !== clean));
   }, []);
 
   const inspectOutboundText = useCallback(
     async (rawText: string) => {
       const { vault, scanner } = ensureVault();
+      syncDomainAllowlist(allowedDomainsRef.current);
       const report = await scanner.scanAndSanitize(rawText);
       setLastReport(report);
       setProtectedEntities(vault.protectedCount);
@@ -135,8 +202,13 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
               "X-Saare-Session-Id": vault.sessionId,
               "X-Saare-Dry-Run": "1",
             },
-            body: JSON.stringify({ text: rawText, session_id: vault.sessionId }),
-          }).catch(() => {});
+            body: JSON.stringify({
+              text: rawText,
+              session_id: vault.sessionId,
+              allowed_domains: allowedDomainsRef.current,
+            }),
+            signal: createTimeoutSignal(4000),
+          });
         } catch {
           // Modo local en RAM sigue operativo aunque el sidecar no esté levantado
         }
@@ -144,32 +216,38 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
 
       return report;
     },
-    [dryRun, ensureVault, options.proxyBaseUrl]
+    [dryRun, ensureVault, options.proxyBaseUrl, syncDomainAllowlist]
   );
 
   const rehydrateStreamChunks = useCallback(
     (chunks: Iterable<string>) => {
-      const { vault } = ensureVault();
-      const gate = new StreamRehydratorGate(vault);
+      const { gate } = ensureVault();
       const output = gate.feedAll(chunks);
-      setLastStreamStats({ ...gate.stats });
+      const statsSnapshot: StreamGateStats = {
+        ...gate.stats,
+        blockedItems: Array.isArray(gate.stats.blockedItems)
+          ? [...gate.stats.blockedItems]
+          : [],
+      };
+      setLastStreamStats(statsSnapshot);
 
-      if (
-        output.includes(BLOCKED_IMAGE_PLACEHOLDER) ||
-        output.includes(BLOCKED_LINK_PLACEHOLDER) ||
-        gate.stats.quarantineTriggers > 0
-      ) {
-        const kind: QuarantineAlert["kind"] = output.includes(BLOCKED_IMAGE_PLACEHOLDER)
+      const hasBlockedImage = output.includes(BLOCKED_IMAGE_PLACEHOLDER);
+      const hasBlockedLink = output.includes(BLOCKED_LINK_PLACEHOLDER);
+
+      if (hasBlockedImage || hasBlockedLink || statsSnapshot.quarantineTriggers > 0) {
+        const kind: QuarantineAlert["kind"] = hasBlockedImage
           ? "IMAGE"
-          : output.includes(BLOCKED_LINK_PLACEHOLDER)
+          : hasBlockedLink
             ? "LINK"
             : "UNKNOWN";
+        const latestBlocked =
+          statsSnapshot.blockedItems[statsSnapshot.blockedItems.length - 1];
         setQuarantineAlerts((prev) => [
           {
             id: `${Date.now()}_${prev.length + 1}`,
             timestamp: new Date().toISOString(),
             kind,
-            detail: gate.stats.blockedItems[gate.stats.blockedItems.length - 1] || output.slice(0, 120),
+            detail: latestBlocked || `Elemento bloqueado (${kind}) en rehidratación de stream`,
           },
           ...prev,
         ]);
@@ -188,7 +266,10 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
       summary = vaultRef.current.purgeAndClose();
       vaultRef.current = null;
       scannerRef.current = null;
-      setLastPurge(summary);
+      gateRef.current = null;
+      if (summary) {
+        setLastPurge(summary);
+      }
     }
 
     if (options.proxyBaseUrl && currentId) {
@@ -200,8 +281,9 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
             headers: {
               "X-Saare-Session-Id": currentId,
             },
+            signal: createTimeoutSignal(4000),
           }
-        ).catch(() => {});
+        );
       } catch {
         // Ignorado si no hay sidecar local activo
       }
@@ -209,7 +291,7 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
 
     if (options.authToken && options.tenantId) {
       try {
-        await fetch("/api/v1/ingest-trace", {
+        await fetch(resolveIngestTraceUrl(options.apiBaseUrl), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -222,17 +304,23 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
             scenario_id: "VOLATILE_SESSION_PURGE",
             verdict: "ALLOW",
           }),
-        }).catch(() => {});
+          signal: createTimeoutSignal(4000),
+        });
       } catch {
-        // Opcional: registro de evidencia no invasiva sin contenido
+        // Registro de evidencia no invasiva sin contenido
       }
     }
 
     // Abre una nueva sesión limpia en RAM lista para operar
-    const fresh = new VolatileSessionVault();
-    vaultRef.current = fresh;
-    scannerRef.current = new OutboundScanner(fresh);
-    setSessionId(fresh.sessionId);
+    const freshVault = new VolatileSessionVault();
+    const freshScanner = new OutboundScanner(freshVault);
+    const freshGate = new StreamRehydratorGate(freshVault);
+    vaultRef.current = freshVault;
+    scannerRef.current = freshScanner;
+    gateRef.current = freshGate;
+    syncDomainAllowlist(allowedDomainsRef.current);
+
+    setSessionId(freshVault.sessionId);
     setActive(true);
     setProtectedEntities(0);
     setDictionaryEntries([]);
@@ -240,7 +328,14 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
     setLastStreamStats(null);
 
     return summary;
-  }, [options.authToken, options.proxyBaseUrl, options.tenantId, sessionId]);
+  }, [
+    options.apiBaseUrl,
+    options.authToken,
+    options.proxyBaseUrl,
+    options.tenantId,
+    sessionId,
+    syncDomainAllowlist,
+  ]);
 
   return {
     active,

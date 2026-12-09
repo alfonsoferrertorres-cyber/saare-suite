@@ -12,16 +12,17 @@ export function appendSanitizedTextToDom(
   safeChunk: string,
   options: SafeDomSinkOptions = {}
 ): void {
-  if (!safeChunk) return;
+  const chunk = String(safeChunk ?? "");
+  if (!chunk || !container) return;
 
   if (
-    safeChunk.includes(BLOCKED_IMAGE_PLACEHOLDER) ||
-    safeChunk.includes(BLOCKED_LINK_PLACEHOLDER)
+    chunk.includes(BLOCKED_IMAGE_PLACEHOLDER) ||
+    chunk.includes(BLOCKED_LINK_PLACEHOLDER)
   ) {
-    options.onSecurityBlock?.(safeChunk);
+    options.onSecurityBlock?.(chunk);
   }
 
-  // Inserción segura como nodo de texto: evita carga de <img> externos o inyección HTML
-  const textNode = container.ownerDocument.createTextNode(safeChunk);
+  const doc = container.ownerDocument || document;
+  const textNode = doc.createTextNode(chunk);
   container.appendChild(textNode);
 }

@@ -45,7 +45,7 @@ export function installVolatileFetchHook(
       if (target) {
         const res = await manager.sanitizeOutboundText(target.text, options.sessionId);
         const rebuiltBody = target.apply(res.sanitizedBody);
-        finalInit.body = rebuiltBody;
+        finalInit = { ...finalInit, body: rebuiltBody };
 
         if (isDryRun) {
           return new Response(

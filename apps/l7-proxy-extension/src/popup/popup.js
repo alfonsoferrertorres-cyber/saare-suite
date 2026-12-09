@@ -83,26 +83,29 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  // Al cambiar manualmente el Tenant ID, si los perfiles apuntaban al tenant anterior, actualízalos al nuevo
   tenantInput.addEventListener('input', () => {
     const nextTenant = sanitizeTenant(tenantInput.value);
     if (!nextTenant) return;
-    if (!browserProfileInput.value.trim() || (previousLoadedTenant && browserProfileInput.value.includes(previousLoadedTenant))) {
+    if (
+      !browserProfileInput.value.trim() ||
+      (previousLoadedTenant && browserProfileInput.value.includes(previousLoadedTenant))
+    ) {
       browserProfileInput.value = `NODO_${nextTenant}`;
     }
-    if (!clientProfileInput.value.trim() || (previousLoadedTenant && clientProfileInput.value.includes(previousLoadedTenant))) {
+    if (
+      !clientProfileInput.value.trim() ||
+      (previousLoadedTenant && clientProfileInput.value.includes(previousLoadedTenant))
+    ) {
       clientProfileInput.value = `CLIENTE_${nextTenant}`;
     }
   });
 
-  // 1) Cargar configuración y telemetría iniciales
   chrome.storage.local.get(['saareL7NodeConfig', 'saareConfig'], (result) => {
     const activeCfg = result?.saareL7NodeConfig || result?.saareConfig;
     populateFields(activeCfg);
     refreshTenantTelemetry(activeCfg?.tenantId || '');
   });
 
-  // 2) Actualizar en vivo ante cambios de configuración o telemetría
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local') return;
     if (changes.saareL7NodeConfig?.newValue) {
@@ -115,7 +118,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // 3) Botón "Sincronizar" dentro del popup
   form.addEventListener('submit', (e) => {
     e.preventDefault();
 
@@ -140,7 +142,7 @@ document.addEventListener('DOMContentLoaded', () => {
       userEmail: userEmailInput.value.trim().toLowerCase(),
       failClosed: Boolean(failClosedInput.checked),
       synced: true,
-      syncedAt: new Date().toLocaleTimeString()
+      syncedAt: new Date().toLocaleTimeString('es-ES')
     };
 
     previousLoadedTenant = cleanTenant;

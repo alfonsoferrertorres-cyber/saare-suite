@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS consolidated_traces (
 
 CREATE INDEX IF NOT EXISTS idx_consolidated_traces_tenant_id ON consolidated_traces(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_consolidated_traces_trace_id ON consolidated_traces(trace_id);
+CREATE INDEX IF NOT EXISTS idx_consolidated_traces_created_at ON consolidated_traces(created_at);
 
 -- 8. Runs / Evidencias (compatible con evidenceVaultEngine.js y telemetryServer.js)
 CREATE TABLE IF NOT EXISTS runs (
@@ -144,6 +145,7 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS idx_runs_tenant ON runs(tenant);
 CREATE INDEX IF NOT EXISTS idx_runs_tenant_id ON runs(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_runs_trace_id ON runs(trace_id);
+CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at);
 
 -- 9. Lotes forenses
 CREATE TABLE IF NOT EXISTS forensic_batches (
@@ -169,6 +171,7 @@ CREATE TABLE IF NOT EXISTS merkle_anchors (
 );
 
 CREATE INDEX IF NOT EXISTS idx_merkle_anchors_tenant_id ON merkle_anchors(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_merkle_anchors_batch_id ON merkle_anchors(batch_id);
 
 -- 11. Idempotencia de webhooks de Stripe
 CREATE TABLE IF NOT EXISTS stripe_processed_events (

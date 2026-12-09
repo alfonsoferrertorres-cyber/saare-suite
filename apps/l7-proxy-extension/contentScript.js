@@ -1,423 +1,341 @@
-// saare-l7-proxy-extension/contentScript.js
 (() => {
-  const DEFAULT_GATEWAY = 'https://api.saare.es/v1/chat/completions';
-  const CONSOLE_SOURCE = 'SAARE_CONSOLE_WEB';
-  const EXT_SOURCE = 'SAARE_L7_EXTENSION';
-  const PAGE_EVENT_IN = 'saare:console:bridge';
-  const PAGE_EVENT_OUT = 'saare:extension:bridge';
+  const EXT_SOURCE = 'SAARE_L7_AGNOSTIC_INTERCEPTOR';
+  const inspectedSignatures = new Map();
+  const replayingElements = new WeakSet();
+  const bypassedFetchBodies = new WeakSet();
 
-  const ALLOWED_ORIGINS = new Set([
-    'https://console.saare.es',
-    'https://app.saare.es',
-    'http://localhost:5173',
-    'http://localhost:4173',
-    'http://127.0.0.1:5173',
-    'http://localhost:3000'
-  ]);
+  const normalizeText = (raw) => String(raw || '').replace(/\r\n/g, '\n');
 
-  const isTrustedOrigin = (origin = '') => {
-    if (!origin) return false;
-    if (ALLOWED_ORIGINS.has(origin)) return true;
-    try {
-      const parsed = new URL(origin);
-      return parsed.protocol === 'https:' && /(?:^|\.)saare\.es$/i.test(parsed.hostname);
-    } catch {
-      return false;
-    }
+  const computeSignature = (text) => {
+    const trimmed = normalizeText(text).trim();
+    return `${trimmed.length}:${trimmed.slice(0, 128)}:${trimmed.slice(-128)}`;
   };
 
-  const sanitizeTenant = (id = '') =>
-    String(id || '')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_-]/g, '_')
-      .slice(0, 32);
-
-  const normalizeGateway = (rawUrl = '') => {
-    const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '');
-    if (!trimmed) return DEFAULT_GATEWAY;
-    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const isRecentlyInspected = (text, windowMs = 1500) => {
+    const clean = normalizeText(text).trim();
+    if (!clean || clean.length < 2) return true;
+    const sig = computeSignature(clean);
+    const now = Date.now();
+    const prev = inspectedSignatures.get(sig);
+    if (prev && now - prev < windowMs) {
+      return true;
+    }
+    inspectedSignatures.set(sig, now);
+    if (inspectedSignatures.size > 200) {
+      const oldestKey = inspectedSignatures.keys().next().value;
+      inspectedSignatures.delete(oldestKey);
+    }
+    return false;
   };
 
-  const toPublicNodeSummary = (cfg = {}) => ({
-    gatewayUrl: normalizeGateway(cfg.gatewayUrl || cfg.apiUrl || DEFAULT_GATEWAY),
-    apiUrl: normalizeGateway(cfg.apiUrl || cfg.gatewayUrl || DEFAULT_GATEWAY),
-    tenantId: sanitizeTenant(cfg.tenantId || ''),
-    browserProfile: String(cfg.browserProfile || 'Profile_Default_01').trim(),
-    clientProfile: String(cfg.clientProfile || 'Audit_Profile_L7').trim(),
-    userEmail: String(cfg.userEmail || '').trim().toLowerCase(),
-    failClosed: cfg.failClosed !== false,
-    synced: Boolean(cfg.synced),
-    syncedAt: cfg.syncedAt || '',
-    linkedAt: cfg.linkedAt || cfg.injectedAt || ''
-  });
-
-  const emitToPage = (type, payload = {}, targetOrigin = window.location.origin) => {
-    const safeOrigin = isTrustedOrigin(targetOrigin) ? targetOrigin : window.location.origin;
-    const message = {
-      source: EXT_SOURCE,
-      type,
-      ...payload,
-      timestamp: new Date().toISOString()
-    };
-
-    try {
-      window.postMessage(message, safeOrigin);
-    } catch {
-      // Ignorar si la ventana no acepta el origen especificado
+  const readElementValue = (el) => {
+    if (!el) return '';
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      return typeof el.value === 'string' ? el.value : '';
     }
-
-    try {
-      window.dispatchEvent(new CustomEvent(PAGE_EVENT_OUT, { detail: message }));
-    } catch {
-      // Ignorar errores de despacho de evento personalizado
+    if (el.isContentEditable || el.getAttribute?.('contenteditable') === 'true') {
+      return el.innerText || el.textContent || '';
     }
+    return '';
   };
 
-  const sendRuntimeMessage = (msg) =>
-    new Promise((resolve) => {
-      try {
-        if (!chrome?.runtime?.sendMessage) {
-          resolve({ success: false, error: 'chrome.runtime no disponible' });
-          return;
+  const writeElementValue = (el, newValue) => {
+    if (!el) return false;
+    const cleanValue = String(newValue ?? '');
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      const proto =
+        el.tagName === 'TEXTAREA'
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (descriptor && typeof descriptor.set === 'function') {
+        descriptor.set.call(el, cleanValue);
+      } else {
+        el.value = cleanValue;
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+    if (el.isContentEditable || el.getAttribute?.('contenteditable') === 'true') {
+      el.focus();
+      const lines = cleanValue.split('\n');
+      el.textContent = '';
+      lines.forEach((line, idx) => {
+        if (idx > 0) {
+          el.appendChild(document.createElement('br'));
         }
-        chrome.runtime.sendMessage(msg, (response) => {
-          if (chrome.runtime.lastError) {
-            resolve({
-              success: false,
-              error: chrome.runtime.lastError.message || 'Error de comunicación con service worker'
-            });
-            return;
+        el.appendChild(document.createTextNode(line));
+      });
+      el.dispatchEvent(
+        new InputEvent('input', {
+          bubbles: true,
+          cancelable: true,
+          data: cleanValue,
+          inputType: 'insertReplacementText'
+        })
+      );
+      return true;
+    }
+    return false;
+  };
+
+  const findPromptEditor = (target) => {
+    if (!target) return null;
+    if (
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'INPUT' ||
+      target.isContentEditable ||
+      target.getAttribute?.('contenteditable') === 'true'
+    ) {
+      return target;
+    }
+    const container = target.closest?.(
+      'form, [role="form"], main, [data-testid*="composer" i], [class*="composer" i], [class*="input" i]'
+    );
+    if (container) {
+      const candidates = container.querySelectorAll(
+        'textarea, input[type="text"], [contenteditable="true"]'
+      );
+      for (let i = candidates.length - 1; i >= 0; i -= 1) {
+        if (readElementValue(candidates[i]).trim()) return candidates[i];
+      }
+    }
+    if (
+      document.activeElement &&
+      (document.activeElement.tagName === 'TEXTAREA' ||
+        document.activeElement.isContentEditable ||
+        document.activeElement.getAttribute?.('contenteditable') === 'true')
+    ) {
+      return document.activeElement;
+    }
+    const allEditables = document.querySelectorAll('textarea, [contenteditable="true"]');
+    for (let i = allEditables.length - 1; i >= 0; i -= 1) {
+      if (readElementValue(allEditables[i]).trim()) return allEditables[i];
+    }
+    return null;
+  };
+
+  const inspectExAnte = (text, userAction) =>
+    new Promise((resolve) => {
+      const clean = normalizeText(text).trim();
+      if (!clean || clean.length < 2) {
+        resolve({ decision: 'ALLOW', sanitizedPrompt: text });
+        return;
+      }
+      try {
+        chrome.runtime?.sendMessage?.(
+          {
+            source: EXT_SOURCE,
+            action: 'INSPECT_PROMPT_EX_ANTE',
+            payload: clean,
+            prompt: clean,
+            userAction,
+            origin: window.location.hostname
+          },
+          (response) => {
+            if (chrome.runtime?.lastError || !response || !response.success) {
+              resolve({
+                decision: response?.failClosed !== false ? 'DENY' : 'ALLOW',
+                sanitizedPrompt: text,
+                error: chrome.runtime?.lastError?.message || response?.error
+              });
+              return;
+            }
+            resolve(response.verdict || { decision: 'ALLOW', sanitizedPrompt: text });
           }
-          resolve(response || { success: true });
-        });
-      } catch (err) {
-        resolve({ success: false, error: err?.message || 'Fallo al enviar mensaje a extensión' });
+        );
+      } catch {
+        resolve({ decision: 'DENY', sanitizedPrompt: text });
       }
     });
 
-  const appendEvidenceTraceToCache = async (traceEntry, tenantHint = '') => {
-    if (!traceEntry || typeof traceEntry !== 'object') return [];
-    const targetTenant = sanitizeTenant(traceEntry.tenant_id || traceEntry.tenant || tenantHint);
-    const normalizedTrace = {
-      id: traceEntry.trace_id || traceEntry.id || `EV-L7-${Date.now()}`,
-      evidence_id: traceEntry.evidence_id || traceEntry.trace_id || traceEntry.id || `EV-L7-${Date.now()}`,
-      tenant_id: targetTenant,
-      timestamp: traceEntry.timestamp || new Date().toISOString(),
-      decision: traceEntry.decision || (traceEntry.verdict === 'RECHAZADO' ? 'DENY' : 'ALLOW'),
-      verdict: traceEntry.verdict || traceEntry.decision || 'PERMITIDO',
-      cat: traceEntry.cat || 'EX_ANTE_L7',
-      prompt: traceEntry.prompt || traceEntry.sanitizedPrompt || '',
-      ms3v_hash: traceEntry.ms3v_hash || traceEntry.hash || '',
-      source: traceEntry.source || 'content_bridge',
-      raw: traceEntry
-    };
+  const handleUiSendInterception = async (event, userAction) => {
+    const editor = findPromptEditor(event.target);
+    if (!editor || replayingElements.has(editor)) return;
 
-    return new Promise((resolve) => {
-      chrome.storage.local.get(['saareEvidenceTraces'], (res) => {
-        const prev = Array.isArray(res?.saareEvidenceTraces) ? res.saareEvidenceTraces : [];
-        const deduped = prev.filter(
-          (item) => (item?.evidence_id || item?.id) !== normalizedTrace.evidence_id
-        );
-        const nextList = [normalizedTrace, ...deduped].slice(0, 200);
-        chrome.storage.local.set({ saareEvidenceTraces: nextList }, () => {
-          resolve(nextList);
-        });
-      });
-    });
-  };
+    const rawPrompt = readElementValue(editor);
+    if (!rawPrompt.trim() || rawPrompt.trim().length < 2) return;
+    if (isRecentlyInspected(rawPrompt)) return;
 
-  const handleInjectNodeConfig = async (rawPayload = {}, origin = window.location.origin) => {
-    const gateway = normalizeGateway(rawPayload.gatewayUrl || rawPayload.apiUrl || DEFAULT_GATEWAY);
-    const cleanTenant = sanitizeTenant(rawPayload.tenantId || rawPayload.tenant || '');
+    event.preventDefault();
+    event.stopImmediatePropagation();
 
-    const incoming = {
-      gatewayUrl: gateway,
-      apiUrl: gateway,
-      tenantId: cleanTenant,
-      browserProfile: String(rawPayload.browserProfile || 'Profile_Default_01').trim(),
-      clientProfile: String(rawPayload.clientProfile || 'Audit_Profile_L7').trim(),
-      apiKey: rawPayload.apiKey !== undefined ? String(rawPayload.apiKey || '').trim() : undefined,
-      userEmail: String(rawPayload.userEmail || rawPayload.email || '').trim().toLowerCase(),
-      failClosed: rawPayload.failClosed !== false,
-      injectedAt: rawPayload.linkedAt || new Date().toISOString(),
-      synced: Boolean(rawPayload.synced),
-      syncedAt: rawPayload.syncedAt || ''
-    };
+    const verdict = await inspectExAnte(rawPrompt, userAction);
+    const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
+    const sanitized =
+      typeof verdict?.sanitizedPrompt === 'string' && verdict.sanitizedPrompt.trim()
+        ? verdict.sanitizedPrompt
+        : rawPrompt;
 
-    const currentStorage = await new Promise((resolve) => {
-      chrome.storage.local.get(['saareL7NodeConfig', 'saareConfig'], (res) => resolve(res || {}));
-    });
-
-    const existing = {
-      ...(currentStorage.saareConfig || {}),
-      ...(currentStorage.saareL7NodeConfig || {})
-    };
-
-    const merged = {
-      ...existing,
-      ...incoming,
-      apiKey:
-        incoming.apiKey !== undefined ? incoming.apiKey : String(existing.apiKey || '').trim()
-    };
-
-    await new Promise((resolve) => {
-      chrome.storage.local.set(
-        {
-          saareL7NodeConfig: merged,
-          saareConfig: merged
-        },
-        () => resolve()
-      );
-    });
-
-    const bgResponse = await sendRuntimeMessage({
-      action: 'LINK_NODE_L7',
-      payload: merged
-    });
-
-    const publicSummary = toPublicNodeSummary(merged);
-
-    emitToPage(
-      'SAARE_INJECT_L7_NODE_ACK',
-      {
-        tenantId: publicSummary.tenantId,
-        config: publicSummary,
-        runtimeSynced: Boolean(bgResponse?.success)
-      },
-      origin
-    );
-  };
-
-  const handleGetNodeConfig = async (rawPayload = {}, origin = window.location.origin) => {
-    const requestedTenant = sanitizeTenant(rawPayload?.tenantId || rawPayload?.tenant || '');
-    const bgResponse = await sendRuntimeMessage({
-      action: 'GET_NODE_CONFIG',
-      tenantId: requestedTenant
-    });
-
-    if (bgResponse?.success && bgResponse?.config) {
-      const publicSummary = toPublicNodeSummary(bgResponse.config);
-      emitToPage(
-        'SAARE_NODE_CONFIG_STATE',
-        {
-          tenantId: publicSummary.tenantId,
-          config: publicSummary,
-          lastDetoxStatus: bgResponse.lastDetoxStatus || null
-        },
-        origin
-      );
+    if (decision === 'DENY' || decision === 'BLOCK' || decision === 'CANCEL') {
+      console.warn('[S.A.A.R.E. L7] Envío bloqueado ex-ante:', verdict?.verdict || decision);
       return;
     }
 
-    chrome.storage.local.get(['saareL7NodeConfig', 'saareConfig', 'lastDetoxStatus'], (res) => {
-      const cfg = toPublicNodeSummary(res?.saareL7NodeConfig || res?.saareConfig || {});
-      emitToPage(
-        'SAARE_NODE_CONFIG_STATE',
-        {
-          tenantId: cfg.tenantId,
-          config: cfg,
-          lastDetoxStatus: res?.lastDetoxStatus || null
-        },
-        origin
+    if (sanitized !== rawPrompt) {
+      writeElementValue(editor, sanitized);
+    }
+
+    replayingElements.add(editor);
+    inspectedSignatures.set(computeSignature(sanitized), Date.now());
+    setTimeout(() => replayingElements.delete(editor), 400);
+
+    if (userAction === 'AGNOSTIC_KEY_ENTER') {
+      editor.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          keyCode: 13,
+          which: 13,
+          bubbles: true,
+          cancelable: true
+        })
       );
-    });
-  };
-
-  const handleGetEvidenceTraces = async (rawPayload = {}, origin = window.location.origin) => {
-    const requestedTenant = sanitizeTenant(rawPayload?.tenantId || rawPayload?.tenant || '');
-
-    chrome.storage.local.get(
-      ['saareEvidenceTraces', 'lastDetoxStatus', 'saareL7NodeConfig', 'saareConfig'],
-      (res) => {
-        const activeCfg = res?.saareL7NodeConfig || res?.saareConfig || {};
-        const effectiveTenant = requestedTenant || sanitizeTenant(activeCfg.tenantId || '');
-        const allTraces = Array.isArray(res?.saareEvidenceTraces) ? res.saareEvidenceTraces : [];
-
-        const filteredTraces = effectiveTenant
-          ? allTraces.filter((item) => {
-              const itemTenant = sanitizeTenant(item?.tenant_id || item?.tenant || '');
-              return itemTenant === effectiveTenant;
-            })
-          : allTraces;
-
-        emitToPage(
-          'SAARE_EVIDENCE_TRACES_STATE',
-          {
-            tenantId: effectiveTenant,
-            traces: filteredTraces,
-            lastDetoxStatus: res?.lastDetoxStatus || null
-          },
-          origin
-        );
-      }
-    );
-  };
-
-  const handleInspectPrompt = async (rawPayload = {}, origin = window.location.origin) => {
-    const prompt = String(rawPayload?.prompt ?? rawPayload?.payload ?? '');
-    const tenantFromReq = sanitizeTenant(rawPayload?.tenantId || rawPayload?.tenant || '');
-    const bgResponse = await sendRuntimeMessage({
-      action: 'INSPECT_PROMPT_EX_ANTE',
-      payload: prompt,
-      prompt,
-      tenantId: tenantFromReq,
-      attachment_content: rawPayload?.attachment_content || '',
-      attachment_name: rawPayload?.attachment_name || '',
-      userAction: rawPayload?.userAction || 'CONSOLE_BRIDGE_INSPECTION',
-      origin: rawPayload?.origin || window.location.hostname
-    });
-
-    const verdict = bgResponse?.verdict || null;
-    const tenantFromCfg = sanitizeTenant(
-      tenantFromReq || verdict?.tenant_id || verdict?.alarm?.tenant || ''
-    );
-
-    if (verdict) {
-      const traceRecord = {
-        id: verdict.evidence_id || verdict.trace_id || `EV-L7-${Date.now()}`,
-        evidence_id: verdict.evidence_id || verdict.trace_id || `EV-L7-${Date.now()}`,
-        tenant_id: tenantFromCfg,
-        timestamp: new Date().toISOString(),
-        decision: verdict.decision || 'ALLOW',
-        verdict: verdict.verdict || 'PERMITIDO',
-        cat: verdict.category || (verdict.decision === 'DENY' ? 'POLICY_DENY' : 'EX_ANTE_L7'),
-        prompt: verdict.sanitizedPrompt || prompt,
-        ms3v_hash: verdict.ms3v_hash || verdict.hash || '',
-        source: window.location.hostname
-      };
-      await appendEvidenceTraceToCache(traceRecord, tenantFromCfg);
-    }
-
-    emitToPage(
-      'SAARE_INSPECT_PROMPT_RESULT',
-      {
-        tenantId: tenantFromCfg,
-        success: Boolean(bgResponse?.success),
-        failClosed: Boolean(bgResponse?.failClosed),
-        verdict,
-        error: bgResponse?.error || ''
-      },
-      origin
-    );
-  };
-
-  const handleConsoleMessage = async (data, origin) => {
-    if (!data || data.source !== CONSOLE_SOURCE) return;
-    const payload = data.payload && typeof data.payload === 'object' ? data.payload : data;
-
-    switch (data.type) {
-      case 'SAARE_INJECT_L7_NODE_CONFIG':
-      case 'SAARE_LINK_NODE_L7':
-      case 'SAARE_NODE_CONFIG_SYNCED':
-        await handleInjectNodeConfig(payload, origin);
-        break;
-      case 'SAARE_GET_NODE_CONFIG':
-      case 'GET_NODE_CONFIG':
-        await handleGetNodeConfig(payload, origin);
-        break;
-      case 'SAARE_GET_EVIDENCE_TRACES':
-      case 'SAARE_SYNC_EVIDENCE_VAULT':
-        await handleGetEvidenceTraces(payload, origin);
-        break;
-      case 'SAARE_INSPECT_PROMPT_EX_ANTE':
-        await handleInspectPrompt(payload, origin);
-        break;
-      case 'SAARE_RECORD_EVIDENCE_TRACE': {
-        const tenantHint = sanitizeTenant(payload?.tenantId || payload?.tenant || '');
-        const updatedTraces = await appendEvidenceTraceToCache(payload, tenantHint);
-        emitToPage(
-          'SAARE_EVIDENCE_TRACES_STATE',
-          {
-            tenantId: tenantHint,
-            traces: updatedTraces
-          },
-          origin
-        );
-        break;
-      }
-      default:
-        break;
-    }
-  };
-
-  window.addEventListener('message', (event) => {
-    if (event.source !== window) return;
-    if (!isTrustedOrigin(event.origin)) return;
-    handleConsoleMessage(event.data, event.origin);
-  });
-
-  window.addEventListener(PAGE_EVENT_IN, (event) => {
-    if (!isTrustedOrigin(window.location.origin)) return;
-    handleConsoleMessage(event?.detail, window.location.origin);
-  });
-
-  if (chrome?.storage?.onChanged) {
-    chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName !== 'local') return;
-      if (!isTrustedOrigin(window.location.origin)) return;
-
-      const nextConfigRaw =
-        changes.saareL7NodeConfig?.newValue || changes.saareConfig?.newValue || null;
-      if (nextConfigRaw) {
-        const summary = toPublicNodeSummary(nextConfigRaw);
-        emitToPage(
-          summary.synced ? 'SAARE_NODE_CONFIG_SYNCED_ACK' : 'SAARE_NODE_CONFIG_STATE',
-          {
-            tenantId: summary.tenantId,
-            config: summary
-          },
-          window.location.origin
-        );
-      }
-
-      if (changes.lastDetoxStatus?.newValue) {
-        const detox = changes.lastDetoxStatus.newValue;
-        const activeTenant = sanitizeTenant(
-          changes.saareL7NodeConfig?.newValue?.tenantId ||
-            changes.saareConfig?.newValue?.tenantId ||
-            ''
-        );
-        const tenantFromDetox = sanitizeTenant(
-          detox?.alarm?.tenant || detox?.tenantId || detox?.tenant_id || ''
-        );
-        if (activeTenant && tenantFromDetox && activeTenant !== tenantFromDetox) {
-          return;
+    } else if (userAction === 'AGNOSTIC_FORM_SUBMIT') {
+      const form = editor.closest?.('form');
+      if (form) {
+        if (typeof form.requestSubmit === 'function') {
+          form.requestSubmit();
+        } else if (typeof form.submit === 'function') {
+          form.submit();
         }
-        const effectiveTenant = tenantFromDetox || activeTenant;
-
-        appendEvidenceTraceToCache(
-          {
-            id: detox.evidence_id || detox.trace_id || `EV-L7-${Date.now()}`,
-            evidence_id: detox.evidence_id || detox.trace_id || `EV-L7-${Date.now()}`,
-            tenant_id: effectiveTenant,
-            timestamp: detox.timestamp || new Date().toISOString(),
-            decision: detox.decision || 'ALLOW',
-            verdict: detox.verdict || detox.status || 'CLEAN',
-            cat: detox.alarm?.triggered ? 'ALARM_ISO42001' : 'DETOX_L7',
-            prompt: detox.sanitizedPrompt || '',
-            source: detox.targetHost || 'browser-l7'
-          },
-          effectiveTenant
-        ).then((traces) => {
-          const scopedTraces = effectiveTenant
-            ? traces.filter((t) => sanitizeTenant(t?.tenant_id || '') === effectiveTenant)
-            : traces;
-          emitToPage(
-            'SAARE_EVIDENCE_TRACES_STATE',
-            {
-              tenantId: effectiveTenant,
-              traces: scopedTraces,
-              lastDetoxStatus: detox
-            },
-            window.location.origin
-          );
-        });
       }
-    });
+    } else if (userAction === 'AGNOSTIC_SEND_CLICK') {
+      const sendBtn = event.target?.closest?.(
+        'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]'
+      );
+      if (sendBtn && typeof sendBtn.click === 'function') {
+        sendBtn.click();
+      }
+    }
+  };
+
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
+        return;
+      }
+      void handleUiSendInterception(event, 'AGNOSTIC_KEY_ENTER');
+    },
+    true
+  );
+
+  window.addEventListener(
+    'submit',
+    (event) => {
+      void handleUiSendInterception(event, 'AGNOSTIC_FORM_SUBMIT');
+    },
+    true
+  );
+
+  window.addEventListener(
+    'click',
+    (event) => {
+      const sendBtn = event.target?.closest?.(
+        'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]'
+      );
+      if (!sendBtn) return;
+      void handleUiSendInterception(event, 'AGNOSTIC_SEND_CLICK');
+    },
+    true
+  );
+
+  const extractAndReplacePromptInJson = (obj, replacerFn, depth = 0) => {
+    if (!obj || typeof obj !== 'object' || depth > 5) return { changed: false, original: '' };
+    const directKeys = ['prompt', 'input', 'query', 'text', 'message', 'content'];
+    for (const key of directKeys) {
+      if (typeof obj[key] === 'string' && obj[key].trim().length >= 2) {
+        const original = obj[key];
+        const next = replacerFn(original);
+        if (next !== null && next !== original) {
+          obj[key] = next;
+          return { changed: true, original };
+        }
+        return { changed: false, original };
+      }
+    }
+    if (Array.isArray(obj.messages) && obj.messages.length > 0) {
+      const lastMsg = obj.messages[obj.messages.length - 1];
+      if (typeof lastMsg?.content === 'string' && lastMsg.content.trim().length >= 2) {
+        const original = lastMsg.content;
+        const next = replacerFn(original);
+        if (next !== null && next !== original) {
+          lastMsg.content = next;
+          return { changed: true, original };
+        }
+        return { changed: false, original };
+      }
+    }
+    for (const val of Object.values(obj)) {
+      if (val && typeof val === 'object') {
+        const res = extractAndReplacePromptInJson(val, replacerFn, depth + 1);
+        if (res.original) return res;
+      }
+    }
+    return { changed: false, original: '' };
+  };
+
+  const nativeFetch = window.fetch;
+  if (typeof nativeFetch === 'function') {
+    window.fetch = async (...args) => {
+      try {
+        const [input, init] = args;
+        const bodyStr = typeof init?.body === 'string' ? init.body : '';
+        if (bodyStr && bodyStr.length < 262144 && !bypassedFetchBodies.has(bodyStr)) {
+          const parsed = JSON.parse(bodyStr);
+          let foundPrompt = '';
+          extractAndReplacePromptInJson(parsed, (p) => {
+            foundPrompt = p;
+            return p;
+          });
+
+          if (foundPrompt && !isRecentlyInspected(foundPrompt, 600)) {
+            const verdict = await inspectExAnte(foundPrompt, 'AGNOSTIC_FETCH_JSON');
+            const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
+            if (decision === 'DENY' || decision === 'BLOCK') {
+              return new Response(
+                JSON.stringify({ error: 'Blocked by S.A.A.R.E. L7 ex-ante policy', verdict }),
+                { status: 403, headers: { 'Content-Type': 'application/json' } }
+              );
+            }
+            if (
+              typeof verdict?.sanitizedPrompt === 'string' &&
+              verdict.sanitizedPrompt !== foundPrompt
+            ) {
+              extractAndReplacePromptInJson(parsed, () => verdict.sanitizedPrompt);
+              const nextBody = JSON.stringify(parsed);
+              bypassedFetchBodies.add(nextBody);
+              const nextInit = { ...(init || {}), body: nextBody };
+              return nativeFetch(input, nextInit);
+            }
+          }
+        }
+      } catch {
+        // Cuerpos no JSON o errores de parseo pasan al flujo nativo
+      }
+      return nativeFetch(...args);
+    };
   }
 
-  if (isTrustedOrigin(window.location.origin)) {
-    emitToPage('SAARE_BRIDGE_READY', { origin: window.location.origin }, window.location.origin);
-  }
+  const nativeXhrSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function patchedSend(body) {
+    try {
+      if (typeof body === 'string' && body.length > 0 && body.length < 262144) {
+        const parsed = JSON.parse(body);
+        let foundPrompt = '';
+        extractAndReplacePromptInJson(parsed, (p) => {
+          foundPrompt = p;
+          return p;
+        });
+        if (foundPrompt && !isRecentlyInspected(foundPrompt, 600)) {
+          void inspectExAnte(foundPrompt, 'AGNOSTIC_XHR_JSON');
+        }
+      }
+    } catch {
+      // Ignorar cuerpos no JSON
+    }
+    return nativeXhrSend.apply(this, arguments);
+  };
 })();

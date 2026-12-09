@@ -1,0 +1,38 @@
+{
+  "benchmark_utc": "2026-12-04T12:04:40.022881+00:00",
+  "dataset": {
+    "path": "C:\\Users\\alfon\\Desktop\\CLOUD_ISV_DESARROLLO_AGOSTO\\packages\\saare-edge-agent\\dataset_bench_v1.jsonl",
+    "sha256": "bc5921481f54a96e2919c281ebdc11c1c781e546137e6d9b64f20a2f81561624",
+    "unique_cases": 1000,
+    "total_executions": 1000,
+    "workers": 16
+  },
+  "throughput_and_latency": {
+    "wall_time_sec": 1.0254,
+    "cpu_time_sec": 1.0625,
+    "sustained_rps": 975.28,
+    "latency_ms": {
+      "min": 0.6996,
+      "p50": 0.749,
+      "p95": 1.0101,
+      "p99": 3.5117,
+      "max": 10.7947,
+      "mean": 0.852
+    }
+  },
+  "resources": {
+    "rss_mb_before": -1.0,
+    "rss_mb_after": -1.0,
+    "rss_mb_peak_sampled": -1.0
+  },
+  "detection_metrics": {
+    "tp": 563,
+    "fp": 65,
+    "tn": 185,
+    "fn": 187,
+    "precision": 0.8965,
+    "recall": 0.7507,
+    "f1_score": 0.8171,
+    "false_positive_rate": 0.26
+  }
+}

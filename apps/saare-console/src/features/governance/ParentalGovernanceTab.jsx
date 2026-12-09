@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { StatusPill } from '../../components/SharedUI';
+import { sanitizeTenantCode, isValidTenantCode } from '../../services/apiService';
 
 const LEGAL_AGE_PROFILES = [
   {
@@ -32,6 +33,8 @@ const LEGAL_AGE_PROFILES = [
   },
 ];
 
+const VALID_AGES = new Set(['13', '14', '16', '18']);
+
 export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
   const [strictMinorMode, setStrictMinorMode] = useState(true);
   const [ageThreshold, setAgeThreshold] = useState('16');
@@ -40,22 +43,36 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
   const [blockSelfHarmAndGrooming, setBlockSelfHarmAndGrooming] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const [isError, setIsError] = useState(false);
+
+  const cleanBaseTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
 
   useEffect(() => {
     let active = true;
     async function loadCurrentPolicy() {
-      if (typeof saareFetch !== 'function' || !tenantId) return;
+      if (typeof saareFetch !== 'function' || !cleanBaseTenant) return;
       try {
         const res = await saareFetch(
-          `/api/v1/parental/policy?tenant=${encodeURIComponent(tenantId)}`
+          `/api/v1/parental/policy?tenant=${encodeURIComponent(cleanBaseTenant)}`,
+          {
+            method: 'GET',
+            overrideTenant: cleanBaseTenant
+          }
         );
-        const data = res && typeof res.json === 'function' ? await res.json() : res;
-        if (!active || !data) return;
+        if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
+          return;
+        }
+        const data = res && typeof res.json === 'function' ? await res.json().catch(() => null) : res;
+        if (!active || !data || typeof data !== 'object' || data.error) return;
+
         if (typeof data.strictMinorMode === 'boolean') {
           setStrictMinorMode(data.strictMinorMode);
         }
         if (data.ageThreshold !== undefined && data.ageThreshold !== null) {
-          setAgeThreshold(String(data.ageThreshold));
+          const parsedAge = String(data.ageThreshold);
+          if (VALID_AGES.has(parsedAge)) {
+            setAgeThreshold(parsedAge);
+          }
         }
         if (typeof data.blockSelfHarmAndGrooming === 'boolean') {
           setBlockSelfHarmAndGrooming(data.blockSelfHarmAndGrooming);
@@ -63,8 +80,8 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
         if (data.linkedAgentEmail) {
           setLinkedAgentEmail(String(data.linkedAgentEmail));
         }
-        if (data.linkedMinorTenantId) {
-          setLinkedMinorTenantId(String(data.linkedMinorTenantId));
+        if (data.linkedMinorTenantId && isValidTenantCode(data.linkedMinorTenantId)) {
+          setLinkedMinorTenantId(sanitizeTenantCode(data.linkedMinorTenantId));
         }
       } catch {
         // Conserva valores por defecto si no hay conexión al backend
@@ -74,34 +91,62 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
     return () => {
       active = false;
     };
-  }, [tenantId, saareFetch]);
+  }, [cleanBaseTenant, saareFetch]);
 
   const handleSaveSettings = async (e) => {
-    e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     setSaving(true);
     setStatusMessage('');
+    setIsError(false);
 
-    const targetTenant = (linkedMinorTenantId || tenantId || '').trim().toUpperCase();
+    const rawLinked = String(linkedMinorTenantId || '').trim();
+    if (rawLinked && !isValidTenantCode(rawLinked)) {
+      setIsError(true);
+      setStatusMessage('El Tenant vinculado no es válido (mínimo 2 caracteres, sin @).');
+      setSaving(false);
+      return;
+    }
+
+    const targetTenant = rawLinked
+      ? sanitizeTenantCode(rawLinked)
+      : cleanBaseTenant || String(tenantId || '').trim().toUpperCase();
+
+    if (!targetTenant) {
+      setIsError(true);
+      setStatusMessage('Selecciona o configura un Tenant ID válido antes de guardar.');
+      setSaving(false);
+      return;
+    }
+
+    const cleanEmail = linkedAgentEmail.trim().toLowerCase();
 
     try {
       if (typeof saareFetch === 'function') {
-        await saareFetch('/api/v1/parental/policy', {
+        const res = await saareFetch('/api/v1/parental/policy', {
           method: 'POST',
-          overrideTenant: targetTenant || tenantId,
+          overrideTenant: targetTenant,
           body: JSON.stringify({
-            parentTenantId: tenantId,
-            tenantId: targetTenant || tenantId,
-            linkedAgentEmail: linkedAgentEmail.trim().toLowerCase(),
+            parentTenantId: cleanBaseTenant || targetTenant,
+            tenantId: targetTenant,
+            linkedAgentEmail: cleanEmail,
             strictMinorMode,
             ageThreshold: Number(ageThreshold),
             blockSelfHarmAndGrooming,
           }),
         });
+
+        if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
+          const errBody = typeof res.json === 'function' ? await res.json().catch(() => ({})) : {};
+          throw new Error(errBody?.message || errBody?.error || `HTTP ${res.status || 400}`);
+        }
       }
+
+      setIsError(false);
       setStatusMessage(
-        `Reglas de edad (${ageThreshold} años) aplicadas sobre ${targetTenant || tenantId}${linkedAgentEmail ? ` (${linkedAgentEmail.trim().toLowerCase()})` : ''}.`
+        `Reglas de edad (${ageThreshold} años) aplicadas sobre ${targetTenant}${cleanEmail ? ` (${cleanEmail})` : ''}.`
       );
     } catch (err) {
+      setIsError(true);
       setStatusMessage(err?.message || 'Error al guardar la configuración de protección.');
     } finally {
       setSaving(false);
@@ -139,7 +184,7 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
                 key={tier.value}
                 type="button"
                 onClick={() => setAgeThreshold(tier.value)}
-                className={`rounded-lg border px-3 py-2.5 text-left transition ${
+                className={`rounded-lg border px-3 py-2.5 text-left transition cursor-pointer ${
                   isSelected ? tier.activeClass : tier.idleClass
                 }`}
               >
@@ -167,14 +212,14 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
         </div>
         <div>
           <label htmlFor="parental-minor-tenant" className="mb-1 block text-xs font-medium text-zinc-300">
-            Tenant vinculado (vacío = {tenantId})
+            Tenant vinculado (vacío = {cleanBaseTenant || tenantId || 'ACTIVO'})
           </label>
           <input
             id="parental-minor-tenant"
             type="text"
             value={linkedMinorTenantId}
             onChange={(e) => setLinkedMinorTenantId(e.target.value)}
-            placeholder={tenantId}
+            placeholder={cleanBaseTenant || tenantId || ''}
             className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100"
           />
         </div>
@@ -214,8 +259,12 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
 
       {statusMessage && (
         <div
-          role="status"
-          className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-3 text-xs text-emerald-300"
+          role={isError ? 'alert' : 'status'}
+          className={`rounded-lg border p-3 text-xs ${
+            isError
+              ? 'border-red-500/40 bg-red-950/40 text-red-300'
+              : 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
+          }`}
         >
           {statusMessage}
         </div>
@@ -225,7 +274,7 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
         <button
           type="submit"
           disabled={saving}
-          className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+          className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50 cursor-pointer"
         >
           {saving ? 'Guardando...' : 'Aplicar salvaguardas'}
         </button>

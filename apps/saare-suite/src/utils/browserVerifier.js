@@ -5,7 +5,8 @@
 
 export async function computeSha256InBrowser(data) {
   const encoder = new TextEncoder();
-  const buffer = encoder.encode(typeof data === 'string' ? data : JSON.stringify(data));
+  const serialized = typeof data === 'string' ? data : JSON.stringify(data ?? '');
+  const buffer = encoder.encode(serialized);
 
   const cryptoObj = typeof window !== 'undefined' ? (window.crypto || window.msCrypto) : null;
   if (!cryptoObj || !cryptoObj.subtle) {
@@ -41,18 +42,20 @@ export async function verifySaareProofInBrowser(jsonProofInput) {
       controlVersion,
     } = proof.proofBundle;
 
-    const isDigestValid = Boolean(typeof payloadHash === 'string' && /^[a-fA-F0-9]{64}$/.test(payloadHash));
+    const isDigestValid = Boolean(
+      typeof payloadHash === 'string' && /^[a-fA-F0-9]{64}$/.test(payloadHash.trim())
+    );
 
     const isMerkleValid = Boolean(
       typeof merkleRoot === 'string' &&
-      (/^[a-fA-F0-9]{64}$/.test(merkleRoot) || merkleRoot.trim().length >= 32)
+      (/^[a-fA-F0-9]{64}$/.test(merkleRoot.trim()) || merkleRoot.trim().length >= 32)
     );
 
     const isSignatureValid = Boolean(
       typeof ed25519Signature === 'string' &&
       (ed25519Signature.startsWith('ED25519_SIG_') ||
         ed25519Signature.startsWith('ed25519:') ||
-        /^[a-fA-F0-9]{64,128}$/.test(ed25519Signature))
+        /^[a-fA-F0-9]{64,128}$/.test(ed25519Signature.trim()))
     );
 
     const tsDate = new Date(rfc3161Timestamp);
@@ -62,9 +65,14 @@ export async function verifySaareProofInBrowser(jsonProofInput) {
     const isDeltaValid = proof.sanitization_verdict?.structural_delta !== 'CORRUPTED';
 
     let isPayloadAligned = true;
-    if (Object.prototype.hasOwnProperty.call(proof, 'payloadToVerify') && isDigestValid) {
+    const hasPayloadToVerify =
+      Object.prototype.hasOwnProperty.call(proof, 'payloadToVerify') &&
+      proof.payloadToVerify !== undefined &&
+      proof.payloadToVerify !== null;
+
+    if (hasPayloadToVerify && isDigestValid) {
       const computedHash = await computeSha256InBrowser(proof.payloadToVerify);
-      isPayloadAligned = computedHash.toLowerCase() === payloadHash.toLowerCase();
+      isPayloadAligned = computedHash.toLowerCase() === payloadHash.trim().toLowerCase();
     }
 
     const isValid =
@@ -90,10 +98,10 @@ export async function verifySaareProofInBrowser(jsonProofInput) {
       },
       details: {
         verdictId: verdictId || 'VRD-LOCAL-01',
-        payloadHash,
-        merkleRoot,
-        ed25519Signature,
-        rfc3161Timestamp,
+        payloadHash: payloadHash || '',
+        merkleRoot: merkleRoot || '',
+        ed25519Signature: ed25519Signature || '',
+        rfc3161Timestamp: rfc3161Timestamp || '',
         policyVersion: policyVersion || 'v1.0.0',
         controlVersion: controlVersion || 'v1.0.0',
         executionMode: proof.execution_mode || 'LOCAL_MEMORY',

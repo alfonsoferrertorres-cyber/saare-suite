@@ -4,6 +4,7 @@ const DEFAULT_GATEWAY = "https://api.saare.es/v1/chat/completions";
 const DEFAULT_TRUST_ANCHOR = "https://vault.saare.es";
 const DEFAULT_ENGINE = "v1.5-DETOX-RAM-ISO42001-RFC8785-MAHALANOBIS";
 const TENANT_STATE_MAP_KEY = "saareTenantLastDetoxMap";
+const FETCH_TIMEOUT_MS = 12000;
 
 const TRUSTED_CONSOLE_ORIGINS = [
   "https://console.saare.es",
@@ -19,6 +20,8 @@ function sanitizeTenant(id = "") {
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
     .slice(0, 32);
 }
 
@@ -38,6 +41,19 @@ function normalizeGatewayUrl(rawUrl = "") {
     return parsed.toString().replace(/\/+$/, "");
   } catch {
     return DEFAULT_GATEWAY;
+  }
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller ? controller.signal : options.signal
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -141,7 +157,7 @@ async function persistTenantDetoxState(tenantId, statusObj) {
     const stored = await chrome.storage.local.get([TENANT_STATE_MAP_KEY]);
     const currentMap =
       stored?.[TENANT_STATE_MAP_KEY] && typeof stored[TENANT_STATE_MAP_KEY] === "object"
-        ? stored[TENANT_STATE_MAP_KEY]
+        ? { ...stored[TENANT_STATE_MAP_KEY] }
         : {};
     currentMap[cleanTenant] = scopedStatus;
 
@@ -344,7 +360,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.action === "INSPECT_PROMPT_EX_ANTE" || msg.action === "EVALUATE_EX_ANTE") {
-    const rawPrompt = msg.payload || msg.prompt || "";
+    const rawPrompt = msg.payload ?? msg.prompt ?? "";
     const attachmentContent = msg.attachment_content || "";
     const attachmentName = msg.attachment_name || "";
     const userAction = msg.userAction || "DEFAULT_POLICY";
@@ -373,7 +389,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sanitizedPrompt: rawPrompt,
             browserProfile: config.browserProfile,
             clientProfile: config.clientProfile,
-            alarm: { triggered: false, tenant: config.tenantId, severity: "INFO", allowedActions: ["ALLOW"] },
+            alarm: {
+              triggered: false,
+              tenant: config.tenantId,
+              severity: "INFO",
+              allowedActions: ["ALLOW"]
+            },
             detox: { status: "DISABLED", rulesTriggered: [], engine: DEFAULT_ENGINE }
           }
         });
@@ -395,7 +416,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           headers["x-saare-api-key"] = config.apiKey;
         }
 
-        const res = await fetch(config.gateway, {
+        const res = await fetchWithTimeout(config.gateway, {
           method: "POST",
           headers,
           body: buildInspectionBody(
@@ -419,8 +440,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           throw new Error(data.error || data.message || `HTTP ${res.status} en Control Plane L7`);
         }
 
-        const decision = data.decision || (res.ok ? "ALLOW" : "DENY");
-        const verdict = data.verdict || (res.ok ? "PERMITIDO" : "RECHAZADO");
+        const rawDecision = String(data.decision || (res.ok ? "ALLOW" : "DENY"))
+          .trim()
+          .toUpperCase();
+        const decision = rawDecision === "DENY" || rawDecision === "BLOCK" ? "DENY" : "ALLOW";
+        const verdict = data.verdict || (decision === "DENY" ? "RECHAZADO" : "PERMITIDO");
 
         const detoxInfo = data.detox || {
           status: res.ok ? "CLEAN" : "ERROR",
@@ -540,7 +564,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sanitizedPrompt: rawPrompt,
             alarm: errorAlarm,
             detox: errorDetox,
-            error: err?.message || "Control Plane L7 inalcanzable"
+            error:
+              err?.name === "AbortError"
+                ? `Timeout (${FETCH_TIMEOUT_MS} ms) en Control Plane L7`
+                : err?.message || "Control Plane L7 inalcanzable"
           }
         });
       }
