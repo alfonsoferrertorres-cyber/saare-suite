@@ -4,16 +4,24 @@
   "version": "1.5.0",
   "description": "Motor perimetral L7 ex-ante agnóstico y multitenant con sincronización S.A.A.R.E.",
   "permissions": ["storage", "activeTab", "scripting"],
+  "storage": {
+    "managed_schema": "schema.json"
+  },
   "host_permissions": [
     "https://console.saare.es/*",
     "https://app.saare.es/*",
     "https://api.saare.es/*",
+    "https://vault.saare.es/*",
     "https://gemini.google.com/*",
     "https://chatgpt.com/*",
     "https://claude.ai/*",
     "https://www.perplexity.ai/*",
     "https://copilot.microsoft.com/*",
-    "https://poe.com/*"
+    "https://poe.com/*",
+    "http://localhost:5173/*",
+    "http://localhost:4173/*",
+    "http://localhost:3000/*",
+    "http://127.0.0.1:5173/*"
   ],
   "background": {
     "service_worker": "src/background/background.js",
@@ -46,7 +54,7 @@
         "http://127.0.0.1:5173/*",
         "http://localhost:3000/*"
       ],
-      "js": ["contentScript.js"],
+      "js": ["src/content/contentScript.js"],
       "run_at": "document_idle"
     },
     {

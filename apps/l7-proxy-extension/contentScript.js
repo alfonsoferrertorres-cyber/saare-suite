@@ -1,8 +1,13 @@
 (() => {
+  if (window.__SAARE_L7_CONTENT_SCRIPT_INSTALLED__) {
+    return;
+  }
+  window.__SAARE_L7_CONTENT_SCRIPT_INSTALLED__ = true;
+
   const EXT_SOURCE = 'SAARE_L7_AGNOSTIC_INTERCEPTOR';
   const inspectedSignatures = new Map();
+  const bypassedBodiesSet = new Set();
   const replayingElements = new WeakSet();
-  const bypassedFetchBodies = new WeakSet();
 
   const normalizeText = (raw) => String(raw || '').replace(/\r\n/g, '\n');
 
@@ -11,21 +16,32 @@
     return `${trimmed.length}:${trimmed.slice(0, 128)}:${trimmed.slice(-128)}`;
   };
 
-  const isRecentlyInspected = (text, windowMs = 1500) => {
+  const rememberBodyBypass = (bodyStr) => {
+    if (typeof bodyStr !== 'string' || !bodyStr) return;
+    bypassedBodiesSet.add(bodyStr);
+    if (bypassedBodiesSet.size > 200) {
+      const oldest = bypassedBodiesSet.values().next().value;
+      bypassedBodiesSet.delete(oldest);
+    }
+  };
+
+  const wasRecentlyInspected = (text, windowMs = 1500) => {
     const clean = normalizeText(text).trim();
     if (!clean || clean.length < 2) return true;
     const sig = computeSignature(clean);
-    const now = Date.now();
     const prev = inspectedSignatures.get(sig);
-    if (prev && now - prev < windowMs) {
-      return true;
-    }
-    inspectedSignatures.set(sig, now);
+    return Boolean(prev && Date.now() - prev < windowMs);
+  };
+
+  const markInspected = (text) => {
+    const clean = normalizeText(text).trim();
+    if (!clean || clean.length < 2) return;
+    const sig = computeSignature(clean);
+    inspectedSignatures.set(sig, Date.now());
     if (inspectedSignatures.size > 200) {
       const oldestKey = inspectedSignatures.keys().next().value;
       inspectedSignatures.delete(oldestKey);
     }
-    return false;
   };
 
   const readElementValue = (el) => {
@@ -156,10 +172,11 @@
 
     const rawPrompt = readElementValue(editor);
     if (!rawPrompt.trim() || rawPrompt.trim().length < 2) return;
-    if (isRecentlyInspected(rawPrompt)) return;
+    if (wasRecentlyInspected(rawPrompt)) return;
 
     event.preventDefault();
     event.stopImmediatePropagation();
+    markInspected(rawPrompt);
 
     const verdict = await inspectExAnte(rawPrompt, userAction);
     const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
@@ -178,7 +195,7 @@
     }
 
     replayingElements.add(editor);
-    inspectedSignatures.set(computeSignature(sanitized), Date.now());
+    markInspected(sanitized);
     setTimeout(() => replayingElements.delete(editor), 400);
 
     if (userAction === 'AGNOSTIC_KEY_ENTER') {
@@ -283,7 +300,7 @@
       try {
         const [input, init] = args;
         const bodyStr = typeof init?.body === 'string' ? init.body : '';
-        if (bodyStr && bodyStr.length < 262144 && !bypassedFetchBodies.has(bodyStr)) {
+        if (bodyStr && bodyStr.length < 262144 && !bypassedBodiesSet.has(bodyStr)) {
           const parsed = JSON.parse(bodyStr);
           let foundPrompt = '';
           extractAndReplacePromptInJson(parsed, (p) => {
@@ -291,7 +308,8 @@
             return p;
           });
 
-          if (foundPrompt && !isRecentlyInspected(foundPrompt, 600)) {
+          if (foundPrompt && !wasRecentlyInspected(foundPrompt, 600)) {
+            markInspected(foundPrompt);
             const verdict = await inspectExAnte(foundPrompt, 'AGNOSTIC_FETCH_JSON');
             const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
             if (decision === 'DENY' || decision === 'BLOCK') {
@@ -306,7 +324,8 @@
             ) {
               extractAndReplacePromptInJson(parsed, () => verdict.sanitizedPrompt);
               const nextBody = JSON.stringify(parsed);
-              bypassedFetchBodies.add(nextBody);
+              rememberBodyBypass(nextBody);
+              markInspected(verdict.sanitizedPrompt);
               const nextInit = { ...(init || {}), body: nextBody };
               return nativeFetch(input, nextInit);
             }
@@ -329,7 +348,8 @@
           foundPrompt = p;
           return p;
         });
-        if (foundPrompt && !isRecentlyInspected(foundPrompt, 600)) {
+        if (foundPrompt && !wasRecentlyInspected(foundPrompt, 600)) {
+          markInspected(foundPrompt);
           void inspectExAnte(foundPrompt, 'AGNOSTIC_XHR_JSON');
         }
       }

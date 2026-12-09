@@ -100,10 +100,12 @@ export class VolatileExtensionSessionManager {
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
     let closed = false;
+    let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const reader = upstreamBody.getReader();
+        activeReader = reader;
         try {
           while (true) {
             const { done, value } = await reader.read();
@@ -137,12 +139,17 @@ export class VolatileExtensionSessionManager {
             controller.error(err);
           }
         } finally {
+          activeReader = null;
           reader.releaseLock();
         }
       },
       async cancel(reason) {
         closed = true;
-        await reader.cancel(reason).catch(() => {});
+        if (activeReader) {
+          await activeReader.cancel(reason).catch(() => {});
+        } else {
+          await upstreamBody.cancel(reason).catch(() => {});
+        }
       },
     });
 

@@ -94,14 +94,16 @@ export async function sealForensicBatch(
   );
 
   const proofsByEvidenceId = {};
-  for (const leaf of merkle.leaves) {
-    proofsByEvidenceId[leaf.evidenceId] = {
+  const leaves = Array.isArray(merkle?.leaves) ? merkle.leaves : [];
+  leaves.forEach((leaf, idx) => {
+    const evKey = leaf?.evidenceId ?? leaf?.id ?? `LEAF_${idx}`;
+    proofsByEvidenceId[evKey] = {
       tenantId: cleanTenant,
       leafHash: leaf.leafHash,
       proof: leaf.proof,
       merkleRoot: merkle.merkleRoot
     };
-  }
+  });
 
   const governanceSummary =
     legalGovernance && typeof legalGovernance === "object"
@@ -114,21 +116,23 @@ export async function sealForensicBatch(
           hitlStatus: "PENDING_HUMAN_VERIFICATION"
         };
 
+  const manifestToProtect = {
+    batchId,
+    tenantId: cleanTenant,
+    expedienteId: resolvedExpediente,
+    canonicalization: "RFC 8785 (JCS)",
+    merkleRoot: merkle.merkleRoot,
+    leafCount: merkle.leafCount,
+    legalGovernance: governanceSummary,
+    timestampSeal,
+    createdAt
+  };
+
+  const canonicalManifest = canonicalizeRfc8785(manifestToProtect);
+
   let custody2of3 = null;
   if (enable2of3Custody) {
-    const manifestToProtect = {
-      batchId,
-      tenantId: cleanTenant,
-      expedienteId: resolvedExpediente,
-      canonicalization: "RFC 8785 (JCS)",
-      merkleRoot: merkle.merkleRoot,
-      leafCount: merkle.leafCount,
-      legalGovernance: governanceSummary,
-      timestampSeal,
-      createdAt
-    };
-
-    const encrypted = await encryptWith2of3Key(manifestToProtect, {
+    const encrypted = await encryptWith2of3Key(JSON.parse(canonicalManifest), {
       tenantId: cleanTenant,
       keyId: `KEY-${batchId}`
     });
@@ -154,6 +158,7 @@ export async function sealForensicBatch(
     tenantId: cleanTenant,
     expedienteId: resolvedExpediente,
     canonicalization: "RFC 8785 (JCS)",
+    canonicalManifest,
     createdAt,
     leafCount: merkle.leafCount,
     merkleRoot: merkle.merkleRoot,
@@ -189,6 +194,11 @@ export async function verifyEvidenceInclusion(
 export async function unlockBatchManifest2of3(custody2of3, providedShares = [], expectedTenantId = null) {
   if (!custody2of3?.ivHex || !custody2of3?.ciphertextHex) {
     throw new Error("El paquete de custodia 2-de-3 está incompleto");
+  }
+
+  const requiredShares = custody2of3?.threshold ?? 2;
+  if (!Array.isArray(providedShares) || providedShares.length < requiredShares) {
+    throw new Error(`SHARES_INSUFFICIENT: Se requieren al menos ${requiredShares} fragmentos para desbloquear el lote.`);
   }
 
   const cleanExpected = expectedTenantId ? normalizeTenantStrict(expectedTenantId) : "";

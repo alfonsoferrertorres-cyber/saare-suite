@@ -25,6 +25,13 @@ function sanitizeTenant(id = "") {
     .slice(0, 32);
 }
 
+function cleanSecret(val) {
+  if (val === undefined || val === null) return "";
+  const str = String(val).trim();
+  if (!str || str === "undefined" || str === "null") return "";
+  return str;
+}
+
 function normalizeGatewayUrl(rawUrl = "") {
   const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
   if (!trimmed) return DEFAULT_GATEWAY;
@@ -59,6 +66,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS)
 
 async function resolveEffectiveConfig(requestedTenant = "") {
   let managed = {};
+  let hasManagedPolicy = false;
   try {
     managed = await chrome.storage.managed.get([
       "TenantId",
@@ -71,6 +79,10 @@ async function resolveEffectiveConfig(requestedTenant = "") {
       "FailClosed",
       "EnableExAnteEnforcement"
     ]);
+    hasManagedPolicy = Boolean(
+      managed &&
+        Object.values(managed).some((v) => v !== undefined && v !== null && String(v).trim() !== "")
+    );
   } catch {
     // Entorno sin políticas administradas
   }
@@ -91,6 +103,10 @@ async function resolveEffectiveConfig(requestedTenant = "") {
     // Ignorar errores de acceso a almacenamiento local
   }
 
+  const managedKey = cleanSecret(managed.LicenseKey);
+  const localKey = cleanSecret(local.apiKey);
+  const resolvedApiKey = managedKey || localKey;
+
   const resolvedTenant =
     sanitizeTenant(requestedTenant || managed.TenantId || local.tenantId) ||
     "DEFAULT_TENANT";
@@ -100,7 +116,6 @@ async function resolveEffectiveConfig(requestedTenant = "") {
   const resolvedClientProfile = String(
     managed.ClientProfile || local.clientProfile || "Audit_Profile_L7"
   ).trim();
-  const resolvedApiKey = String(managed.LicenseKey || local.apiKey || "").trim();
   const resolvedGateway = normalizeGatewayUrl(
     managed.ProxyGateway || local.gatewayUrl || local.apiUrl || DEFAULT_GATEWAY
   );
@@ -127,11 +142,21 @@ async function resolveEffectiveConfig(requestedTenant = "") {
         ? Boolean(local.enableEnforcement)
         : true;
 
+  const configSource = managedKey
+    ? "MANAGED_POLICY"
+    : localKey || local.linkedFromConsole || local.synced
+      ? "LOCAL_SYNC"
+      : "DEFAULT";
+
   return {
     tenantId: resolvedTenant,
     browserProfile: resolvedBrowserProfile,
     clientProfile: resolvedClientProfile,
     apiKey: resolvedApiKey,
+    hasLicenseKey: Boolean(resolvedApiKey),
+    keyPrefix: resolvedApiKey ? `${resolvedApiKey.slice(0, 12)}...` : "",
+    configSource,
+    hasManagedPolicy,
     gateway: resolvedGateway,
     userEmail: resolvedUserEmail,
     trustAnchor: resolvedTrustAnchor,
@@ -221,10 +246,10 @@ async function linkNodeFromConsole(payload = {}, sender = null) {
   const nextClientProfile = String(
     payload.clientProfile || current.clientProfile || "Audit_Profile_L7"
   ).trim();
-  const nextApiKey =
-    payload.apiKey !== undefined
-      ? String(payload.apiKey || "").trim()
-      : String(current.apiKey || "").trim();
+
+  const incomingKey = cleanSecret(payload.apiKey ?? payload.licenseKey);
+  const nextApiKey = incomingKey || cleanSecret(current.apiKey);
+
   const nextApiUrl = normalizeGatewayUrl(
     payload.gatewayUrl || payload.apiUrl || payload.gateway || current.gateway || DEFAULT_GATEWAY
   );
@@ -235,8 +260,9 @@ async function linkNodeFromConsole(payload = {}, sender = null) {
     .toLowerCase();
   const nextFailClosed =
     payload.failClosed !== undefined ? Boolean(payload.failClosed) : current.failClosed;
-  const nextSynced = payload.synced !== undefined ? Boolean(payload.synced) : Boolean(current.synced);
-  const nextSyncedAt = payload.syncedAt || current.syncedAt || "";
+  const nextSynced =
+    payload.synced !== undefined ? Boolean(payload.synced) : Boolean(nextApiKey || current.synced);
+  const nextSyncedAt = payload.syncedAt || current.syncedAt || new Date().toISOString();
 
   const saareConfig = {
     apiUrl: nextApiUrl,
@@ -313,6 +339,29 @@ function isAllowedExternalSender(sender) {
   }
 }
 
+if (chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "managed" || areaName === "local") {
+      resolveEffectiveConfig()
+        .then((cfg) => {
+          chrome.runtime
+            .sendMessage({
+              action: "NODE_CONFIG_UPDATED",
+              areaName,
+              config: {
+                ...cfg,
+                apiKey: undefined
+              }
+            })
+            .catch(() => {
+              // Sin listeners activos en popup/vistas
+            });
+        })
+        .catch(() => {});
+    }
+  });
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;
 
@@ -344,10 +393,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       try {
         const saved = await linkNodeFromConsole(msg.payload || msg, sender);
+        const effective = await resolveEffectiveConfig(saved.tenantId);
         sendResponse({
           success: true,
-          config: saved,
-          message: `Nodo L7 vinculado (${saved.tenantId} · ${saved.browserProfile})`
+          config: effective,
+          message: `Nodo L7 vinculado (${effective.tenantId} · ${effective.browserProfile})`
         });
       } catch (err) {
         sendResponse({
@@ -408,7 +458,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           "x-saare-browser-profile": config.browserProfile,
           "x-saare-client-profile": config.clientProfile,
           "x-saare-user": config.userEmail,
-          "x-saare-source": originHost
+          "x-saare-source": originHost,
+          "x-saare-config-source": config.configSource
         };
 
         if (config.apiKey) {
@@ -588,10 +639,11 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
     (async () => {
       try {
         const saved = await linkNodeFromConsole(msg.payload || msg, sender);
+        const effective = await resolveEffectiveConfig(saved.tenantId);
         sendResponse({
           success: true,
-          config: saved,
-          message: `Nodo L7 vinculado (${saved.tenantId} · ${saved.browserProfile})`
+          config: effective,
+          message: `Nodo L7 vinculado (${effective.tenantId} · ${effective.browserProfile})`
         });
       } catch (err) {
         sendResponse({

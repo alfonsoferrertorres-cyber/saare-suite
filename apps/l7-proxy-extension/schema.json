@@ -8,6 +8,7 @@
       "type": "string",
       "minLength": 2,
       "maxLength": 32,
+      "pattern": "^[A-Za-z0-9_-]+$",
       "title": "Identificador de Inquilino S.A.A.R.E."
     },
     "OperatorEmail": {

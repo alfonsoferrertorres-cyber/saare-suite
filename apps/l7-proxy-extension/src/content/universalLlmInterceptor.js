@@ -1,8 +1,13 @@
 (() => {
+  if (window.__SAARE_L7_AGNOSTIC_INTERCEPTOR_INSTALLED__) {
+    return;
+  }
+  window.__SAARE_L7_AGNOSTIC_INTERCEPTOR_INSTALLED__ = true;
+
   const EXT_SOURCE = 'SAARE_L7_AGNOSTIC_INTERCEPTOR';
   const inspectedSignatures = new Map();
+  const bypassedBodiesSet = new Set();
   const replayingElements = new WeakSet();
-  const bypassedFetchBodies = new WeakSet();
 
   const normalizeText = (raw) => String(raw || '').replace(/\r\n/g, '\n');
 
@@ -11,21 +16,32 @@
     return `${trimmed.length}:${trimmed.slice(0, 128)}:${trimmed.slice(-128)}`;
   };
 
-  const isRecentlyInspected = (text, windowMs = 1500) => {
+  const rememberBodyBypass = (bodyStr) => {
+    if (typeof bodyStr !== 'string' || !bodyStr) return;
+    bypassedBodiesSet.add(bodyStr);
+    if (bypassedBodiesSet.size > 200) {
+      const oldest = bypassedBodiesSet.values().next().value;
+      bypassedBodiesSet.delete(oldest);
+    }
+  };
+
+  const wasRecentlyInspected = (text, windowMs = 1500) => {
     const clean = normalizeText(text).trim();
     if (!clean || clean.length < 2) return true;
     const sig = computeSignature(clean);
-    const now = Date.now();
     const prev = inspectedSignatures.get(sig);
-    if (prev && now - prev < windowMs) {
-      return true;
-    }
-    inspectedSignatures.set(sig, now);
+    return Boolean(prev && Date.now() - prev < windowMs);
+  };
+
+  const markInspected = (text) => {
+    const clean = normalizeText(text).trim();
+    if (!clean || clean.length < 2) return;
+    const sig = computeSignature(clean);
+    inspectedSignatures.set(sig, Date.now());
     if (inspectedSignatures.size > 200) {
       const oldestKey = inspectedSignatures.keys().next().value;
       inspectedSignatures.delete(oldestKey);
     }
-    return false;
   };
 
   const readElementValue = (el) => {
@@ -41,14 +57,17 @@
 
   const writeElementValue = (el, newValue) => {
     if (!el) return false;
+    const cleanValue = String(newValue ?? '');
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
       const proto =
-        el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+        el.tagName === 'TEXTAREA'
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
       const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
       if (descriptor && typeof descriptor.set === 'function') {
-        descriptor.set.call(el, newValue);
+        descriptor.set.call(el, cleanValue);
       } else {
-        el.value = newValue;
+        el.value = cleanValue;
       }
       el.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -56,8 +75,22 @@
     }
     if (el.isContentEditable || el.getAttribute?.('contenteditable') === 'true') {
       el.focus();
-      el.textContent = newValue;
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, data: newValue, inputType: 'insertReplacementText' }));
+      const lines = cleanValue.split('\n');
+      el.textContent = '';
+      lines.forEach((line, idx) => {
+        if (idx > 0) {
+          el.appendChild(document.createElement('br'));
+        }
+        el.appendChild(document.createTextNode(line));
+      });
+      el.dispatchEvent(
+        new InputEvent('input', {
+          bubbles: true,
+          cancelable: true,
+          data: cleanValue,
+          inputType: 'insertReplacementText'
+        })
+      );
       return true;
     }
     return false;
@@ -77,7 +110,9 @@
       'form, [role="form"], main, [data-testid*="composer" i], [class*="composer" i], [class*="input" i]'
     );
     if (container) {
-      const candidates = container.querySelectorAll('textarea, input[type="text"], [contenteditable="true"]');
+      const candidates = container.querySelectorAll(
+        'textarea, input[type="text"], [contenteditable="true"]'
+      );
       for (let i = candidates.length - 1; i >= 0; i -= 1) {
         if (readElementValue(candidates[i]).trim()) return candidates[i];
       }
@@ -137,11 +172,11 @@
 
     const rawPrompt = readElementValue(editor);
     if (!rawPrompt.trim() || rawPrompt.trim().length < 2) return;
-    if (isRecentlyInspected(rawPrompt)) return;
+    if (wasRecentlyInspected(rawPrompt)) return;
 
-    // Bloqueo ex-ante inmediato mientras se evalúa el prompt
     event.preventDefault();
     event.stopImmediatePropagation();
+    markInspected(rawPrompt);
 
     const verdict = await inspectExAnte(rawPrompt, userAction);
     const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
@@ -159,9 +194,8 @@
       writeElementValue(editor, sanitized);
     }
 
-    // Marcar para evitar re-interceptación en el reenvío controlado
     replayingElements.add(editor);
-    inspectedSignatures.set(computeSignature(sanitized), Date.now());
+    markInspected(sanitized);
     setTimeout(() => replayingElements.delete(editor), 400);
 
     if (userAction === 'AGNOSTIC_KEY_ENTER') {
@@ -177,37 +211,42 @@
       );
     } else if (userAction === 'AGNOSTIC_FORM_SUBMIT') {
       const form = editor.closest?.('form');
-      if (form) form.requestSubmit ? form.requestSubmit() : form.submit();
+      if (form) {
+        if (typeof form.requestSubmit === 'function') {
+          form.requestSubmit();
+        } else if (typeof form.submit === 'function') {
+          form.submit();
+        }
+      }
     } else if (userAction === 'AGNOSTIC_SEND_CLICK') {
       const sendBtn = event.target?.closest?.(
         'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]'
       );
-      sendBtn?.click?.();
+      if (sendBtn && typeof sendBtn.click === 'function') {
+        sendBtn.click();
+      }
     }
   };
 
-  // 1. Enter (sin modificadores)
   window.addEventListener(
     'keydown',
     (event) => {
       if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
         return;
       }
-      handleUiSendInterception(event, 'AGNOSTIC_KEY_ENTER');
+      void handleUiSendInterception(event, 'AGNOSTIC_KEY_ENTER');
     },
     true
   );
 
-  // 2. Submit de formularios
   window.addEventListener(
     'submit',
     (event) => {
-      handleUiSendInterception(event, 'AGNOSTIC_FORM_SUBMIT');
+      void handleUiSendInterception(event, 'AGNOSTIC_FORM_SUBMIT');
     },
     true
   );
 
-  // 3. Clic en botón de envío
   window.addEventListener(
     'click',
     (event) => {
@@ -215,7 +254,7 @@
         'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]'
       );
       if (!sendBtn) return;
-      handleUiSendInterception(event, 'AGNOSTIC_SEND_CLICK');
+      void handleUiSendInterception(event, 'AGNOSTIC_SEND_CLICK');
     },
     true
   );
@@ -255,14 +294,13 @@
     return { changed: false, original: '' };
   };
 
-  // 4. Hook fetch ex-ante con espera y sustitución si aplica
   const nativeFetch = window.fetch;
   if (typeof nativeFetch === 'function') {
     window.fetch = async (...args) => {
       try {
         const [input, init] = args;
         const bodyStr = typeof init?.body === 'string' ? init.body : '';
-        if (bodyStr && bodyStr.length < 262144 && !bypassedFetchBodies.has(bodyStr)) {
+        if (bodyStr && bodyStr.length < 262144 && !bypassedBodiesSet.has(bodyStr)) {
           const parsed = JSON.parse(bodyStr);
           let foundPrompt = '';
           extractAndReplacePromptInJson(parsed, (p) => {
@@ -270,7 +308,8 @@
             return p;
           });
 
-          if (foundPrompt && !isRecentlyInspected(foundPrompt, 600)) {
+          if (foundPrompt && !wasRecentlyInspected(foundPrompt, 600)) {
+            markInspected(foundPrompt);
             const verdict = await inspectExAnte(foundPrompt, 'AGNOSTIC_FETCH_JSON');
             const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
             if (decision === 'DENY' || decision === 'BLOCK') {
@@ -279,10 +318,14 @@
                 { status: 403, headers: { 'Content-Type': 'application/json' } }
               );
             }
-            if (typeof verdict?.sanitizedPrompt === 'string' && verdict.sanitizedPrompt !== foundPrompt) {
+            if (
+              typeof verdict?.sanitizedPrompt === 'string' &&
+              verdict.sanitizedPrompt !== foundPrompt
+            ) {
               extractAndReplacePromptInJson(parsed, () => verdict.sanitizedPrompt);
               const nextBody = JSON.stringify(parsed);
-              bypassedFetchBodies.add(nextBody);
+              rememberBodyBypass(nextBody);
+              markInspected(verdict.sanitizedPrompt);
               const nextInit = { ...(init || {}), body: nextBody };
               return nativeFetch(input, nextInit);
             }
@@ -295,7 +338,6 @@
     };
   }
 
-  // 5. Hook XMLHttpRequest ex-ante
   const nativeXhrSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function patchedSend(body) {
     try {
@@ -306,9 +348,9 @@
           foundPrompt = p;
           return p;
         });
-        if (foundPrompt && !isRecentlyInspected(foundPrompt, 600)) {
-          // Dispara inspección ex-ante inmediata para registro/alerta L7
-          inspectExAnte(foundPrompt, 'AGNOSTIC_XHR_JSON');
+        if (foundPrompt && !wasRecentlyInspected(foundPrompt, 600)) {
+          markInspected(foundPrompt);
+          void inspectExAnte(foundPrompt, 'AGNOSTIC_XHR_JSON');
         }
       }
     } catch {

@@ -11,6 +11,39 @@ function formatSafeDate(rawTs) {
   return Number.isNaN(parsed.getTime()) ? String(rawTs) : parsed.toLocaleString();
 }
 
+function resolveTraceTenant(item) {
+  const raw = item?.tenantId || item?.tenant_id || item?.tenant || '';
+  return raw ? sanitizeTenantCode(raw) : '';
+}
+
+function resolveTraceTimestamp(item) {
+  return item?.timestamp || item?.createdAt || item?.ts || item?.time || '';
+}
+
+function resolveTraceTarget(item) {
+  return (
+    item?.provider ||
+    item?.model ||
+    item?.target ||
+    item?.targetHost ||
+    item?.origin ||
+    item?.source ||
+    'LLM Endpoint'
+  );
+}
+
+function resolveTraceHash(item) {
+  return (
+    item?.hash ||
+    item?.canonical_jcs_sha256 ||
+    item?.sha256 ||
+    item?.merkleRoot ||
+    item?.leafHash ||
+    item?.evidenceHash ||
+    ''
+  );
+}
+
 export default function EvidenceView({
   tenantId,
   traces = [],
@@ -40,20 +73,34 @@ export default function EvidenceView({
 
     [...safeTraces, ...safeBackend, ...safeBridge].forEach((item, idx) => {
       if (!item || typeof item !== 'object') return;
+
+      const itemTenant = resolveTraceTenant(item);
+      if (normalizedTenant && itemTenant && itemTenant !== normalizedTenant) {
+        return;
+      }
+
+      const ts = resolveTraceTimestamp(item);
+      const hash = resolveTraceHash(item);
+      const target = resolveTraceTarget(item);
       const key =
         item.evidenceId ||
         item.evidence_id ||
         item.traceId ||
         item.trace_id ||
         item.id ||
-        item.hash ||
-        `trace-${idx}`;
-      if (!map.has(key)) {
-        map.set(key, item);
-      }
+        (hash ? `${hash}:${ts || idx}` : `${target}:${ts || idx}:${idx}`);
+
+      const existing = map.get(key);
+      map.set(key, existing ? { ...existing, ...item } : item);
     });
-    return Array.from(map.values());
-  }, [traces, backendTraces, bridgeTraces]);
+
+    return Array.from(map.values()).sort((a, b) => {
+      const ta = new Date(resolveTraceTimestamp(a) || 0).getTime();
+      const tb = new Date(resolveTraceTimestamp(b) || 0).getTime();
+      if (Number.isNaN(ta) || Number.isNaN(tb)) return 0;
+      return tb - ta;
+    });
+  }, [traces, backendTraces, bridgeTraces, normalizedTenant]);
 
   const filteredTraces = useMemo(() => {
     if (filterDecision === 'ALL') return combinedTraces;
@@ -62,7 +109,7 @@ export default function EvidenceView({
       if (filterDecision === 'DENY' || filterDecision === 'BLOCK') {
         return val === 'DENY' || val === 'BLOCK' || val.includes('DENY') || val.includes('BLOCK');
       }
-      return val === filterDecision;
+      return val === filterDecision || val.includes(filterDecision);
     });
   }, [combinedTraces, filterDecision]);
 
@@ -271,20 +318,29 @@ export default function EvidenceView({
               </tr>
             ) : (
               filteredTraces.map((trace, i) => {
-                const hashVal = trace.hash || trace.canonical_jcs_sha256 || trace.merkleRoot || '';
+                const hashVal = resolveTraceHash(trace);
+                const tsVal = resolveTraceTimestamp(trace);
+                const targetVal = resolveTraceTarget(trace);
+                const statusVal = trace.decision || trace.status || trace.verdict || 'ALLOW';
+                const rowKey =
+                  trace.id ||
+                  trace.evidenceId ||
+                  trace.evidence_id ||
+                  trace.traceId ||
+                  trace.trace_id ||
+                  (hashVal ? `${hashVal}-${i}` : `row-${i}`);
+
                 return (
-                  <tr key={trace.id || trace.hash || i} className="hover:bg-zinc-900/40">
+                  <tr key={rowKey} className="hover:bg-zinc-900/40">
                     <td className="px-4 py-3 font-mono text-xs text-zinc-300">
-                      {formatSafeDate(trace.timestamp)}
+                      {formatSafeDate(tsVal)}
                     </td>
-                    <td className="px-4 py-3 text-xs text-zinc-200">
-                      {trace.provider || trace.target || 'LLM Endpoint'}
-                    </td>
+                    <td className="px-4 py-3 text-xs text-zinc-200">{targetVal}</td>
                     <td className="px-4 py-3 font-mono text-xs text-zinc-400">
                       {hashVal ? `${String(hashVal).slice(0, 16)}…` : 'Pendiente de hash'}
                     </td>
                     <td className="px-4 py-3">
-                      <StatusPill status={trace.decision || trace.status || trace.verdict || 'ALLOW'} />
+                      <StatusPill status={statusVal} />
                     </td>
                   </tr>
                 );
