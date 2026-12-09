@@ -99,6 +99,9 @@ function SaareConsoleContent() {
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
+  const [isNodeLinked, setIsNodeLinked] = useState(false);
+  const [nodeLinkMessage, setNodeLinkMessage] = useState('Pendiente de vincular nodo L7 en este navegador.');
+
   const [governanceStatus, setGovernanceStatus] = useState('');
   const [selectedJson, setSelectedJson] = useState(null);
   const [filter, setFilter] = useState('TODOS');
@@ -145,7 +148,13 @@ function SaareConsoleContent() {
   useEffect(() => {
     if (ctxTenantId && isValidTenantCode(ctxTenantId)) {
       const clean = sanitizeTenantCode(ctxTenantId);
-      setTenantId((prev) => (prev === clean ? prev : clean));
+      setTenantId((prev) => {
+        if (prev !== clean) {
+          setIsNodeLinked(false);
+          setNodeLinkMessage(`Pendiente de vincular nodo L7 para ${clean}.`);
+        }
+        return clean;
+      });
     }
   }, [ctxTenantId]);
 
@@ -172,6 +181,85 @@ function SaareConsoleContent() {
       if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
     };
   }, []);
+
+  const postBridgeMessage = useCallback((type, payload = {}) => {
+    const msg = {
+      source: 'SAARE_CONSOLE_WEB',
+      type,
+      payload,
+      ...payload
+    };
+    try {
+      window.postMessage(msg, window.location.origin);
+    } catch {}
+    try {
+      window.dispatchEvent(new CustomEvent('saare:console:bridge', { detail: msg }));
+    } catch {}
+  }, []);
+
+  const injectCurrentTenantToNode = useCallback(() => {
+    const cleanTenant = sanitizeTenantCode(tenantId);
+    if (!cleanTenant) return;
+    const { baseUrl } = getAuthContext();
+    postBridgeMessage('SAARE_INJECT_L7_NODE_CONFIG', {
+      tenantId: cleanTenant,
+      gatewayUrl: `${baseUrl}/v1/chat/completions`,
+      apiUrl: `${baseUrl}/v1/chat/completions`,
+      browserProfile: `NODO_${cleanTenant}`,
+      clientProfile: `CLIENTE_${cleanTenant}`,
+      userEmail: String(userEmail || '').trim().toLowerCase(),
+      failClosed: true,
+      synced: true,
+      syncedAt: new Date().toISOString()
+    });
+  }, [tenantId, userEmail, postBridgeMessage]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const handleExtensionBridge = (event) => {
+      const data = event?.detail || event?.data;
+      if (!data || data.source !== 'SAARE_L7_EXTENSION') return;
+
+      if (data.type === 'SAARE_BRIDGE_READY') {
+        postBridgeMessage('SAARE_GET_NODE_CONFIG', { tenantId });
+        return;
+      }
+
+      if (
+        data.type === 'SAARE_INJECT_L7_NODE_ACK' ||
+        data.type === 'SAARE_NODE_CONFIG_SYNCED_ACK' ||
+        data.type === 'SAARE_NODE_CONFIG_STATE'
+      ) {
+        const reportedTenant = sanitizeTenantCode(data.tenantId || data.config?.tenantId || '');
+        const activeClean = sanitizeTenantCode(tenantId);
+        if (reportedTenant && reportedTenant === activeClean) {
+          setIsNodeLinked(true);
+          setNodeLinkMessage(`Nodo L7 vinculado a [${activeClean}].`);
+          setShowDeployHubModal(false);
+        } else {
+          setIsNodeLinked(false);
+          setNodeLinkMessage(`Nodo detectado en otro tenant (${reportedTenant || 'sin tenant'}). Vincula [${activeClean}].`);
+        }
+      }
+    };
+
+    window.addEventListener('message', handleExtensionBridge);
+    window.addEventListener('saare:extension:bridge', handleExtensionBridge);
+    postBridgeMessage('SAARE_GET_NODE_CONFIG', { tenantId });
+
+    return () => {
+      window.removeEventListener('message', handleExtensionBridge);
+      window.removeEventListener('saare:extension:bridge', handleExtensionBridge);
+    };
+  }, [isAuthenticated, tenantId, postBridgeMessage]);
+
+  const ensureNodeLinkedOrPrompt = useCallback(() => {
+    if (isNodeLinked) return true;
+    setShowDeployHubModal(true);
+    triggerGovernance(`Bloqueado (Fail-Closed): vincula tu Nodo L7 para [${tenantId}] antes de operar.`);
+    return false;
+  }, [isNodeLinked, tenantId, triggerGovernance]);
 
   const mapEvidences = useCallback(
     (remoteEvidences) => {
@@ -306,9 +394,7 @@ function SaareConsoleContent() {
         const data = await res.json();
         setEvidences((prev) => mergeEvidences(prev, data));
       }
-    } catch {
-      // Sin cambios en error transitorio
-    }
+    } catch {}
   }, [tenantId, userEmail, userRole, mergeEvidences]);
 
   useEffect(() => {
@@ -364,9 +450,7 @@ function SaareConsoleContent() {
             remoteToken = loginData.token;
           }
         }
-      } catch {
-        // Continúa con sesión maestra local si el endpoint remoto no emite JWT
-      }
+      } catch {}
 
       const sessionPayload = {
         ...freeSession,
@@ -388,6 +472,8 @@ function SaareConsoleContent() {
       setUserRole('PLATFORM_ADMIN');
       setTenantId(cleanTenant);
       setIsAuthenticated(true);
+      setIsNodeLinked(false);
+      setNodeLinkMessage(`Pendiente de vincular nodo L7 para ${cleanTenant}.`);
       if (typeof navigateTo === 'function') navigateTo('overview');
     } finally {
       setIsLoggingIn(false);
@@ -406,6 +492,7 @@ function SaareConsoleContent() {
     setIsAuthenticated(false);
     setHasAcceptedTerms(false);
     setMasterCodeInput('');
+    setIsNodeLinked(false);
     triggerGovernance('Sesión cerrada.');
   }, [clearSession, triggerGovernance]);
 
@@ -613,14 +700,13 @@ function SaareConsoleContent() {
         tenantId
       });
       if (tokenResp?.token) issuedToken = tokenResp.token;
-    } catch {
-      // Fallback local
-    }
+    } catch {}
     setAuditTokenValue(issuedToken);
     setAuditTokenModal(true);
   };
 
   const handleExecuteTestExAnte = async () => {
+    if (!ensureNodeLinkedOrPrompt()) return;
     if (!testPrompt.trim()) {
       triggerGovernance('Escriba o seleccione un prompt para evaluar.');
       return;
@@ -660,6 +746,7 @@ function SaareConsoleContent() {
   };
 
   const executeResilienceSimulation = async (scenario) => {
+    if (!ensureNodeLinkedOrPrompt()) return;
     if (!hasRequiredRank(userRole, 3)) {
       triggerGovernance('Requiere rol SecOps / CISO (Nivel 3).');
       return;
@@ -700,6 +787,44 @@ function SaareConsoleContent() {
       onLinkNode={() => setShowDeployHubModal(true)}
       onLogout={handleLogout}
     >
+      {!isNodeLinked && (
+        <div
+          style={{
+            background: '#FEF2F2',
+            border: '1px solid #DC2626',
+            color: '#7F1D1D',
+            padding: '10px 14px',
+            borderRadius: '8px',
+            marginBottom: '12px',
+            fontSize: '0.78rem',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px'
+          }}
+        >
+          <span>{nodeLinkMessage} Las operaciones L7 permanecen bloqueadas hasta vincular el nodo.</span>
+          <button
+            type="button"
+            onClick={() => setShowDeployHubModal(true)}
+            style={{
+              background: '#111827',
+              color: '#FFFFFF',
+              border: 'none',
+              borderRadius: '6px',
+              padding: '6px 12px',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            Vincular ahora
+          </button>
+        </div>
+      )}
+
       {governanceStatus && (
         <div
           style={{
@@ -841,7 +966,7 @@ function SaareConsoleContent() {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
               <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '800' }}>
-                DESPLIEGUE UNIFICADO NODO PERIMETRAL L7
+                DESPLIEGUE Y VINCULACIÓN DE NODO L7
               </h3>
               <button
                 type="button"
@@ -851,22 +976,38 @@ function SaareConsoleContent() {
                 ✕
               </button>
             </div>
-            <p style={{ fontSize: '0.8rem', color: '#4A5258', margin: '0 0 16px 0' }}>
-              Tenant activo: <strong>{tenantId}</strong> · Operador: <strong>{userEmail}</strong>
+            <p style={{ fontSize: '0.8rem', color: '#4A5258', margin: '0 0 14px 0' }}>
+              Tenant activo: <strong>{tenantId}</strong> · Estado: <strong>{isNodeLinked ? 'VINCULADO' : 'PENDIENTE'}</strong>
             </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+              <button
+                type="button"
+                onClick={injectCurrentTenantToNode}
+                style={{
+                  padding: '12px',
+                  background: '#0F766E',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  borderRadius: '8px',
+                  fontWeight: '700',
+                  fontSize: '0.82rem',
+                  cursor: 'pointer'
+                }}
+              >
+                0. VINCULAR EXTENSIÓN AL TENANT ({tenantId})
+              </button>
               <a
                 href="/deploy/saare_l7_proxy_extension.zip"
                 download="saare_l7_proxy_extension.zip"
                 style={{
                   display: 'block',
                   textAlign: 'center',
-                  padding: '12px',
+                  padding: '11px',
                   background: '#111827',
                   color: '#FFFFFF',
                   borderRadius: '8px',
                   fontWeight: '700',
-                  fontSize: '0.82rem',
+                  fontSize: '0.8rem',
                   textDecoration: 'none'
                 }}
               >
@@ -878,12 +1019,12 @@ function SaareConsoleContent() {
                 style={{
                   display: 'block',
                   textAlign: 'center',
-                  padding: '12px',
-                  background: '#134E4A',
+                  padding: '11px',
+                  background: '#1F2937',
                   color: '#FFFFFF',
                   borderRadius: '8px',
                   fontWeight: '700',
-                  fontSize: '0.82rem',
+                  fontSize: '0.8rem',
                   textDecoration: 'none'
                 }}
               >
@@ -917,9 +1058,7 @@ function SaareConsoleContent() {
                 lineHeight: 1.45
               }}
             >
-              <strong>Instalación rápida:</strong> Descomprime el ZIP de la extensión, abre{' '}
-              <code>chrome://extensions</code>, activa <em>Modo de desarrollador</em>, pulsa{' '}
-              <em>Cargar descomprimida</em> e introduce tu correo y Tenant ID (<code>{tenantId}</code>).
+              <strong>Flujo simple:</strong> 1) Descarga el ZIP y cárgalo en <code>chrome://extensions</code> (<em>Cargar descomprimida</em>). 2) Pulsa <strong>Vincular extensión al tenant</strong> para inyectar <code>{tenantId}</code> y desbloquear las operaciones.
             </div>
           </div>
         </div>

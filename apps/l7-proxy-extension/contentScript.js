@@ -393,7 +393,6 @@
     });
   }
 
-  // Señal inicial de puente listo para que la consola pueda solicitar estado o trazas de evidencia
   if (isTrustedOrigin(window.location.origin)) {
     emitToPage('SAARE_BRIDGE_READY', { origin: window.location.origin }, window.location.origin);
   }

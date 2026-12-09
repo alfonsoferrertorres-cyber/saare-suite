@@ -9,7 +9,7 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      width: 340px;
+      width: 344px;
       background: #0B1120;
       color: #F8FAFC;
       font-family: system-ui, -apple-system, sans-serif;
@@ -75,6 +75,7 @@
       border: 1px solid #1E293B;
       font-size: 11px;
       color: #94A3B8;
+      word-break: break-word;
     }
     .telemetry-box {
       margin-top: 12px;
@@ -83,12 +84,17 @@
       background: #0F172A;
       border: 1px solid #1E293B;
       font-size: 11px;
+      line-height: 1.45;
     }
     .telemetry-title {
       color: #38BDF8;
       font-weight: 700;
       font-size: 10px;
       margin-bottom: 4px;
+    }
+    .muted {
+      color: #94A3B8;
+      font-size: 10px;
     }
   </style>
 </head>
@@ -103,10 +109,10 @@
     <input id="tenantId" type="text" placeholder="Pendiente de vincular desde consola" required />
 
     <label for="browserProfile">PERFIL DE NAVEGADOR</label>
-    <input id="browserProfile" type="text" value="Chrome_Perfil_Cliente_01" />
+    <input id="browserProfile" type="text" placeholder="Auto: NODO_<TENANT>" />
 
     <label for="clientProfile">PERFIL DE CLIENTE</label>
-    <input id="clientProfile" type="text" value="Perfil_Auditoria_L7" />
+    <input id="clientProfile" type="text" placeholder="Auto: CLIENTE_<TENANT>" />
 
     <label for="apiKey">API KEY / LICENSEKEY</label>
     <input id="apiKey" type="password" placeholder="sk_saare_..." />
@@ -127,9 +133,10 @@
   </div>
 
   <div class="telemetry-box">
-    <div class="telemetry-title">TELEMETRÍA DETOX &amp; ISO 42001</div>
-    <div>Motor: v1.5-DETOX-RAM-ISO42001-RFC8785-MAHALANOBIS</div>
+    <div class="telemetry-title">TELEMETRÍA DETOX &amp; ISO 42001 (AGNÓSTICA L7)</div>
+    <div>Motor: <span class="muted">v1.5-DETOX-RAM-ISO42001-RFC8785-MAHALANOBIS</span></div>
     <div>Estado: <strong id="telemetryState" style="color:#10B981;">CLEAN</strong></div>
+    <div>Último origen: <span id="telemetryHost" class="muted">ninguno</span> · Trazas tenant: <span id="telemetryCount" class="muted">0</span></div>
   </div>
 
   <script src="popup.js"></script>

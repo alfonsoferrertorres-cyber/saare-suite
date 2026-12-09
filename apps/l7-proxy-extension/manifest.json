@@ -2,13 +2,18 @@
   "manifest_version": 3,
   "name": "S.A.A.R.E. Nodo L7 Proxy",
   "version": "1.5.0",
-  "description": "Motor perimetral L7 ex-ante y sincronización con consola S.A.A.R.E.",
+  "description": "Motor perimetral L7 ex-ante agnóstico y multitenant con sincronización S.A.A.R.E.",
   "permissions": ["storage", "activeTab", "scripting"],
   "host_permissions": [
     "https://console.saare.es/*",
     "https://app.saare.es/*",
     "https://api.saare.es/*",
-    "https://gemini.google.com/*"
+    "https://gemini.google.com/*",
+    "https://chatgpt.com/*",
+    "https://claude.ai/*",
+    "https://www.perplexity.ai/*",
+    "https://copilot.microsoft.com/*",
+    "https://poe.com/*"
   ],
   "background": {
     "service_worker": "src/background/background.js",
@@ -43,8 +48,15 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://gemini.google.com/*"],
-      "js": ["src/content/geminiInterceptor.js"],
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://chatgpt.com/*",
+        "https://claude.ai/*",
+        "https://www.perplexity.ai/*",
+        "https://copilot.microsoft.com/*",
+        "https://poe.com/*"
+      ],
+      "js": ["src/content/universalLlmInterceptor.js"],
       "run_at": "document_idle"
     }
   ]
