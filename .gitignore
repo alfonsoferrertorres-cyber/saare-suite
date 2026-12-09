@@ -1,5 +1,5 @@
 # ==============================================================================
-# DEPENDENCIAS Y CACHÉS (NODE / PNPM / TURBO / PYTHON / WRANGLER)
+# DEPENDENCIAS Y CACHES (NODE / PNPM / TURBO / PYTHON / WRANGLER)
 # ==============================================================================
 node_modules/
 .pnpm-store/
@@ -17,23 +17,25 @@ venv/
 *.egg-info/
 
 # ==============================================================================
-# COMPILACIONES Y ARTEFACTOS GENERADOS
+# COMPILACIONES, ARTEFACTOS GENERADOS Y RESPALDOS LOCALES
 # ==============================================================================
 dist/
 build/
 apps/*/dist/
 apps/*/build/
+**/src_backup/
 10_EVIDENCIAS/
 deploy_clientes/*.json
 deploy_clientes/*.reg
 apps/saare-console/public/deploy/*.zip
+apps/saare-console/src.zip
 control-plane/worker-configuration.d.ts
 apps/control-plane/worker-configuration.d.ts
 apps/saare-console/worker-configuration.d.ts
 apps/saare-console/worker-configuration.manual.d.ts
 
 # ==============================================================================
-# BÓVEDA D1, SELLOS, EVIDENCIAS Y PAQUETES FORENSES GENERADOS
+# BOVEDA D1, SELLOS, EVIDENCIAS Y PAQUETES FORENSES GENERADOS
 # ==============================================================================
 vault/*.db
 vault/*.db-wal
@@ -47,24 +49,26 @@ poc_airgapped_evidence/*.json
 poc_airgapped_evidence/*.bin
 
 # ==============================================================================
-# CLAVES LOCALES, SECRETOS Y CREDENCIALES SENSIBLES
+# CLAVES, SECRETOS, CREDENCIALES Y VARIABLES DE ENTORNO
 # ==============================================================================
 *.pem
 *private*.pem
+*.key
+*.der
+*.pfx
+*.p12
 ms3v_signing_key.json
+*signing_key*.json
+*private_key*.json
 safe_creative_config.json
 *safe_creative_config*.json
-
-# ==============================================================================
-# VARIABLES DE ENTORNO Y SECRETOS LOCALES
-# ==============================================================================
 .env
 .env.*
 !.env.example
-.dev.vars
+.dev.vars*
 
 # ==============================================================================
-# TEMPORALES, BACKUPS Y LOGS DEL SISTEMA
+# TEMPORALES, BACKUPS, LOGS Y MAPAS DE AUDITORIA
 # ==============================================================================
 *.log
 *.bak
@@ -72,28 +76,6 @@ vite.config.js.timestamp-*
 *.timestamp-*.mjs
 .DS_Store
 Thumbs.db
-# Claves privadas y ficheros de llaves
-*.pem
-*.key
-*.der
-*.pfx
-*.p12
-*signing_key*.json
-*private_key*.json
-saare_ed25519_public.pem
-
-# Variables de entorno locales y de produccion
-.env
-.env.*
-!.env.example
-.dev.vars*
-
-# Archivos temporales de auditoria / mapas
-*mapa_relevante*.txt
-extractos_clave.txt
-ersalfonDesktopCLOUD_ISV_DESARROLLO_AGOSTO
-
-# Archivos temporales de auditoria / mapas
 *mapa_relevante*.txt
 extractos_clave.txt
 ersalfonDesktopCLOUD_ISV_DESARROLLO_AGOSTO
