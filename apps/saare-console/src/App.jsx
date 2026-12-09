@@ -138,6 +138,18 @@ function getSafeTenantSlug(tenant) {
   return clean || 'default_tenant';
 }
 
+function triggerBlobDownload(content, filename, mimeType = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 async function readFetchResult(fetchResult) {
   if (!fetchResult) {
     return { ok: false, status: 0, data: {} };
@@ -306,13 +318,17 @@ function SaareConsoleContent() {
     } catch {}
   }, []);
 
+  const getCleanControlPlaneRoot = useCallback(() => {
+    const { baseUrl } = getAuthContext();
+    return String(baseUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || 'https://api.saare.es')
+      .replace(/\/+$/, '')
+      .replace(/\/api\/v1$/i, '');
+  }, []);
+
   const injectCurrentTenantToNode = useCallback(() => {
     const cleanTenant = sanitizeTenantCode(tenantId);
     if (!cleanTenant) return;
-    const { baseUrl } = getAuthContext();
-    const cleanRoot = String(baseUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || 'https://api.saare.es')
-      .replace(/\/+$/, '')
-      .replace(/\/api\/v1$/i, '');
+    const cleanRoot = getCleanControlPlaneRoot();
     postBridgeMessage('SAARE_INJECT_L7_NODE_CONFIG', {
       tenantId: cleanTenant,
       gatewayUrl: `${cleanRoot}/api/v1/chat/completions`,
@@ -324,7 +340,7 @@ function SaareConsoleContent() {
       synced: true,
       syncedAt: new Date().toISOString()
     });
-  }, [tenantId, userEmail, postBridgeMessage]);
+  }, [tenantId, userEmail, postBridgeMessage, getCleanControlPlaneRoot]);
 
   const openDeployHubWithTenant = useCallback(() => {
     setShowDeployHubModal(true);
@@ -814,23 +830,134 @@ function SaareConsoleContent() {
         traces: list
       };
       try {
-        const blob = new Blob([JSON.stringify(manifest, null, 2)], {
-          type: 'application/json;charset=utf-8'
-        });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `SAARE_Manifest_${safeTenant}_${Date.now()}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(
+          JSON.stringify(manifest, null, 2),
+          `SAARE_Manifest_${safeTenant}_${Date.now()}.json`,
+          'application/json;charset=utf-8'
+        );
       } catch {}
       triggerGovernance(`Manifiesto exportado para [${cleanTenant}].`);
       recordLog('MANIFEST_EXPORTED', `${list.length} trazas (${cleanTenant})`, 'OK');
     },
     [tenantId, evidences, userEmail, triggerGovernance, recordLog]
   );
+
+  const handleDownloadRealZip = useCallback(
+    async (assetPath, baseFilename, label) => {
+      const safeTenant = getSafeTenantSlug(tenantId);
+      const cleanRoot = getCleanControlPlaneRoot();
+      injectCurrentTenantToNode();
+
+      try {
+        const res = await fetch(`${assetPath}?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const buf = await res.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        const isZip = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+        if (!isZip) {
+          throw new Error('El artefacto descargado no es un ZIP válido (cabecera PK ausente).');
+        }
+
+        triggerBlobDownload(
+          buf,
+          `${baseFilename}_${safeTenant}.zip`,
+          'application/zip'
+        );
+        triggerGovernance(`${label} descargado para [${safeTenant}].`);
+        recordLog('ARTIFACT_ZIP_DOWNLOADED', `${baseFilename}_${safeTenant}.zip`, 'OK');
+      } catch (err) {
+        triggerGovernance(
+          `Error descargando ${label} (${err?.message || 'no disponible'}). Generando configuración alternativa...`
+        );
+        const fallbackBundle = {
+          tenantId: safeTenant,
+          controlPlaneUrl: cleanRoot,
+          gatewayEndpoint: `${cleanRoot}/api/v1/chat/completions`,
+          requestedArtifact: assetPath,
+          error: err?.message || 'Archivo ZIP no encontrado',
+          generatedAt: new Date().toISOString()
+        };
+        triggerBlobDownload(
+          JSON.stringify(fallbackBundle, null, 2),
+          `${baseFilename}_${safeTenant}_config.json`,
+          'application/json;charset=utf-8'
+        );
+        recordLog('ARTIFACT_ZIP_FALLBACK', `${baseFilename}_${safeTenant}`, 'WARN');
+      }
+    },
+    [tenantId, getCleanControlPlaneRoot, injectCurrentTenantToNode, triggerGovernance, recordLog]
+  );
+
+  const handleDownloadEnterpriseGpoReg = useCallback(() => {
+    injectCurrentTenantToNode();
+    const safeTenant = getSafeTenantSlug(tenantId);
+    const cleanRoot = getCleanControlPlaneRoot();
+    const regContent = [
+      'Windows Registry Editor Version 5.00',
+      '',
+      '[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\SAARE\\L7Enforcement]',
+      `"VaultHost"="${cleanRoot}"`,
+      `"GatewayUrl"="${cleanRoot}/api/v1/chat/completions"`,
+      `"Tenant"="${safeTenant}"`,
+      `"Mode"="FAIL_CLOSED"`,
+      ''
+    ].join('\r\n');
+    triggerBlobDownload(
+      regContent,
+      `SAARE_L7_Enterprise_GPO_${safeTenant}.reg`,
+      'application/x-msdownload'
+    );
+    triggerGovernance(`Plantilla GPO (.reg) generada para [${safeTenant}].`);
+    recordLog('GPO_REG_DOWNLOADED', `SAARE_L7_Enterprise_GPO_${safeTenant}.reg`, 'OK');
+  }, [tenantId, getCleanControlPlaneRoot, injectCurrentTenantToNode, triggerGovernance, recordLog]);
+
+  const handleDownloadWindowsSetupScript = useCallback(() => {
+    injectCurrentTenantToNode();
+    const safeTenant = getSafeTenantSlug(tenantId);
+    const cleanRoot = getCleanControlPlaneRoot();
+    const ps1Content = [
+      `# Configuración local de nodo S.A.A.R.E. L7 para tenant ${safeTenant}`,
+      `$env:SAARE_TENANT_ID = "${safeTenant}"`,
+      `$env:SAARE_VAULT_HOST = "${cleanRoot}"`,
+      `$env:SAARE_GATEWAY_URL = "${cleanRoot}/api/v1/chat/completions"`,
+      `$env:SAARE_FAIL_CLOSED = "true"`,
+      `Write-Host "Entorno S.A.A.R.E. configurado para tenant ${safeTenant} -> ${cleanRoot}"`
+    ].join('\r\n');
+    triggerBlobDownload(
+      ps1Content,
+      `SAARE_Node_Setup_${safeTenant}.ps1`,
+      'text/plain;charset=utf-8'
+    );
+    triggerGovernance(`Script PowerShell (.ps1) generado para [${safeTenant}].`);
+    recordLog('PS1_SETUP_DOWNLOADED', `SAARE_Node_Setup_${safeTenant}.ps1`, 'OK');
+  }, [tenantId, getCleanControlPlaneRoot, injectCurrentTenantToNode, triggerGovernance, recordLog]);
+
+  const handleDownloadNodeManifestJson = useCallback(() => {
+    injectCurrentTenantToNode();
+    const safeTenant = getSafeTenantSlug(tenantId);
+    const cleanRoot = getCleanControlPlaneRoot();
+    const manifest = {
+      tenantId: safeTenant,
+      userEmail: String(userEmail || '').trim().toLowerCase(),
+      controlPlaneUrl: cleanRoot,
+      gatewayUrl: `${cleanRoot}/api/v1/chat/completions`,
+      failClosed: true,
+      artifacts: {
+        browserExtensionZip: '/deploy/saare_l7_proxy_extension.zip',
+        localSidecarZip: '/deploy/saare_native_sidecar.zip'
+      },
+      generatedAt: new Date().toISOString()
+    };
+    triggerBlobDownload(
+      JSON.stringify(manifest, null, 2),
+      `SAARE_Node_Manifest_${safeTenant}.json`,
+      'application/json;charset=utf-8'
+    );
+    triggerGovernance(`Manifiesto de nodo (.json) generado para [${safeTenant}].`);
+    recordLog('NODE_MANIFEST_DOWNLOADED', `SAARE_Node_Manifest_${safeTenant}.json`, 'OK');
+  }, [tenantId, userEmail, getCleanControlPlaneRoot, injectCurrentTenantToNode, triggerGovernance, recordLog]);
 
   if (!isAuthenticated) {
     return (
@@ -1016,26 +1143,6 @@ function SaareConsoleContent() {
     return true;
   });
 
-  const handleDownloadEnterpriseGpoReg = () => {
-    injectCurrentTenantToNode();
-    const safeTenant = getSafeTenantSlug(tenantId);
-    const { baseUrl } = getAuthContext();
-    const cleanRoot = String(baseUrl || SAARE_CONFIG?.CONTROL_PLANE_URL || 'https://api.saare.es')
-      .replace(/\/+$/, '')
-      .replace(/\/api\/v1$/i, '');
-    const regContent = `Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\SAARE\\L7Enforcement]\r\n"VaultHost"="${cleanRoot}"\r\n"Tenant"="${safeTenant}"\r\n"Mode"="FAIL_CLOSED"\r\n`;
-    const blob = new Blob([regContent], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `SAARE_L7_Enterprise_GPO_${safeTenant}.reg`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    triggerGovernance(`Plantilla GPO (.reg) generada para ${safeTenant}.`);
-  };
-
   const handleOpenAuditTokenModal = async () => {
     const safeTenant = getSafeTenantSlug(tenantId);
     let issuedToken = `SAARE-AUDIT-${safeTenant}-${Date.now().toString(36).toUpperCase()}`;
@@ -1150,7 +1257,124 @@ function SaareConsoleContent() {
     }
   };
 
-  const encodedTenant = encodeURIComponent(sanitizeTenantCode(tenantId));
+  const deployNodeActions = useMemo(
+    () => [
+      {
+        id: 'extension_zip',
+        label: `1. NAVEGADOR — EXTENSIÓN L7 (.ZIP) · ${tenantId}`,
+        variant: 'primary',
+        onClick: () =>
+          handleDownloadRealZip(
+            '/deploy/saare_l7_proxy_extension.zip',
+            'saare_l7_proxy_extension',
+            'Extensión Navegador L7 (.ZIP)'
+          )
+      },
+      {
+        id: 'sidecar_zip',
+        label: `2. AGENTE LOCAL — SIDECAR PYTHON (.ZIP) · ${tenantId}`,
+        variant: 'secondary',
+        onClick: () =>
+          handleDownloadRealZip(
+            '/deploy/saare_native_sidecar.zip',
+            'saare_native_sidecar',
+            'Sidecar Local Python (.ZIP)'
+          )
+      },
+      {
+        id: 'gpo_reg',
+        label: `3. EQUIPO WINDOWS — POLÍTICA GPO (.REG) · ${tenantId}`,
+        variant: 'outline',
+        onClick: handleDownloadEnterpriseGpoReg
+      },
+      {
+        id: 'setup_ps1',
+        label: `4. EQUIPO WINDOWS — SCRIPT ENTORNO (.PS1) · ${tenantId}`,
+        variant: 'outline',
+        onClick: handleDownloadWindowsSetupScript
+      },
+      {
+        id: 'manifest_json',
+        label: `5. CONFIGURACIÓN DE NODO (.JSON) · ${tenantId}`,
+        variant: 'subtle',
+        onClick: handleDownloadNodeManifestJson
+      },
+      {
+        id: 'confirm_link',
+        label: `6. CONFIRMAR VINCULACIÓN EN ESTE NAVEGADOR · ${tenantId}`,
+        variant: 'accent',
+        onClick: confirmManualNodeLink
+      }
+    ],
+    [
+      tenantId,
+      handleDownloadRealZip,
+      handleDownloadEnterpriseGpoReg,
+      handleDownloadWindowsSetupScript,
+      handleDownloadNodeManifestJson,
+      confirmManualNodeLink
+    ]
+  );
+
+  const getActionButtonStyle = (variant) => {
+    switch (variant) {
+      case 'primary':
+        return {
+          padding: '11px',
+          background: '#111827',
+          color: '#FFFFFF',
+          border: 'none',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+      case 'secondary':
+        return {
+          padding: '11px',
+          background: '#1F2937',
+          color: '#FFFFFF',
+          border: 'none',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+      case 'accent':
+        return {
+          padding: '11px',
+          background: '#0F766E',
+          color: '#FFFFFF',
+          border: 'none',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+      case 'subtle':
+        return {
+          padding: '10px',
+          background: '#F3F4F6',
+          color: '#111827',
+          border: '1px solid #D1D5DB',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+      default:
+        return {
+          padding: '10px',
+          background: '#FFFFFF',
+          color: '#111827',
+          border: '1px solid #B5B7B9',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+    }
+  };
 
   return (
     <ConsoleShell onLinkNode={openDeployHubWithTenant} onLogout={handleLogout}>
@@ -1353,7 +1577,7 @@ function SaareConsoleContent() {
         >
           <div
             style={{
-              maxWidth: '560px',
+              maxWidth: '580px',
               width: '100%',
               background: '#F6F6F5',
               border: '1px solid #C5C1B6',
@@ -1390,75 +1614,17 @@ function SaareConsoleContent() {
               Tenant activo: <strong>{tenantId}</strong> · Estado:{' '}
               <strong>{isNodeLinked ? 'VINCULADO' : 'PENDIENTE'}</strong>
             </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
-              <a
-                href={`/api/v1/deploy/extension-zip?tenant=${encodedTenant}`}
-                download="saare_l7_proxy_extension.zip"
-                onClick={injectCurrentTenantToNode}
-                style={{
-                  display: 'block',
-                  textAlign: 'center',
-                  padding: '11px',
-                  background: '#111827',
-                  color: '#FFFFFF',
-                  borderRadius: '8px',
-                  fontWeight: '700',
-                  fontSize: '0.8rem',
-                  textDecoration: 'none'
-                }}
-              >
-                1. DESCARGAR EXTENSIÓN NAVEGADOR L7 (.ZIP) · {tenantId}
-              </a>
-              <a
-                href={`/api/v1/deploy/sidecar-zip?tenant=${encodedTenant}`}
-                download="saare_native_sidecar.zip"
-                onClick={injectCurrentTenantToNode}
-                style={{
-                  display: 'block',
-                  textAlign: 'center',
-                  padding: '11px',
-                  background: '#1F2937',
-                  color: '#FFFFFF',
-                  borderRadius: '8px',
-                  fontWeight: '700',
-                  fontSize: '0.8rem',
-                  textDecoration: 'none'
-                }}
-              >
-                2. DESCARGAR SIDECAR LOCAL PYTHON (.ZIP) · {tenantId}
-              </a>
-              <button
-                type="button"
-                onClick={handleDownloadEnterpriseGpoReg}
-                style={{
-                  padding: '10px',
-                  background: '#FFFFFF',
-                  color: '#111827',
-                  border: '1px solid #B5B7B9',
-                  borderRadius: '8px',
-                  fontWeight: '700',
-                  fontSize: '0.8rem',
-                  cursor: 'pointer'
-                }}
-              >
-                3. DESCARGAR POLÍTICA GPO WINDOWS (.REG) · {tenantId}
-              </button>
-              <button
-                type="button"
-                onClick={confirmManualNodeLink}
-                style={{
-                  padding: '10px',
-                  background: '#0F766E',
-                  color: '#FFFFFF',
-                  border: 'none',
-                  borderRadius: '8px',
-                  fontWeight: '700',
-                  fontSize: '0.8rem',
-                  cursor: 'pointer'
-                }}
-              >
-                CONFIRMAR VINCULACIÓN DE NODO EN ESTE NAVEGADOR · {tenantId}
-              </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', marginBottom: '16px' }}>
+              {deployNodeActions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  onClick={action.onClick}
+                  style={getActionButtonStyle(action.variant)}
+                >
+                  {action.label}
+                </button>
+              ))}
             </div>
             <div
               style={{
@@ -1471,10 +1637,10 @@ function SaareConsoleContent() {
                 lineHeight: 1.45
               }}
             >
-              <strong>Flujo simple:</strong> Descarga el artefacto para <code>{tenantId}</code> (si
-              usas la extensión, descomprímela y cárguela en <code>chrome://extensions</code> con{' '}
-              <em>Cargar descomprimida</em>) o confirma la vinculación en este navegador si operas con
-              sidecar/control plane.
+              <strong>Flujo de despliegue:</strong> Descarga el ZIP de la extensión (cárgalo en{' '}
+              <code>chrome://extensions</code> con <em>Cargar descomprimida</em>) o el ZIP del
+              sidecar local, aplica la política/script del equipo si lo necesitas y confirma la
+              vinculación en este navegador para <code>{tenantId}</code>.
             </div>
           </div>
         </div>
