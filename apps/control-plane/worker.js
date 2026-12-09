@@ -3433,6 +3433,57 @@ export default {
         }
       }
 
+      if ((path === "/api/v1/license/status" || path === "/v1/license/status" || path === "/license/status") && method === "GET") {
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        const targetTenant = targetRes.tenantId;
+        if (!targetTenant) return tenantRequiredResponse(corsHeaders);
+
+        await ensureD1TablesExist(env?.DB);
+        let tenantRow = null;
+        try {
+          tenantRow = env?.DB
+            ? await env.DB.prepare("SELECT tenant_id, name, plan_id, status, quota, expires_at FROM tenants WHERE tenant_id = ? LIMIT 1")
+                .bind(targetTenant)
+                .first()
+            : null;
+        } catch (err) {
+          console.error("[license/status] Error consultando tenant:", err?.message || err);
+        }
+
+        const activePlan = isMasterSession ? PLAN_IDS.ENTERPRISE_1990 : sanitizePlanId(tenantRow?.plan_id || tenantPlan);
+        const entitlements = getPlanEntitlements(activePlan);
+        const quota = isMasterSession ? 1000000000 : (tenantRow?.quota || entitlements?.monthlyVerdicts || 1000000);
+        const used = await getTenantMonthlyUsage(env?.DB, targetTenant);
+        const rawStatus = String(tenantRow?.status || "ACTIVE").toUpperCase();
+        const isValid = rawStatus === "ACTIVE" || rawStatus === "TRIALING" || isMasterSession;
+
+        return jsonResponse({
+          ok: true,
+          valid: isValid,
+          status: isValid ? "ACTIVA" : rawStatus,
+          subscriptionStatus: rawStatus,
+          tenantId: targetTenant,
+          plan: activePlan,
+          planId: activePlan,
+          maxSeats: isMasterSession ? 10000 : (entitlements?.maxSeats || 500),
+          usage: {
+            verdictsConsumed: used,
+            monthlyQuota: quota,
+            remaining: Math.max(quota - used, 0)
+          },
+          expiresAt: activePlan === PLAN_IDS.SANDBOX_FREE ? null : (tenantRow?.expires_at || null)
+        }, 200, corsHeaders, { "Cache-Control": "no-store" });
+      }
+
       if ((path === "/auth/verifylicense" || path === "/v1/auth/verifylicense" || path === "/api/v1/auth/verifylicense") && (method === "GET" || method === "POST")) {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
         const profileContext = resolveClientProfileContext(request, {}, identity, cfIdentity);

@@ -584,9 +584,16 @@ function SaareConsoleContent() {
           overrideRole: userRole
         }
       );
-      const { ok, data } = await readFetchResult(rawLic);
+      const { ok, status, data } = await readFetchResult(rawLic);
       if (ok && data && typeof data === 'object') {
         setLicenseStatus((prev) => ({ ...prev, ...data }));
+      } else if (status === 404) {
+        setLicenseStatus((prev) => ({
+          ...prev,
+          status: prev?.status || 'ACTIVA',
+          plan: prev?.plan || 'ENTERPRISE_L7',
+          valid: true
+        }));
       }
     } catch {}
   }, [tenantId, userEmail, userRole]);
