@@ -1,0 +1,254 @@
+import re
+import hmac
+import hashlib
+import secrets
+from datetime import datetime, timedelta
+from typing import Dict, List, Iterator
+
+
+class VolatileRamSanitizer:
+    """
+    Motor de sanitización ex-ante y rehidratación en streaming en memoria volátil (Zero-Disk).
+    """
+
+    UNIT_WHITELIST = {"€", "$", "usd", "eur", "kw", "w", "v", "a", "hz", "kg", "m", "ohm"}
+    STRUCTURAL_PREFIXES = {"art", "art.", "artículo", "iso", "une", "fase", "paso", "versión", "v", "n.º", "ref", "patente"}
+    NONLINEAR_OPERATORS = {"^", "**", "²", "³", "sqrt", "log", "ln", "sin", "cos", "tan"}
+    BPE_PREFIXES = ["XAL", "VEX", "KOR", "ZUN", "MIR", "TAL", "BOK", "FEN", "RUL", "SYP"]
+
+    def __init__(self, sensitive_entities: List[str] = None):
+        self._session_salt: bytes = secrets.token_bytes(32)
+        self._scale_factor: float = round(secrets.SystemRandom().uniform(0.0137, 0.8943), 6)
+        self._epoch_shift_days: int = secrets.SystemRandom().randint(50, 300) * 7
+
+        self._forward_map: Dict[str, str] = {}
+        self._reverse_map: Dict[str, str] = {}
+        self._unit_map: Dict[str, str] = {}
+        self._counter = 1
+        self._unit_counter = 1
+
+        self._known_entities = sorted(sensitive_entities or [], key=len, reverse=True)
+
+    def _get_or_create_bpe_token(self, real_value: str) -> str:
+        digest = hmac.new(self._session_salt, real_value.encode("utf-8"), hashlib.sha256).hexdigest()
+        if digest in self._forward_map:
+            return self._forward_map[digest]
+
+        prefix_idx = int(digest[:4], 16) % len(self.BPE_PREFIXES)
+        token = f"{self.BPE_PREFIXES[prefix_idx]}-{self._counter:02d}"
+        self._counter += 1
+
+        self._forward_map[digest] = token
+        self._reverse_map[token] = real_value
+        return token
+
+    def _get_or_create_unit_token(self, unit: str) -> str:
+        for k, v in self._unit_map.items():
+            if v == unit:
+                return k
+        u_token = f"U{self._unit_counter}"
+        self._unit_counter += 1
+        self._unit_map[u_token] = unit
+        return u_token
+
+    def _is_nonlinear_clause(self, text: str, span_start: int, span_end: int) -> bool:
+        clause_start = max(text.rfind(".", 0, span_start), text.rfind(";", 0, span_start), text.rfind("\n", 0, span_start)) + 1
+        next_dot = text.find(".", span_end)
+        clause_end = next_dot if next_dot != -1 else len(text)
+        clause = text[clause_start:clause_end].lower()
+        return any(op in clause for op in self.NONLINEAR_OPERATORS)
+
+    def sanitize_outbound(self, prompt: str) -> str:
+        sanitized = prompt
+
+        for entity in self._known_entities:
+            if entity in sanitized:
+                token = self._get_or_create_bpe_token(entity)
+                sanitized = sanitized.replace(entity, token)
+
+        def shift_date(match: re.Match) -> str:
+            date_str = match.group(0)
+            try:
+                dt = datetime.strptime(date_str, "%d/%m/%Y")
+                return (dt - timedelta(days=self._epoch_shift_days)).strftime("%d/%m/%Y")
+            except ValueError:
+                return date_str
+
+        sanitized = re.sub(r"\b\d{2}/\d{2}/\d{4}\b", shift_date, sanitized)
+        num_pattern = re.compile(r"(?<!\w)(\d+(?:[.,]\d+)?)(?:\s*([a-zA-Z€$%‰]+))?")
+
+        def classify_and_transform(match: re.Match) -> str:
+            full_match = match.group(0)
+            num_str = match.group(1)
+            unit_str = match.group(2) or ""
+            start, end = match.span()
+
+            left_window = sanitized[max(0, start - 15):start].lower().strip().split()
+            prev_word = left_window[-1] if left_window else ""
+
+            if prev_word in self.STRUCTURAL_PREFIXES or unit_str in {"%", "‰", "ppm"}:
+                return full_match
+
+            val = float(num_str.replace(".", "").replace(",", ".")) if "." in num_str and "," in num_str else float(num_str.replace(",", "."))
+
+            if self._is_nonlinear_clause(sanitized, start, end):
+                return self._get_or_create_bpe_token(full_match)
+
+            if unit_str.lower() in self.UNIT_WHITELIST:
+                scaled_val = round(val * self._scale_factor, 4)
+                u_token = self._get_or_create_unit_token(unit_str)
+                return f"~{scaled_val}~ {u_token}"
+
+            return full_match
+
+        return num_pattern.sub(classify_and_transform, sanitized)
+
+    def rehydrate_inbound(self, llm_response: str) -> str:
+        """Rehidratación completa sobre un bloque cerrado."""
+        restored = llm_response
+
+        scaled_pattern = re.compile(r"~(\d+(?:\.\d+)?)~(?:\s*(U\d+))?")
+        def unscale_number(match: re.Match) -> str:
+            scaled_val = float(match.group(1))
+            u_token = match.group(2)
+            real_val = round(scaled_val / self._scale_factor, 2)
+            formatted_val = f"{real_val:g}" if real_val.is_integer() else f"{real_val:.2f}"
+            unit = f" {self._unit_map[u_token]}" if u_token and u_token in self._unit_map else ""
+            return f"{formatted_val}{unit}"
+
+        restored = scaled_pattern.sub(unscale_number, restored)
+
+        def unshift_date(match: re.Match) -> str:
+            date_str = match.group(0)
+            try:
+                dt = datetime.strptime(date_str, "%d/%m/%Y")
+                return (dt + timedelta(days=self._epoch_shift_days)).strftime("%d/%m/%Y")
+            except ValueError:
+                return date_str
+
+        restored = re.sub(r"\b\d{2}/\d{2}/\d{4}\b", unshift_date, restored)
+
+        for token, real_value in self._reverse_map.items():
+            restored = restored.replace(token, real_value)
+
+        return restored
+
+    def rehydrate_stream(self, token_stream: Iterator[str]) -> Iterator[str]:
+        """
+        Búfer deslizante de retención mínima en RAM para streaming en tiempo real.
+        Retiene únicamente el prefijo candidato mínimo hasta confirmar o descartar el patrón.
+        """
+        buffer = ""
+        # Patrones completos posibles
+        complete_bpe = re.compile(r"^[A-Z]{3}-\d{2}$")
+        complete_date = re.compile(r"^\d{2}/\d{2}/\d{4}$")
+        complete_scaled = re.compile(r"^~\d+(?:\.\d+)?~(?:\s*U\d+)?$")
+
+        # Prefijos parciales válidos que justifican retener caracteres en el búfer
+        partial_bpe = re.compile(r"^[A-Z]{1,3}(?:-\d{0,2})?$")
+        partial_date = re.compile(r"^\d{1,2}(?:/\d{0,2}(?:/\d{0,4})?)?$")
+        partial_scaled = re.compile(r"^~\d*(?:\.\d*)?(?:~(?:\s*(?:U\d*)?)?)?$")
+
+        for chunk in token_stream:
+            for char in chunk:
+                # Si el búfer está vacío y el carácter no puede iniciar ningún patrón opaco,
+                # sale directamente hacia la pantalla con 0 ms de retención.
+                if not buffer and not (char == "~" or char.isdigit() or ("A" <= char <= "Z")):
+                    yield char
+                    continue
+
+                candidate = buffer + char
+
+                # 1. Comprobación de cierre exacto de patrón (y liberación inmediata)
+                if complete_bpe.match(candidate) or complete_date.match(candidate):
+                    yield self.rehydrate_inbound(candidate)
+                    buffer = ""
+                    continue
+
+                # Caso especial para números escalados: puede llevar unidad ' U1' tras el segundo '~'
+                if complete_scaled.match(buffer) and not (char.isspace() or char == "U" or char.isdigit()):
+                    # La unidad ya terminó o no existía; rehidratamos el búfer y procesamos el nuevo carácter
+                    yield self.rehydrate_inbound(buffer)
+                    buffer = ""
+                    if not (char == "~" or char.isdigit() or ("A" <= char <= "Z")):
+                        yield char
+                    else:
+                        buffer = char
+                    continue
+
+                # 2. Comprobación de si sigue siendo un prefijo parcial válido
+                if (
+                    partial_bpe.match(candidate)
+                    or partial_date.match(candidate)
+                    or partial_scaled.match(candidate)
+                ):
+                    buffer = candidate
+                    # Seguridad anti-desbordamiento: si supera 22 chars, libera
+                    if len(buffer) > 22:
+                        yield self.rehydrate_inbound(buffer)
+                        buffer = ""
+                else:
+                    # El nuevo carácter rompe el patrón candidato:
+                    # Si lo acumulado ya era un escalado válido (ej. '~742.0~'), lo rehidratamos;
+                    # si era texto normal (ej. 'Hola'), lo soltamos tal cual.
+                    if buffer:
+                        yield self.rehydrate_inbound(buffer)
+                        buffer = ""
+
+                    # Evaluamos si el carácter actual inicia un nuevo candidato
+                    if char == "~" or char.isdigit() or ("A" <= char <= "Z"):
+                        buffer = char
+                    else:
+                        yield char
+
+        # Vaciar cualquier residuo al cerrar el stream del LLM
+        if buffer:
+            yield self.rehydrate_inbound(buffer)
+
+    def purge_ram(self) -> None:
+        for key in list(self._reverse_map.keys()):
+            self._reverse_map[key] = "\x00" * len(self._reverse_map[key])
+        self._reverse_map.clear()
+        self._forward_map.clear()
+        self._unit_map.clear()
+        self._session_salt = b"\x00" * 32
+        self._scale_factor = 0.0
+        self._epoch_shift_days = 0
+
+
+# =====================================================================
+# SIMULACIÓN DE STREAMING TOKEN A TOKEN
+# =====================================================================
+if __name__ == "__main__":
+    import time
+
+    guard = VolatileRamSanitizer(sensitive_entities=["Iberdrola", "Proyecto Muro"])
+
+    prompt = "Calcula el 15 % de 20000 € para Iberdrola con fecha 08/12/2026."
+    enviado = guard.sanitize_outbound(prompt)
+
+    # Extraemos los valores opacos generados para simular fragmentos irregulares de red (SSE)
+    t_cliente = guard._get_or_create_bpe_token("Iberdrola")
+    val_esc = round(20000 * guard._scale_factor, 4)
+    desc_esc = round(val_esc * 0.15, 4)
+    fecha_desp = (datetime.strptime("08/12/2026", "%d/%m/%Y") - timedelta(days=guard._epoch_shift_days)).strftime("%d/%m/%Y")
+
+    # Simulamos que el LLM envía fragmentos rotos en mitad de los tokens y números
+    fragmentos_red = [
+        "Para ", t_cliente[:2], t_cliente[2:], ", el ",
+        "15 % sobre ~", str(val_esc)[:3], str(val_esc)[3:], "~ ", "U", "1 ",
+        "es ~", str(desc_esc), "~ U1 ",
+        "el día ", fecha_desp[:4], fecha_desp[4:], "."
+    ]
+
+    def generador_sse():
+        for frag in fragmentos_red:
+            time.sleep(0.05)  # Simula latencia de red entre tokens
+            yield frag
+
+    print("Salida en pantalla en tiempo real:")
+    for texto_limpio in guard.rehydrate_stream(generador_sse()):
+        print(texto_limpio, end="", flush=True)
+    print("\n")
+
+    guard.purge_ram()

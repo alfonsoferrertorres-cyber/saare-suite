@@ -1,0 +1,227 @@
+import React, { useState, useEffect, useCallback } from 'react';
+
+export const KillSwitchToggle = ({ apiBaseUrl = 'https://api.saare.es', authToken = '', tenantId = '' }) => {
+  const [isLocked, setIsLocked] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [feedback, setFeedback] = useState({ message: '', isError: false });
+
+  const cleanBaseUrl = String(apiBaseUrl || 'https://api.saare.es').trim().replace(/\/+$/, '');
+  const activeTenant = String(tenantId || '').trim();
+
+  const buildHeaders = useCallback(() => {
+    const headers = {
+      'Content-Type': 'application/json'
+    };
+    if (authToken) {
+      headers.Authorization = `Bearer ${authToken}`;
+    }
+    if (activeTenant) {
+      headers['x-saare-tenant'] = activeTenant;
+    }
+    return headers;
+  }, [authToken, activeTenant]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchStatus = async () => {
+      if (!activeTenant) {
+        if (!cancelled) {
+          setFeedback({ message: 'Selecciona un tenant válido para consultar el Kill-Switch.', isError: true });
+          setLoading(false);
+        }
+        return;
+      }
+
+      setLoading(true);
+      setFeedback({ message: '', isError: false });
+
+      try {
+        const res = await fetch(
+          `${cleanBaseUrl}/api/v1/security/killswitch?tenant=${encodeURIComponent(activeTenant)}`,
+          { method: 'GET', headers: buildHeaders() }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+        }
+        if (!cancelled) {
+          setIsLocked(Boolean(data.killswitchActive));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setFeedback({ message: err?.message || 'No se pudo consultar el estado del Kill-Switch.', isError: true });
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    fetchStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanBaseUrl, activeTenant, buildHeaders]);
+
+  const handleToggle = async () => {
+    if (!activeTenant) {
+      setFeedback({ message: 'No hay un tenant activo para modificar el Kill-Switch.', isError: true });
+      return;
+    }
+
+    setLoading(true);
+    setShowConfirm(false);
+    setFeedback({ message: '', isError: false });
+
+    try {
+      const targetState = !isLocked;
+      const res = await fetch(`${cleanBaseUrl}/api/v1/security/killswitch`, {
+        method: 'POST',
+        headers: buildHeaders(),
+        body: JSON.stringify({
+          tenantId: activeTenant,
+          active: targetState
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+      }
+      const nextLocked = typeof data.killswitchActive === 'boolean' ? data.killswitchActive : targetState;
+      setIsLocked(nextLocked);
+      setFeedback({
+        message: nextLocked ? 'Bloqueo de emergencia L7 activado.' : 'Servicio de inferencia L7 restablecido.',
+        isError: false
+      });
+    } catch (err) {
+      setFeedback({
+        message: err?.message || 'Error de conexión con el Control Plane.',
+        isError: true
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loading) {
+    return <div style={{ color: '#94a3b8', fontSize: '0.85rem' }}>Verificando circuito L7...</div>;
+  }
+
+  return (
+    <div
+      style={{
+        background: isLocked ? '#450a0a' : '#0f172a',
+        border: `1px solid ${isLocked ? '#dc2626' : '#334155'}`,
+        borderRadius: '12px',
+        padding: '20px',
+        color: '#fff',
+        maxWidth: '480px'
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+        <div>
+          <h3 style={{ margin: 0, fontSize: '16px', color: isLocked ? '#fca5a5' : '#f8fafc' }}>
+            Corte de Emergencia L7 (Kill-Switch)
+          </h3>
+          <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
+            Estado:{' '}
+            <strong style={{ color: isLocked ? '#ef4444' : '#22c55e' }}>
+              {isLocked ? 'BLOQUEADO (LOCKDOWN)' : 'OPERATIVO'}
+            </strong>
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={!activeTenant}
+          onClick={() => setShowConfirm(true)}
+          style={{
+            background: isLocked ? '#22c55e' : '#dc2626',
+            color: '#fff',
+            border: 'none',
+            padding: '10px 18px',
+            borderRadius: '8px',
+            fontWeight: 'bold',
+            cursor: activeTenant ? 'pointer' : 'not-allowed',
+            opacity: activeTenant ? 1 : 0.5,
+            fontSize: '13px'
+          }}
+        >
+          {isLocked ? 'Restablecer Servicio' : 'ACTIVAR BLOQUEO'}
+        </button>
+      </div>
+
+      {feedback.message && (
+        <div
+          role="status"
+          style={{
+            marginTop: '12px',
+            padding: '8px 12px',
+            borderRadius: '6px',
+            fontSize: '12px',
+            background: feedback.isError ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+            color: feedback.isError ? '#fca5a5' : '#6ee7b7',
+            border: `1px solid ${feedback.isError ? '#ef4444' : '#10b981'}`
+          }}
+        >
+          {feedback.message}
+        </div>
+      )}
+
+      {showConfirm && (
+        <div
+          style={{
+            marginTop: '16px',
+            padding: '12px',
+            background: '#1e293b',
+            borderRadius: '8px',
+            border: '1px solid #475569'
+          }}
+        >
+          <p style={{ margin: '0 0 12px 0', fontSize: '13px', color: '#f8fafc' }}>
+            {isLocked
+              ? '¿Confirmas la reactivación del tráfico de inferencia y llamadas a proveedores LLM?'
+              : '¿Confirmas el bloqueo inmediato de todo el tráfico en la Capa 7 para este tenant?'}
+          </p>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={handleToggle}
+              style={{
+                background: isLocked ? '#16a34a' : '#b91c1c',
+                color: '#fff',
+                border: 'none',
+                padding: '6px 12px',
+                borderRadius: '6px',
+                fontSize: '12px',
+                cursor: 'pointer',
+                fontWeight: 'bold'
+              }}
+            >
+              Sí, confirmar
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowConfirm(false)}
+              style={{
+                background: '#475569',
+                color: '#fff',
+                border: 'none',
+                padding: '6px 12px',
+                borderRadius: '6px',
+                fontSize: '12px',
+                cursor: 'pointer',
+                fontWeight: 'bold'
+              }}
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default KillSwitchToggle;

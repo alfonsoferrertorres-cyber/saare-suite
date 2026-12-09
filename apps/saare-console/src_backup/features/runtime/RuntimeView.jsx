@@ -1,0 +1,1 @@
+﻿$dest = "C:\Users\alfon\Desktop\CLOUD_ISV_DESARROLLO_AGOSTO\apps\saare-console\src\features\runtime\RuntimeView.jsx"; Set-Content -Path $dest -Value (Get-Clipboard -Raw) -Encoding UTF8; Get-Content -Path $dest -TotalCount 5; npm run build

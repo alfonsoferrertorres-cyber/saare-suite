@@ -1,0 +1,110 @@
+{
+  "standard": "SAARE-GRC-MASTER-MATRIX",
+  "governanceVersion": "1.0.0",
+  "consultantWorkflow": {
+    "merkleBatchRequiredForGrantExport": true
+  },
+  "legalGovernance": {
+    "frameworks": [
+      "ISO/IEC 42001",
+      "EU AI Act",
+      "RGPD / LOPDGDD",
+      "CCN-STIC 863",
+      "ISO/IEC 27037",
+      "DORA",
+      "Art. 326 LEC"
+    ]
+  },
+  "controls": [
+    {
+      "controlId": "SAARE-GRC-01",
+      "domain": "Gobernanza y Alcance del Sistema de IA",
+      "enforcementMode": "EX_ANTE_POLICY",
+      "mappings": {
+        "iso42001": ["A.2.2", "A.4.2"],
+        "aiAct": ["Art. 9", "Art. 16"],
+        "ccnStic863": ["CCN-IA-GOV-01"],
+        "rgpd": ["Art. 25"],
+        "iso27037": [],
+        "dora": ["Art. 6"]
+      },
+      "requiredEvidence": [
+        "Declaración de Aplicabilidad (SoA) vigente",
+        "Registro de políticas y reglas activas por tenant"
+      ],
+      "grantJustificationNote": "Acredita estructura formal de gobernanza de IA y trazabilidad documental exigible en programas de consultoría y digitalización."
+    },
+    {
+      "controlId": "SAARE-GRC-02",
+      "domain": "Protección de Datos y Sanitización DLP en RAM",
+      "enforcementMode": "DENY_EX_ANTE",
+      "mappings": {
+        "iso42001": ["A.7.4", "A.8.3"],
+        "aiAct": ["Art. 10"],
+        "ccnStic863": ["CCN-IA-DLP-01"],
+        "rgpd": ["Art. 5.1.c", "Art. 25", "Art. 32"],
+        "iso27037": [],
+        "dora": ["Art. 9"]
+      },
+      "requiredEvidence": [
+        "Reglas DLP activas (DNI/NIE, IBAN, correo)",
+        "Trazas L7 con veredicto DENY y redacción ex-ante"
+      ],
+      "grantJustificationNote": "Demuestra privacidad desde el diseño y prevención proactiva de fuga de datos personales antes de persistencia."
+    },
+    {
+      "controlId": "SAARE-GRC-03",
+      "domain": "Defensa L7 contra Prompt Injection y Bypass",
+      "enforcementMode": "FAIL_CLOSED",
+      "mappings": {
+        "iso42001": ["A.6.2.6", "A.9.3"],
+        "aiAct": ["Art. 15"],
+        "ccnStic863": ["CCN-IA-SEC-02"],
+        "rgpd": ["Art. 32"],
+        "iso27037": [],
+        "dora": ["Art. 11", "Art. 17"]
+      },
+      "requiredEvidence": [
+        "Estado operativo del PEP en modo FAIL-CLOSED",
+        "Eventos de bloqueo L7 registrados en bóveda D1"
+      ],
+      "grantJustificationNote": "Evidencia resiliencia técnica y contención de amenazas adversarias en tiempo real sobre flujos de IA."
+    },
+    {
+      "controlId": "SAARE-GRC-04",
+      "domain": "Evaluación de Impacto y Trazabilidad de Auditoría (FRIA)",
+      "enforcementMode": "AUDIT_LOG",
+      "mappings": {
+        "iso42001": ["A.5.4", "A.10.2"],
+        "aiAct": ["Art. 12", "Art. 27"],
+        "ccnStic863": ["CCN-IA-AUD-01"],
+        "rgpd": ["Art. 35"],
+        "iso27037": ["5.2"],
+        "dora": ["Art. 12"]
+      },
+      "requiredEvidence": [
+        "Informe FRIA / expediente de evaluación de impacto",
+        "Historial de inspecciones y actividad de sesión"
+      ],
+      "grantJustificationNote": "Justifica cumplimiento normativo en evaluación de riesgos de IA y control continuo de operaciones."
+    },
+    {
+      "controlId": "SAARE-GRC-05",
+      "domain": "Integridad Forense, Árbol de Merkle y Sellado RFC 3161",
+      "enforcementMode": "CRYPTO_SEAL",
+      "mappings": {
+        "iso42001": ["A.10.3"],
+        "aiAct": ["Art. 12"],
+        "ccnStic863": ["CCN-IA-INT-01"],
+        "rgpd": ["Art. 5.1.f"],
+        "iso27037": ["5.4", "6.2"],
+        "dora": ["Art. 11"]
+      },
+      "requiredEvidence": [
+        "Lote Merkle sellado (batchId y merkleRoot)",
+        "Comprobante de sellado temporal RFC 3161 (.tsr) y pruebas de inclusión"
+      ],
+      "grantJustificationNote": "Aporta integridad verificable y cadena de custodia digital para auditorías técnicas, periciales y justificación de ayudas."
+    }
+  ]
+}

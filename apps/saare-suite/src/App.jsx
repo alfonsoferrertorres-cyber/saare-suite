@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import LandingPage from './LandingPage';
 import Login from './Login';
 
+const MASTER_DEFAULT_ROLE = 'PLATFORM_ADMIN';
+
 const PLAN_CATALOG = {
   SANDBOX_FREE: {
     id: 'SANDBOX_FREE',
@@ -46,6 +48,40 @@ export const normalizePlanId = (plan) => {
     return 'ENTERPRISE_1990';
   }
   return PLAN_CATALOG[raw] ? raw : 'SANDBOX_FREE';
+};
+
+const normalizeTenantId = (value = '') =>
+  String(value || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 32);
+
+const readDualItem = (key = '') => {
+  if (!key || typeof window === 'undefined') return '';
+  try {
+    return window.sessionStorage?.getItem(key) || window.localStorage?.getItem(key) || '';
+  } catch {
+    return '';
+  }
+};
+
+const writeDualItem = (key = '', value = '') => {
+  if (!key || typeof window === 'undefined') return;
+  try {
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      const clean = String(value).trim();
+      window.localStorage?.setItem(key, clean);
+      window.sessionStorage?.setItem(key, clean);
+    } else {
+      window.localStorage?.removeItem(key);
+      window.sessionStorage?.removeItem(key);
+    }
+  } catch {
+    // Ignorar restricciones de almacenamiento
+  }
 };
 
 function PrivacyPage({ onBack }) {
@@ -123,60 +159,80 @@ export default function App() {
   const handleNavigateToConsole = useCallback((planKey = 'LOGIN', sessionOverrides = null) => {
     const consoleUrl = getConsoleBaseUrl();
     const isLoginDirect = planKey === 'LOGIN';
-    const normalizedPlan = normalizePlanId(sessionOverrides?.plan || planKey);
+    const normalizedPlan = normalizePlanId(
+      sessionOverrides?.plan ||
+        readDualItem('saare_plan_id') ||
+        readDualItem('saare_user_plan') ||
+        planKey
+    );
     const planMeta = PLAN_CATALOG[normalizedPlan] || PLAN_CATALOG.SANDBOX_FREE;
 
-    const activeTenant =
+    const rawTenant =
       sessionOverrides?.tenantId ||
       sessionOverrides?.tenantName ||
-      localStorage.getItem('saare_tenant_domain') ||
-      localStorage.getItem('saare_tenant') ||
+      readDualItem('saare_tenant_domain') ||
+      readDualItem('saare_tenant') ||
       (isLoginDirect ? '' : planMeta.defaultTenant);
 
-    const activeRole =
-      sessionOverrides?.role ||
-      localStorage.getItem('saare_user_role') ||
-      planMeta.defaultRole;
+    const activeTenant = normalizeTenantId(rawTenant);
 
-    const activeEmail =
-      sessionOverrides?.email ||
-      localStorage.getItem('saare_user_email') ||
-      '';
+    const candidateRole = String(
+      sessionOverrides?.role || readDualItem('saare_user_role') || planMeta.defaultRole || ''
+    ).trim();
+
+    const isMasterAdmin =
+      Boolean(sessionOverrides?.isMasterAdmin) ||
+      Boolean(sessionOverrides?.allProcessesOpen) ||
+      candidateRole === MASTER_DEFAULT_ROLE ||
+      readDualItem('saare_master_admin') === 'true';
+
+    const activeRole = isMasterAdmin ? MASTER_DEFAULT_ROLE : candidateRole;
+
+    const activeEmail = String(
+      sessionOverrides?.email || readDualItem('saare_user_email') || ''
+    )
+      .trim()
+      .toLowerCase();
 
     if (activeTenant) {
-      localStorage.setItem('saare_tenant_domain', activeTenant);
-      localStorage.setItem('saare_tenant', activeTenant);
-      sessionStorage.setItem('saare_tenant_domain', activeTenant);
-      sessionStorage.setItem('saare_tenant', activeTenant);
+      writeDualItem('saare_tenant_domain', activeTenant);
+      writeDualItem('saare_tenant', activeTenant);
     }
     if (activeRole) {
-      localStorage.setItem('saare_user_role', activeRole);
-      sessionStorage.setItem('saare_user_role', activeRole);
+      writeDualItem('saare_user_role', activeRole);
     }
     if (activeEmail) {
-      localStorage.setItem('saare_user_email', activeEmail);
-      sessionStorage.setItem('saare_user_email', activeEmail);
+      writeDualItem('saare_user_email', activeEmail);
+    }
+
+    if (isMasterAdmin) {
+      writeDualItem('saare_master_admin', 'true');
+      writeDualItem('saare_can_grant_seats', 'true');
+      writeDualItem('saare_all_processes_open', 'true');
     }
 
     if (isLoginDirect) {
       const params = new URLSearchParams();
       if (activeTenant) params.set('tenant', activeTenant);
       if (activeRole) params.set('role', activeRole);
+      if (isMasterAdmin) {
+        params.set('master', '1');
+        params.set('seats', 'open');
+      }
       const query = params.toString();
       window.location.href = query ? `${consoleUrl}/?${query}` : `${consoleUrl}/`;
       return;
     }
 
-    localStorage.setItem('saare_plan_id', normalizedPlan);
-    localStorage.setItem('saare_user_plan', normalizedPlan);
-    sessionStorage.setItem('saare_plan_id', normalizedPlan);
-    sessionStorage.setItem('saare_user_plan', normalizedPlan);
+    writeDualItem('saare_plan_id', normalizedPlan);
+    writeDualItem('saare_user_plan', normalizedPlan);
 
     const params = new URLSearchParams({
-      ...(normalizedPlan === 'SANDBOX_FREE' ? { mode: 'sandbox' } : {}),
+      ...(normalizedPlan === 'SANDBOX_FREE' && !isMasterAdmin ? { mode: 'sandbox' } : {}),
       plan: normalizedPlan,
       ...(activeTenant ? { tenant: activeTenant } : {}),
       ...(activeRole ? { role: activeRole } : {}),
+      ...(isMasterAdmin ? { master: '1', seats: 'open' } : {}),
       source: 'saare_suite'
     });
 

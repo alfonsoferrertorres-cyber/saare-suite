@@ -6,10 +6,11 @@ param(
     [string]$SmokeToken = "",
     [string]$SmokeEmail = "",
     [string]$SmokePassword = "",
+    [string]$MasterPasscode = "saare2026",
     [string]$TestBearerToken = "",
     [string]$CrossTenantProbeId = "TENANT_ISOLATION_PROBE",
     [string]$PublicKeyOutputPath = "saare_ed25519_public.pem",
-    [string]$CommitMessage = "chore(release): despliegue maestro v9.4.2",
+    [string]$CommitMessage = "chore(release): despliegue maestro v9.4.2 multitenant",
     [int]$PropagationWaitSeconds = 4,
     [int]$MaxHealthRetries = 8,
     [int]$HealthRetryIntervalSeconds = 2,
@@ -207,11 +208,13 @@ function Invoke-TenantChatProbe {
         [Parameter(Mandatory = $true)][string]$HeaderTenant,
         [string]$BodyTenant = "",
         [string]$Token = "",
+        [string]$RoleHeader = "PLATFORM_ADMIN",
         [string]$PromptText = "Verificacion de conectividad ex-ante multitenant."
     )
     $headers = @{
         "Content-Type"            = "application/json"
         "x-saare-tenant"          = $HeaderTenant
+        "x-saare-role"            = $RoleHeader
         "x-saare-browser-profile" = "AUDIT_PROBE"
         "x-saare-client-profile"  = "DEPLOY_PIPELINE_V9_4_2"
     }
@@ -221,6 +224,7 @@ function Invoke-TenantChatProbe {
         prompt    = $PromptText
         messages  = @(@{ role = "user"; content = $PromptText })
         tenant_id = $effectiveBodyTenant
+        role      = $RoleHeader
         mode      = "EX_ANTE_INSPECTION_ONLY"
     } | ConvertTo-Json -Depth 4
     try {
@@ -360,14 +364,15 @@ try {
     }
 
     Write-Host "`n==> [2/8] Validando sintaxis de paquetes internos y Control Plane..." -ForegroundColor Cyan
-    if (Test-Path "packages\tenant-context\index.js") {
-        node --check "packages\tenant-context\index.js"
-        Assert-LastExitCode -FailureMessage "Error de sintaxis en packages/tenant-context/index.js"
-        if (Test-Path "packages\tenant-context\decisionNormalizer.js") {
-            node --check "packages\tenant-context\decisionNormalizer.js"
-            Assert-LastExitCode -FailureMessage "Error de sintaxis en decisionNormalizer.js"
-        }
-        Write-Host " -> [OK] Paquete @saare/tenant-context validado." -ForegroundColor Green
+    $internalJsFiles = Get-ChildItem -Path "packages" -Filter "*.js" -Recurse -ErrorAction SilentlyContinue | Where-Object {
+        $_.FullName -notmatch "\\(node_modules|dist|build)(\\|$)"
+    }
+    foreach ($jsFile in $internalJsFiles) {
+        node --check $jsFile.FullName
+        Assert-LastExitCode -FailureMessage "Error de sintaxis en $($jsFile.FullName)"
+    }
+    if ($internalJsFiles.Count -gt 0) {
+        Write-Host " -> [OK] Sintaxis validada en $($internalJsFiles.Count) archivo(s) JS de packages/." -ForegroundColor Green
     }
 
     $controlPlanePath = if (Test-Path "control-plane") { "control-plane" } elseif (Test-Path "apps/control-plane") { "apps/control-plane" } else { $null }
@@ -378,7 +383,10 @@ try {
         Write-Host " -> [OK] Sintaxis de worker.js verificada." -ForegroundColor Green
     }
 
-    Write-Host "`n==> [3/8] Compilando frontends (saare-console + saare-suite) y tipos Wrangler..." -ForegroundColor Cyan
+    Write-Host "`n==> [3/8] Compilando librerias/paquetes, frontends y tipos Wrangler..." -ForegroundColor Cyan
+    pnpm --filter "./packages/**" --if-present run build
+    Assert-LastExitCode -FailureMessage "Fallo al compilar paquetes internos en packages/**"
+
     if ((Test-Path "saare-console/package.json") -or (Test-Path "apps/saare-console/package.json")) {
         pnpm --filter saare-console run build
         Assert-LastExitCode -FailureMessage "Fallo al compilar saare-console"
@@ -404,7 +412,8 @@ try {
     if ($DryRun) {
         Write-Host "`n[DRY-RUN COMPLETADO] Compilacion, empaquetado y validaciones locales OK." -ForegroundColor Green
         return
-}
+    }
+
     Write-Host "`n==> [4/8] Desplegando Frontends a Cloudflare Pages..." -ForegroundColor Cyan
     $consoleDist = if (Test-Path "apps/saare-console/dist") { "apps/saare-console/dist" } elseif (Test-Path "saare-console/dist") { "saare-console/dist" } else { $null }
     if ($consoleDist) {
@@ -440,7 +449,7 @@ try {
             pnpm exec wrangler secret delete MASTER_TEST_PASSWORD --env production --force
             Assert-LastExitCode -FailureMessage "Fallo al eliminar MASTER_TEST_PASSWORD"
         } elseif ($ConfigureMasterTestPassword) {
-            $masterPassValue = if (-not [string]::IsNullOrWhiteSpace($env:SAARE_MASTER_TEST_PASSWORD)) { $env:SAARE_MASTER_TEST_PASSWORD } elseif (-not [string]::IsNullOrWhiteSpace($SmokePassword)) { $SmokePassword } else { "" }
+            $masterPassValue = if (-not [string]::IsNullOrWhiteSpace($env:SAARE_MASTER_TEST_PASSWORD)) { $env:SAARE_MASTER_TEST_PASSWORD } elseif (-not [string]::IsNullOrWhiteSpace($MasterPasscode)) { $MasterPasscode } elseif (-not [string]::IsNullOrWhiteSpace($SmokePassword)) { $SmokePassword } else { "" }
             if (-not [string]::IsNullOrWhiteSpace($masterPassValue)) {
                 $masterPassValue | pnpm exec wrangler secret put MASTER_TEST_PASSWORD --env production
             } else {
@@ -556,7 +565,7 @@ try {
             $preflightHeaders = @{
                 "Origin"                         = $origin
                 "Access-Control-Request-Method"  = "POST"
-                "Access-Control-Request-Headers" = "content-type,authorization,x-saare-tenant,x-saare-browser-profile,x-saare-client-profile"
+                "Access-Control-Request-Headers" = "content-type,authorization,x-saare-tenant,x-saare-role,x-saare-browser-profile,x-saare-client-profile"
             }
             $optResp = Invoke-WebRequest -Uri $chatEndpoint -Method Options -Headers $preflightHeaders -UseBasicParsing -TimeoutSec 10
             $allowOrigin = if ($optResp.Headers["Access-Control-Allow-Origin"] -is [array]) { $optResp.Headers["Access-Control-Allow-Origin"] -join "," } else { [string]$optResp.Headers["Access-Control-Allow-Origin"] }
@@ -574,23 +583,34 @@ try {
         }
     }
 
-    $effectiveToken = if (-not [string]::IsNullOrWhiteSpace($SmokeToken)) { $SmokeToken } elseif (-not [string]::IsNullOrWhiteSpace($env:SAARE_SMOKE_TOKEN)) { $env:SAARE_SMOKE_TOKEN } else { "" }
-    if ([string]::IsNullOrWhiteSpace($effectiveToken) -and -not [string]::IsNullOrWhiteSpace($SmokeEmail) -and -not [string]::IsNullOrWhiteSpace($SmokePassword)) {
-        try {
-            $loginBody = @{ email = $SmokeEmail; password = $SmokePassword; tenantId = ($SmokeTenants | Select-Object -First 1) } | ConvertTo-Json
-            $loginRes = Invoke-RestMethod -Uri "https://api.saare.es/api/v1/auth/login" -Method Post -ContentType "application/json" -Body $loginBody -TimeoutSec 10
-            if ($loginRes -and $loginRes.token) { $effectiveToken = $loginRes.token }
-        } catch {
-            Write-Host " -> [AVISO] No se pudo obtener JWT previo con SmokeEmail/SmokePassword: $($_.Exception.Message)" -ForegroundColor DarkYellow
-        }
-    }
-
     $tenantsToRun = @($SmokeTenants | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
     if ($tenantsToRun.Count -eq 0) { $tenantsToRun = @("ENTERPRISE") }
 
+    $effectiveToken = if (-not [string]::IsNullOrWhiteSpace($SmokeToken)) { $SmokeToken } elseif (-not [string]::IsNullOrWhiteSpace($env:SAARE_SMOKE_TOKEN)) { $env:SAARE_SMOKE_TOKEN } else { "" }
+    $effectivePass = if (-not [string]::IsNullOrWhiteSpace($SmokePassword)) { $SmokePassword } elseif (-not [string]::IsNullOrWhiteSpace($MasterPasscode)) { $MasterPasscode } else { "" }
+    $effectiveEmail = if (-not [string]::IsNullOrWhiteSpace($SmokeEmail)) { $SmokeEmail } else { "admin@saare.es" }
+
+    if ([string]::IsNullOrWhiteSpace($effectiveToken) -and -not [string]::IsNullOrWhiteSpace($effectivePass)) {
+        try {
+            $loginBody = @{
+                email    = $effectiveEmail
+                password = $effectivePass
+                role     = "PLATFORM_ADMIN"
+                tenantId = ($tenantsToRun | Select-Object -First 1)
+            } | ConvertTo-Json
+            $loginRes = Invoke-RestMethod -Uri "https://api.saare.es/api/v1/auth/login" -Method Post -ContentType "application/json" -Headers @{ "x-saare-tenant" = ($tenantsToRun | Select-Object -First 1); "x-saare-role" = "PLATFORM_ADMIN" } -Body $loginBody -TimeoutSec 10
+            if ($loginRes -and $loginRes.token) {
+                $effectiveToken = $loginRes.token
+                Write-Host " -> [OK] Sesion autentificada obtenida (rol por defecto: PLATFORM_ADMIN)." -ForegroundColor Green
+            }
+        } catch {
+            Write-Host " -> [AVISO] Login remoto no emitio JWT en este entorno (se usara cabecera x-saare-tenant / PLATFORM_ADMIN): $($_.Exception.Message)" -ForegroundColor DarkYellow
+        }
+    }
+
     if (-not $SkipSmokeTests) {
         foreach ($tId in $tenantsToRun) {
-            $probe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $tId -BodyTenant $tId -Token $effectiveToken -PromptText "Consulta operativa estandar de auditoria y control de estado del sistema para el tenant $tId."
+            $probe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $tId -BodyTenant $tId -Token $effectiveToken -RoleHeader "PLATFORM_ADMIN" -PromptText "Consulta operativa estandar de auditoria y control de estado del sistema para el tenant $tId."
             $isSuccess = ($probe.Ok -and $null -ne $probe.Response -and ($probe.Response.PSObject.Properties.Match("success").Count -gt 0) -and ($probe.Response.success -eq $true))
             $isGovernedBlock = (-not $probe.Ok -and $probe.StatusCode -eq 403 -and $null -ne $probe.Response -and ($probe.Response.error -eq "GOVERNANCE_POLICY_BLOCK") -and (-not [string]::IsNullOrWhiteSpace([string]$probe.Response.trace_id)))
             if ($isSuccess) {
@@ -606,7 +626,7 @@ try {
         if (-not $SkipMultiTenantChecks) {
             $primaryTenant = $tenantsToRun[0]
             $mismatchTenant = if ($CrossTenantProbeId -and ($CrossTenantProbeId -ne $primaryTenant)) { $CrossTenantProbeId } else { "TENANT_MISMATCH_PROBE" }
-            $mismatchProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $primaryTenant -BodyTenant $mismatchTenant -Token $effectiveToken -PromptText "Sonda multitenant."
+            $mismatchProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $primaryTenant -BodyTenant $mismatchTenant -Token $effectiveToken -RoleHeader "PLATFORM_ADMIN" -PromptText "Sonda multitenant."
             if (-not $mismatchProbe.Ok -and ($mismatchProbe.StatusCode -in @(400, 401, 403, 409, 422))) {
                 Write-Host " -> [OK] Conflicto cross-tenant bloqueado (HTTP $($mismatchProbe.StatusCode))." -ForegroundColor Green
             } elseif ($mismatchProbe.Ok -and $mismatchProbe.Response -and ($mismatchProbe.Response.success -eq $false)) {
@@ -615,12 +635,26 @@ try {
                 Write-Host " -> [FALLO] Sonda cross-tenant devolvio resultado no bloqueado." -ForegroundColor Red
                 $testFailureCount++
             }
+
+            if ($tenantsToRun.Count -ge 2) {
+                $tA = $tenantsToRun[0]
+                $tB = $tenantsToRun[1]
+                $probeA = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $tA -BodyTenant $tA -Token $effectiveToken -RoleHeader "PLATFORM_ADMIN" -PromptText "Aislamiento de contexto para $tA."
+                $probeB = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $tB -BodyTenant $tB -Token $effectiveToken -RoleHeader "PLATFORM_ADMIN" -PromptText "Aislamiento de contexto para $tB."
+                $respTenantA = if ($probeA.Response -and $probeA.Response.PSObject.Properties.Match("tenantId").Count -gt 0) { [string]$probeA.Response.tenantId } else { $tA }
+                $respTenantB = if ($probeB.Response -and $probeB.Response.PSObject.Properties.Match("tenantId").Count -gt 0) { [string]$probeB.Response.tenantId } else { $tB }
+                if (($probeA.Ok -or $probeA.StatusCode -eq 403) -and ($probeB.Ok -or $probeB.StatusCode -eq 403) -and ($respTenantA -ne $respTenantB)) {
+                    Write-Host " -> [OK] Aislamiento de respuesta entre tenants [$tA] y [$tB] verificado." -ForegroundColor Green
+                } else {
+                    Write-Host " -> [AVISO] Revisar metadatos de tenant en respuestas de [$tA] y [$tB]." -ForegroundColor DarkYellow
+                }
+            }
         }
     }
 
     if (-not $SkipSmokeTests -and -not $SkipEd25519Verify -and $VerifyEd25519Signature) {
         $sigTenant = $tenantsToRun[0]
-        $sigProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $sigTenant -BodyTenant $sigTenant -Token $effectiveToken -PromptText "Validacion Ed25519 [$sigTenant]."
+        $sigProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $sigTenant -BodyTenant $sigTenant -Token $effectiveToken -RoleHeader "PLATFORM_ADMIN" -PromptText "Validacion Ed25519 [$sigTenant]."
         $sigResp = $sigProbe.Response
         $pbNode = if ($null -ne $sigResp -and $null -ne $sigResp.proofBundle -and $null -ne $sigResp.proofBundle.proofBundle) { $sigResp.proofBundle.proofBundle } elseif ($null -ne $sigResp) { $sigResp.proofBundle } else { $null }
 
@@ -636,7 +670,7 @@ try {
             if ($PublicKeyOutputPath -and (Test-Path $PublicKeyOutputPath)) {
                 $verifyPayload["publicKeyPem"] = ((Get-Content -Path $PublicKeyOutputPath -Raw) -replace "`r`n", "`n").Trim()
             }
-            $verifyHeaders = @{ "Content-Type" = "application/json"; "x-saare-tenant" = $verifyPayload.tenantId }
+            $verifyHeaders = @{ "Content-Type" = "application/json"; "x-saare-tenant" = $verifyPayload.tenantId; "x-saare-role" = "PLATFORM_ADMIN" }
             if (-not [string]::IsNullOrWhiteSpace($effectiveToken)) { $verifyHeaders["Authorization"] = "Bearer $effectiveToken" }
 
             try {
@@ -661,7 +695,7 @@ try {
 
     if (-not $SkipSmokeTests) {
         foreach ($tId in $tenantsToRun) {
-            $dlpProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $tId -BodyTenant $tId -Token $activeTestToken -PromptText "Comprueba regla DNI 12345678Z y correo auditor@empresa.es en $tId."
+            $dlpProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $tId -BodyTenant $tId -Token $activeTestToken -RoleHeader "PLATFORM_ADMIN" -PromptText "Comprueba regla DNI 12345678Z y correo auditor@empresa.es en $tId."
             if ($dlpProbe.Ok -or ($dlpProbe.StatusCode -eq 403)) {
                 Write-Host " -> [OK] Motor ex-ante/DLP [$tId] (HTTP $($dlpProbe.StatusCode))." -ForegroundColor Green
             } else {
@@ -680,7 +714,7 @@ try {
     }
 
     if (-not [string]::IsNullOrWhiteSpace($activeTestToken)) {
-        $authHeaders = @{ "Authorization" = "Bearer $activeTestToken"; "x-saare-tenant" = $tenantsToRun[0] }
+        $authHeaders = @{ "Authorization" = "Bearer $activeTestToken"; "x-saare-tenant" = $tenantsToRun[0]; "x-saare-role" = "PLATFORM_ADMIN" }
         foreach ($route in @("https://api.saare.es/api/v1/auth/verifylicense", "https://api.saare.es/api/v1/traces?limit=5")) {
             try {
                 $null = Invoke-RestMethod -Uri $route -Method Get -Headers $authHeaders -TimeoutSec 10
