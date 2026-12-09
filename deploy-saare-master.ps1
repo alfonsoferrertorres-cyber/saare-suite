@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # SCRIPT MAESTRO DE PRODUCCION INTEGRAL S.A.A.R.E. Enterprise (v9.4.3)
 # ==============================================================================
 [CmdletBinding()]
@@ -394,7 +394,8 @@ try {
         try {
             $requiredExtFiles = @(
                 "manifest.json", "contentScript.js", "schema.json",
-                "src/background/background.js", "src/popup/popup.html", "src/popup/popup.js", "assets/icon.png"
+                "src/background/background.js", "src/content/universalLlmInterceptor.js",
+                "src/popup/popup.html", "src/popup/popup.js", "assets/icon.png"
             )
             $missingExt = @($requiredExtFiles | Where-Object { -not (Test-Path (Join-Path $extSrc $_)) })
             if ($missingExt.Count -gt 0) {
