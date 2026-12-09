@@ -2,7 +2,6 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "S.A.A.R.E. L7 Node Managed Configuration",
   "type": "object",
-  "additionalProperties": false,
   "properties": {
     "TenantId": {
       "type": "string",
@@ -36,7 +35,7 @@
     },
     "TrustAnchor": {
       "type": "string",
-      "title": "Ancla de Confianza / Bóveda"
+      "title": "Ancla de Confianza / BÃ³veda"
     },
     "FailClosed": {
       "type": "boolean",
@@ -46,7 +45,7 @@
     "EnableExAnteEnforcement": {
       "type": "boolean",
       "default": true,
-      "title": "Activar inspección ex-ante en RAM"
+      "title": "Activar inspecciÃ³n ex-ante en RAM"
     }
   }
 }
