@@ -28,18 +28,60 @@ import {
 import { generatePdfFromElement } from './services/pdfGeneratorService';
 import cabeceraImg from './assets/cabecera.png';
 
+const SAARE_INTERACTIVE_PROCESSES = {
+  FORENSIC: {
+    key: 'FORENSIC',
+    processName: 'Auditoría Forense',
+    _code: 'SAARE-MD-FOR',
+    _directive:
+      'Ejecuta el protocolo S.A.A.R.E. en formato de Auditoría Forense sobre los logs del sistema. Incluye identificadores CRYPTO-ID y marcas de tiempo de los nodos.'
+  },
+  CORPORATE: {
+    key: 'CORPORATE',
+    processName: 'Certificación Corporativa',
+    _code: 'SAARE-MD-CORP',
+    _directive:
+      'Genera un informe oficial de S.A.A.R.E. con formato de Certificación Corporativa. Incluye matriz de KPIs de resiliencia y el resumen ejecutivo orientado a negocio.'
+  },
+  SECURITY: {
+    key: 'SECURITY',
+    processName: 'Blindaje Activo',
+    _code: 'SAARE-MD-SECU',
+    _directive:
+      'Activa el protocolo S.A.A.R.E. en Modo Seguridad. Despliega filtros perimetrales y de mitigación en tiempo real para contrarrestar vulnerabilidades lógicas.'
+  },
+  VERDICT: {
+    key: 'VERDICT',
+    processName: 'Veredicto de Integridad',
+    _code: 'SAARE-MD-VERD',
+    _directive:
+      'Ejecuta el Veredicto de Integridad del Protocolo S.A.A.R.E. sobre el siguiente flujo de datos. Clasifica cada componente como VALIDADO o RECHAZADO y proporciona la justificación forense de cada rechazo estructural.'
+  },
+  LEGAL: {
+    key: 'LEGAL',
+    processName: 'Auditoría Jurídica',
+    _code: 'SAARE-MD-LEGAL',
+    _directive:
+      'Ejecuta la Auditoría Jurídica del Protocolo S.A.A.R.E. sobre el contexto legal/procesal provisto. Contrasta las variables frente a marcos normativos vigentes.'
+  },
+  IP: {
+    key: 'IP',
+    processName: 'Auditoría de Propiedad Intelectual',
+    _code: 'SAARE-MD-IPRES',
+    _directive:
+      'Ejecuta la Auditoría de Propiedad Intelectual (IP) del Protocolo S.A.A.R.E. sobre el activo/código [Identificador]. Compara las firmas lógicas contra bases de patentes y registros de marcas para emitir la tasa de similitud y blindaje industrial.'
+  }
+};
+
 const SAARE_SEMANTIC_COMMANDS = {
   MODULE_5_BOOTSTRAP: 'Iniciar_cumplimiento_exante_saare --route-vault=D1',
   WITNESS_TAG: '[SAARE-COMPLIANCE-L7-OK]',
-  MODE_CORPORATE: 'SAARE-MD-CORP',
-  MODE_SECURITY: 'SAARE-MD-SECU',
-  MODE_VERDICT: 'SAARE-MD-VERD',
-  MODE_LEGAL: 'SAARE-MD-LEGAL',
-  MODE_IP: 'SAARE-MD-IPRES',
-  MODE_CUSTODY: 'SAARE-MD-CUST',
-  MODE_COMPLIANCE: 'SAARE-MD-COMPLIANCE',
-  MODE_DEEPFAKE: 'SAARE-MD-DEEP',
-  MODE_FRIA: 'SAARE-MD-FRIA'
+  MODE_CORPORATE: SAARE_INTERACTIVE_PROCESSES.CORPORATE._code,
+  MODE_SECURITY: SAARE_INTERACTIVE_PROCESSES.SECURITY._code,
+  MODE_VERDICT: SAARE_INTERACTIVE_PROCESSES.VERDICT._code,
+  MODE_LEGAL: SAARE_INTERACTIVE_PROCESSES.LEGAL._code,
+  MODE_IP: SAARE_INTERACTIVE_PROCESSES.IP._code,
+  MODE_FORENSIC: SAARE_INTERACTIVE_PROCESSES.FORENSIC._code
 };
 
 const ROLE_RANKS = {
@@ -167,6 +209,32 @@ async function readFetchResult(fetchResult) {
   };
 }
 
+function extractReportTextFromResponse(data) {
+  if (!data || typeof data !== 'object') return '';
+  const directText =
+    data.report ||
+    data.analysis ||
+    data.response ||
+    data.output ||
+    data.content ||
+    data.message ||
+    data.choices?.[0]?.message?.content ||
+    data.choices?.[0]?.text ||
+    '';
+
+  if (typeof directText === 'string' && directText.trim()) {
+    return directText.trim();
+  }
+  if (Array.isArray(directText)) {
+    const joined = directText
+      .map((part) => (typeof part === 'string' ? part : part?.text || part?.content || ''))
+      .filter(Boolean)
+      .join('\n');
+    if (joined.trim()) return joined.trim();
+  }
+  return JSON.stringify(data, null, 2);
+}
+
 function SaareConsoleContent() {
   const {
     tenantId: ctxTenantId,
@@ -227,8 +295,12 @@ function SaareConsoleContent() {
   const [showAddFilterModal, setShowAddFilterModal] = useState(false);
   const [showSubsidiesHub, setShowSubsidiesHub] = useState(false);
 
+  const [activeProcessKey, setActiveProcessKey] = useState('');
+  const [processReportState, setProcessReportState] = useState(null);
+
   const [resilienceReport] = useState(null);
   const [selectedEvidenceForPdf, setSelectedEvidenceForPdf] = useState(null);
+  const [lastSealedBatch, setLastSealedBatch] = useState(null);
   const [customFilters, setCustomFilters] = useState([]);
   const [newRuleName, setNewRuleName] = useState('');
   const [newRulePattern, setNewRulePattern] = useState('');
@@ -731,6 +803,84 @@ function SaareConsoleContent() {
     [totalInspecciones, totalDeny, tasaBloqueo, avgLatencyMs, policies, customFilters.length]
   );
 
+  const handleExecuteInteractiveProcess = useCallback(
+    async (processKey, customContext = '') => {
+      const proc = SAARE_INTERACTIVE_PROCESSES[processKey];
+      if (!proc) return;
+      if (!ensureNodeLinkedOrPrompt()) return;
+
+      const cleanTenant = sanitizeTenantCode(tenantId);
+      const sampleTraces = evidences.slice(0, 8).map((ev) => ({
+        id: ev.id,
+        timestamp: ev.rawTimestamp || ev.time,
+        decision: ev.decision,
+        category: ev.cat,
+        hash: ev.merkleRoot || ev.hash || ''
+      }));
+
+      const payloadPrompt = [
+        proc._directive,
+        `Tenant: ${cleanTenant}. Trazas registradas: ${evidences.length} (Bloqueadas: ${totalDeny}).`,
+        customContext ? `Contexto adicional: ${customContext}` : '',
+        sampleTraces.length > 0 ? `Muestra de trazas: ${JSON.stringify(sampleTraces)}` : ''
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      setActiveProcessKey(processKey);
+      const t0 = performance.now();
+      try {
+        const rawRes = await saareFetch('/api/v1/chat/completions', {
+          method: 'POST',
+          overrideTenant: cleanTenant,
+          overrideUser: userEmail,
+          overrideRole: userRole,
+          body: JSON.stringify({
+            tenant_id: cleanTenant,
+            prompt: payloadPrompt,
+            messages: [{ role: 'user', content: payloadPrompt }],
+            user: userEmail,
+            mode: 'INTERACTIVE_PROCESS_REPORT',
+            process_key: proc.key,
+            process_name: proc.processName
+          })
+        });
+        const elapsedMs = `${(performance.now() - t0).toFixed(1)} ms`;
+        const { data } = await readFetchResult(rawRes);
+        const reportText = extractReportTextFromResponse(data);
+
+        setProcessReportState({
+          processName: proc.processName,
+          tenantId: cleanTenant,
+          generatedAt: new Date().toLocaleString('es-ES'),
+          latency: elapsedMs,
+          content: reportText
+        });
+        await fetchTelemetryOnce();
+        triggerGovernance(`Proceso "${proc.processName}" completado en ${elapsedMs}.`);
+        recordLog('PROCESS_EXECUTED', `${proc.processName} (${cleanTenant})`, 'OK');
+      } catch (err) {
+        triggerGovernance(
+          `Error en "${proc.processName}": ${err?.message || 'fallo de red'}`
+        );
+        recordLog('PROCESS_ERROR', `${proc.processName}: ${err?.message || 'error'}`, 'ERR');
+      } finally {
+        setActiveProcessKey('');
+      }
+    },
+    [
+      ensureNodeLinkedOrPrompt,
+      tenantId,
+      evidences,
+      totalDeny,
+      userEmail,
+      userRole,
+      fetchTelemetryOnce,
+      triggerGovernance,
+      recordLog
+    ]
+  );
+
   const handleTogglePolicy = useCallback(
     async (policyId) => {
       const target = policies.find((p) => p.id === policyId);
@@ -797,7 +947,8 @@ function SaareConsoleContent() {
   const handleSealBatch = useCallback(
     async (selectedTraces = [], batchTenant = tenantId) => {
       const cleanTenant = sanitizeTenantCode(batchTenant || tenantId);
-      const list = Array.isArray(selectedTraces) && selectedTraces.length > 0 ? selectedTraces : evidences;
+      const list =
+        Array.isArray(selectedTraces) && selectedTraces.length > 0 ? selectedTraces : evidences;
       if (!cleanTenant || list.length === 0) {
         triggerGovernance('No hay trazas disponibles para sellar.');
         return null;
@@ -809,6 +960,9 @@ function SaareConsoleContent() {
             tenantId: cleanTenant,
             traces: list
           });
+          if (sealed && typeof sealed === 'object') {
+            setLastSealedBatch(sealed);
+          }
           await fetchTelemetryOnce();
           triggerGovernance(`Lote sellado en bóveda para [${cleanTenant}].`);
           recordLog('MERKLE_BATCH_SEALED', `${list.length} trazas en ${cleanTenant}`, 'OK');
@@ -825,12 +979,22 @@ function SaareConsoleContent() {
   const handleExportManifest = useCallback(
     (selectedTraces = [], manifestTenant = tenantId) => {
       const cleanTenant = sanitizeTenantCode(manifestTenant || tenantId);
-      const list = Array.isArray(selectedTraces) && selectedTraces.length > 0 ? selectedTraces : evidences;
+      const list =
+        Array.isArray(selectedTraces) && selectedTraces.length > 0 ? selectedTraces : evidences;
       const safeTenant = getSafeTenantSlug(cleanTenant);
+      const activeBatchId = lastSealedBatch?.batchId ?? lastSealedBatch?.batch_id ?? '';
+      const activeMerkleRoot =
+        lastSealedBatch?.merkleRoot ??
+        lastSealedBatch?.merkle_root ??
+        list.find((item) => item?.merkleRoot || item?.hash)?.merkleRoot ??
+        list.find((item) => item?.merkleRoot || item?.hash)?.hash ??
+        '';
       const manifest = {
         specVersion: SAARE_CONFIG?.SPEC_VERSION || 'v12.1',
         expedienteMaster: SAARE_CONFIG?.EXPEDIENTE_MASTER || '',
         tenantId: cleanTenant,
+        batchId: activeBatchId || undefined,
+        merkleRoot: activeMerkleRoot || undefined,
         exportedAt: new Date().toISOString(),
         exportedBy: userEmail,
         traceCount: list.length,
@@ -846,7 +1010,7 @@ function SaareConsoleContent() {
       triggerGovernance(`Manifiesto exportado para [${cleanTenant}].`);
       recordLog('MANIFEST_EXPORTED', `${list.length} trazas (${cleanTenant})`, 'OK');
     },
-    [tenantId, evidences, userEmail, triggerGovernance, recordLog]
+    [tenantId, evidences, userEmail, lastSealedBatch, triggerGovernance, recordLog]
   );
 
   const handleDownloadRealZip = useCallback(
@@ -867,11 +1031,7 @@ function SaareConsoleContent() {
           throw new Error('El artefacto descargado no es un ZIP válido (cabecera PK ausente).');
         }
 
-        triggerBlobDownload(
-          buf,
-          `${baseFilename}_${safeTenant}.zip`,
-          'application/zip'
-        );
+        triggerBlobDownload(buf, `${baseFilename}_${safeTenant}.zip`, 'application/zip');
         triggerGovernance(`${label} descargado para [${safeTenant}].`);
         recordLog('ARTIFACT_ZIP_DOWNLOADED', `${baseFilename}_${safeTenant}.zip`, 'OK');
       } catch (err) {
@@ -966,9 +1126,6 @@ function SaareConsoleContent() {
     recordLog('NODE_MANIFEST_DOWNLOADED', `SAARE_Node_Manifest_${safeTenant}.json`, 'OK');
   }, [tenantId, userEmail, getCleanControlPlaneRoot, injectCurrentTenantToNode, triggerGovernance, recordLog]);
 
-
-
-
   const deployNodeActions = useMemo(
     () => [
       {
@@ -1027,6 +1184,29 @@ function SaareConsoleContent() {
       confirmManualNodeLink
     ]
   );
+
+  const officialReportData = useMemo(() => {
+    const fallbackRoot =
+      evidences.find((e) => e?.merkleRoot || e?.hash)?.merkleRoot ||
+      evidences.find((e) => e?.merkleRoot || e?.hash)?.hash ||
+      '';
+    const batchRoot =
+      lastSealedBatch?.merkleRoot ?? lastSealedBatch?.merkle_root ?? fallbackRoot;
+    const batchId = lastSealedBatch?.batchId ?? lastSealedBatch?.batch_id ?? '';
+    const tsaRecord =
+      lastSealedBatch?.timestampSeal?.tsaReference ??
+      lastSealedBatch?.timestampSeal?.sealHash ??
+      lastSealedBatch?.timestampSeal?.timestampUtc ??
+      '';
+
+    return {
+      batchId,
+      merkleRoot: batchRoot,
+      tsaRecord,
+      operatorEmail: userEmail,
+      evidences
+    };
+  }, [lastSealedBatch, evidences, userEmail]);
 
   if (!isAuthenticated) {
     return (
@@ -1326,7 +1506,6 @@ function SaareConsoleContent() {
     }
   };
 
-
   const getActionButtonStyle = (variant) => {
     switch (variant) {
       case 'primary':
@@ -1518,7 +1697,8 @@ function SaareConsoleContent() {
             setTimeout(async () => {
               await generatePdfFromElement(
                 'single-evidence-pdf-container',
-                `Recibo_Forense_${ev.id}`
+                `Recibo_Forense_${ev.id}`,
+                { tenantId }
               );
               setSelectedEvidenceForPdf(null);
             }, 300);
@@ -1530,6 +1710,63 @@ function SaareConsoleContent() {
 
       {currentRouteId === 'governance' && (
         <>
+          <div
+            style={{
+              background: '#FFFFFF',
+              border: '1px solid #D1CEC5',
+              borderRadius: '8px',
+              padding: '14px 16px',
+              marginBottom: '14px'
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                marginBottom: '10px'
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#111827' }}>
+                  PROCESOS DE ANÁLISIS Y CERTIFICACIÓN
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#4B5563' }}>
+                  Selecciona una acción para generar su informe en pantalla.
+                </div>
+              </div>
+              {activeProcessKey && (
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#0F766E' }}>
+                  Procesando {SAARE_INTERACTIVE_PROCESSES[activeProcessKey]?.processName}...
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {Object.values(SAARE_INTERACTIVE_PROCESSES).map((proc) => (
+                <button
+                  key={proc.key}
+                  type="button"
+                  disabled={Boolean(activeProcessKey)}
+                  onClick={() => handleExecuteInteractiveProcess(proc.key)}
+                  style={{
+                    padding: '8px 12px',
+                    background: activeProcessKey === proc.key ? '#0F766E' : '#111827',
+                    color: '#FFFFFF',
+                    border: 'none',
+                    borderRadius: '6px',
+                    fontSize: '0.74rem',
+                    fontWeight: 700,
+                    cursor: activeProcessKey ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {proc.processName}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <GovernanceView
             tenantId={tenantId}
             userRole={userRole}
@@ -1571,6 +1808,116 @@ function SaareConsoleContent() {
           onGenerateToken={handleOpenAuditTokenModal}
           onOpenDeployHub={openDeployHubWithTenant}
         />
+      )}
+
+      {processReportState && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(17, 24, 39, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10000,
+            padding: '20px'
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '720px',
+              width: '100%',
+              background: '#F6F6F5',
+              border: '1px solid #C5C1B6',
+              borderRadius: '10px',
+              padding: '24px'
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '10px'
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>
+                  {processReportState.processName}
+                </h3>
+                <div style={{ fontSize: '0.74rem', color: '#4B5563' }}>
+                  Tenant: <strong>{processReportState.tenantId}</strong> · Emitido:{' '}
+                  {processReportState.generatedAt} · Tiempo: {processReportState.latency}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProcessReportState(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  fontWeight: '900',
+                  cursor: 'pointer',
+                  fontSize: '1rem'
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <pre
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid #D1CEC5',
+                padding: '14px',
+                borderRadius: '6px',
+                fontSize: '0.78rem',
+                maxHeight: '400px',
+                overflow: 'auto',
+                whiteSpace: 'pre-wrap',
+                margin: '0 0 14px 0'
+              }}
+            >
+              {processReportState.content}
+            </pre>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    navigator.clipboard?.writeText(processReportState.content || '');
+                    triggerGovernance('Informe copiado al portapapeles.');
+                  } catch {}
+                }}
+                style={{
+                  padding: '9px 14px',
+                  background: '#FFFFFF',
+                  color: '#111827',
+                  border: '1px solid #B5B7B9',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                COPIAR TEXTO
+              </button>
+              <button
+                type="button"
+                onClick={() => setProcessReportState(null)}
+                style={{
+                  padding: '9px 16px',
+                  background: '#111827',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                CERRAR
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showDeployHubModal && (
@@ -1887,7 +2234,8 @@ function SaareConsoleContent() {
         <OfficialReportModal
           onClose={() => setShowReportModal(false)}
           tenantId={tenantId}
-          evidences={evidences}
+          userEmail={userEmail}
+          reportData={officialReportData}
         />
       )}
       {showSeatsModal && (
@@ -1904,6 +2252,7 @@ function SaareConsoleContent() {
           onClose={() => setShowExportModal(false)}
           tenantId={tenantId}
           evidences={evidences}
+          sealedBatch={lastSealedBatch}
         />
       )}
       {showFriaModal && (
@@ -1932,6 +2281,10 @@ function SaareConsoleContent() {
             <strong>ID Evidencia:</strong> {selectedEvidenceForPdf.id}
           </p>
           <p>
+            <strong>Timestamp:</strong>{' '}
+            {selectedEvidenceForPdf.rawTimestamp || selectedEvidenceForPdf.time}
+          </p>
+          <p>
             <strong>Tenant:</strong> {selectedEvidenceForPdf.tenant || tenantId}
           </p>
           <p>
@@ -1939,6 +2292,10 @@ function SaareConsoleContent() {
           </p>
           <p>
             <strong>Dictamen:</strong> {selectedEvidenceForPdf.verdict}
+          </p>
+          <p>
+            <strong>Hash / Merkle Root:</strong>{' '}
+            {selectedEvidenceForPdf.merkleRoot || selectedEvidenceForPdf.hash || 'No disponible'}
           </p>
           <p>
             <strong>Payload:</strong> {selectedEvidenceForPdf.prompt}
