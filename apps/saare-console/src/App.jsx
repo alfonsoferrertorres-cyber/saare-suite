@@ -214,6 +214,11 @@ function SaareConsoleContent() {
     });
   }, [tenantId, userEmail, postBridgeMessage]);
 
+  const openDeployHubWithTenant = useCallback(() => {
+    setShowDeployHubModal(true);
+    injectCurrentTenantToNode();
+  }, [injectCurrentTenantToNode]);
+
   useEffect(() => {
     if (!isAuthenticated) return;
 
@@ -256,10 +261,10 @@ function SaareConsoleContent() {
 
   const ensureNodeLinkedOrPrompt = useCallback(() => {
     if (isNodeLinked) return true;
-    setShowDeployHubModal(true);
+    openDeployHubWithTenant();
     triggerGovernance(`Bloqueado (Fail-Closed): vincula tu Nodo L7 para [${tenantId}] antes de operar.`);
     return false;
-  }, [isNodeLinked, tenantId, triggerGovernance]);
+  }, [isNodeLinked, tenantId, triggerGovernance, openDeployHubWithTenant]);
 
   const mapEvidences = useCallback(
     (remoteEvidences) => {
@@ -675,6 +680,7 @@ function SaareConsoleContent() {
       : '0.84';
 
   const handleDownloadEnterpriseGpoReg = () => {
+    injectCurrentTenantToNode();
     const safeTenant = getSafeTenantSlug(tenantId);
     const { baseUrl } = getAuthContext();
     const regContent = `Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\SAARE\\L7Enforcement]\r\n"VaultHost"="${baseUrl}"\r\n"Tenant"="${safeTenant}"\r\n"Mode"="FAIL_CLOSED"\r\n`;
@@ -687,7 +693,7 @@ function SaareConsoleContent() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    triggerGovernance('Plantilla GPO (.reg) generada.');
+    triggerGovernance(`Plantilla GPO (.reg) generada para ${safeTenant}.`);
   };
 
   const handleOpenAuditTokenModal = async () => {
@@ -784,7 +790,7 @@ function SaareConsoleContent() {
 
   return (
     <ConsoleShell
-      onLinkNode={() => setShowDeployHubModal(true)}
+      onLinkNode={openDeployHubWithTenant}
       onLogout={handleLogout}
     >
       {!isNodeLinked && (
@@ -807,7 +813,7 @@ function SaareConsoleContent() {
           <span>{nodeLinkMessage} Las operaciones L7 permanecen bloqueadas hasta vincular el nodo.</span>
           <button
             type="button"
-            onClick={() => setShowDeployHubModal(true)}
+            onClick={openDeployHubWithTenant}
             style={{
               background: '#111827',
               color: '#FFFFFF',
@@ -937,7 +943,7 @@ function SaareConsoleContent() {
           onOpenSeatsModal={() => setShowSeatsModal(true)}
           onDownloadGpo={handleDownloadEnterpriseGpoReg}
           onGenerateToken={handleOpenAuditTokenModal}
-          onOpenDeployHub={() => setShowDeployHubModal(true)}
+          onOpenDeployHub={openDeployHubWithTenant}
         />
       )}
 
@@ -980,25 +986,10 @@ function SaareConsoleContent() {
               Tenant activo: <strong>{tenantId}</strong> · Estado: <strong>{isNodeLinked ? 'VINCULADO' : 'PENDIENTE'}</strong>
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
-              <button
-                type="button"
-                onClick={injectCurrentTenantToNode}
-                style={{
-                  padding: '12px',
-                  background: '#0F766E',
-                  color: '#FFFFFF',
-                  border: 'none',
-                  borderRadius: '8px',
-                  fontWeight: '700',
-                  fontSize: '0.82rem',
-                  cursor: 'pointer'
-                }}
-              >
-                0. VINCULAR EXTENSIÓN AL TENANT ({tenantId})
-              </button>
               <a
                 href="/deploy/saare_l7_proxy_extension.zip"
                 download="saare_l7_proxy_extension.zip"
+                onClick={injectCurrentTenantToNode}
                 style={{
                   display: 'block',
                   textAlign: 'center',
@@ -1011,11 +1002,12 @@ function SaareConsoleContent() {
                   textDecoration: 'none'
                 }}
               >
-                1. DESCARGAR EXTENSIÓN NAVEGADOR L7 (.ZIP)
+                1. DESCARGAR EXTENSIÓN NAVEGADOR L7 (.ZIP) · {tenantId}
               </a>
               <a
                 href="/deploy/saare_native_sidecar.zip"
                 download="saare_native_sidecar.zip"
+                onClick={injectCurrentTenantToNode}
                 style={{
                   display: 'block',
                   textAlign: 'center',
@@ -1028,7 +1020,7 @@ function SaareConsoleContent() {
                   textDecoration: 'none'
                 }}
               >
-                2. DESCARGAR SIDECAR LOCAL PYTHON (.ZIP)
+                2. DESCARGAR SIDECAR LOCAL PYTHON (.ZIP) · {tenantId}
               </a>
               <button
                 type="button"
@@ -1044,7 +1036,7 @@ function SaareConsoleContent() {
                   cursor: 'pointer'
                 }}
               >
-                3. DESCARGAR POLÍTICA GPO WINDOWS (.REG)
+                3. DESCARGAR POLÍTICA GPO WINDOWS (.REG) · {tenantId}
               </button>
             </div>
             <div
@@ -1058,7 +1050,7 @@ function SaareConsoleContent() {
                 lineHeight: 1.45
               }}
             >
-              <strong>Flujo simple:</strong> 1) Descarga el ZIP y cárgalo en <code>chrome://extensions</code> (<em>Cargar descomprimida</em>). 2) Pulsa <strong>Vincular extensión al tenant</strong> para inyectar <code>{tenantId}</code> y desbloquear las operaciones.
+              <strong>Flujo simple:</strong> Descarga el artefacto para <code>{tenantId}</code> (si usas la extensión, descomprímela y cárguela en <code>chrome://extensions</code> con <em>Cargar descomprimida</em>); la vinculación del tenant activo se sincroniza automáticamente con cada opción.
             </div>
           </div>
         </div>
