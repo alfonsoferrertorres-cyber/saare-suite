@@ -1,5 +1,4 @@
-// saare-console/src/layouts/ConsoleShell.jsx
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { useConsole } from '../context/ConsoleContext';
 import { EXECUTION_STATUS } from '../domain/contracts';
 import defaultSaareLogo from '../assets/logo-saare.jpg';
