@@ -41,6 +41,23 @@ function Assert-LastExitCode {
     }
 }
 
+function Format-NativeOutput {
+    param($RawOutput)
+    if ($null -eq $RawOutput) { return "" }
+    $lines = @($RawOutput | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) {
+            if ($_.Exception -and -not [string]::IsNullOrWhiteSpace($_.Exception.Message)) {
+                $_.Exception.Message
+            } else {
+                $_.ToString()
+            }
+        } else {
+            [string]$_
+        }
+    })
+    return ($lines -join "`n").Trim()
+}
+
 function Refresh-ProcessPath {
     $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -64,7 +81,9 @@ function Resolve-ToolInStandardPaths {
         "$env:LOCALAPPDATA\pnpm\$CommandName.cmd",
         "$env:APPDATA\npm\$CommandName.cmd",
         "$env:LOCALAPPDATA\Programs\Python\Python312\$CommandName.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python312\Scripts\$CommandName.exe"
+        "$env:LOCALAPPDATA\Programs\Python\Python312\Scripts\$CommandName.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python311\$CommandName.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python311\Scripts\$CommandName.exe"
     ) | Where-Object { $_ -and (Test-Path $_) }
 
     foreach ($candidate in $knownCandidates) {
@@ -281,64 +300,85 @@ import assert from "node:assert/strict";
 const shamirUrl = process.env.SAARE_TEST_SHAMIR_URL;
 const batchUrl = process.env.SAARE_TEST_BATCH_URL;
 
-if (shamirUrl) {
-  const { encryptWith2of3Key, decryptWith2of3Key } = await import(shamirUrl);
-  const original = { secret: "SAARE-GF256-VERIFY", ts: 2026 };
-  const enc = await encryptWith2of3Key(original, { tenantId: "ENTERPRISE", keyId: "TEST-KEY" });
-  const shares = enc.shares ?? enc.custody?.shares;
+try {
+  if (shamirUrl) {
+    const { encryptWith2of3Key, decryptWith2of3Key } = await import(shamirUrl);
+    const original = { secret: "SAARE-GF256-VERIFY", ts: 2026 };
+    const enc = await encryptWith2of3Key(original, { tenantId: "ENTERPRISE", keyId: "TEST-KEY" });
+    const shares = enc?.custody?.shares ?? enc?.shares ?? [];
 
-  assert.ok(Array.isArray(shares) && shares.length === 3, "Deben generarse exactamente 3 shares");
-  assert.ok(enc.ivHex && enc.ciphertextHex, "Deben exponerse ivHex y ciphertextHex");
-  assert.ok(enc.custody && enc.custody.threshold === 2, "Debe exponerse objeto custody con threshold=2");
+    assert.ok(Array.isArray(shares) && shares.length === 3, "Deben generarse exactamente 3 shares");
+    assert.ok(enc.ivHex && enc.ciphertextHex, "Deben exponerse ivHex y ciphertextHex");
+    assert.ok(enc.custody && enc.custody.threshold === 2, "Debe exponerse objeto custody con threshold=2");
 
-  for (const pair of [[0, 1], [0, 2], [1, 2]]) {
-    const dec = await decryptWith2of3Key(enc, [shares[pair[0]], shares[pair[1]]]);
-    const parsed = typeof dec === "string" ? JSON.parse(dec) : dec;
-    assert.deepEqual(parsed, original, "Fallo reconstruccion con par " + pair.join(","));
+    for (const pair of [[0, 1], [0, 2], [1, 2]]) {
+      const sA = shares[pair[0]];
+      const sB = shares[pair[1]];
+      assert.ok(sA && sB && sA.shareHex && sB.shareHex, "Faltan shares validos para el par " + pair.join(","));
+      const dec = await decryptWith2of3Key(enc, [sA, sB]);
+      const parsed = typeof dec === "string" ? JSON.parse(dec) : dec;
+      assert.deepEqual(parsed, original, "Fallo reconstruccion con par " + pair.join(","));
+    }
+
+    let singleFailed = false;
+    try {
+      await decryptWith2of3Key(enc, [shares[0]]);
+    } catch {
+      singleFailed = true;
+    }
+    assert.equal(singleFailed, true, "Un solo share no debe poder descifrar");
   }
 
-  let singleFailed = false;
-  try {
-    await decryptWith2of3Key(enc, [shares[0]]);
-  } catch {
-    singleFailed = true;
+  if (batchUrl) {
+    const { sealForensicBatch, verifyEvidenceInclusion, unlockBatchManifest2of3 } = await import(batchUrl);
+    const batch = await sealForensicBatch({
+      tenantId: "ENTERPRISE",
+      evidences: [
+        { evidence_id: "EV-1", prompt: "test 1" },
+        { evidence_id: "EV-2", prompt: "test 2" }
+      ],
+      enable2of3Custody: true
+    });
+
+    assert.equal(batch.leafCount, 2);
+    assert.ok(batch.merkleRoot && batch.merkleRoot.length === 64);
+    assert.ok(batch.proofsByEvidenceId["EV-1"]);
+
+    const inc = await verifyEvidenceInclusion({
+      tenantId: "ENTERPRISE",
+      leafHash: batch.proofsByEvidenceId["EV-1"].leafHash,
+      proof: batch.proofsByEvidenceId["EV-1"].proof,
+      merkleRoot: batch.merkleRoot
+    });
+    assert.equal(inc.verified, true, "La prueba de inclusion Merkle debe verificar");
+
+    const c23 = batch.custody2of3 ?? {};
+    const batchShares =
+      c23.shares ??
+      c23.custody?.shares ??
+      c23.custodyShares ??
+      c23.keyShares ??
+      c23.fragments ??
+      [];
+
+    if (Array.isArray(batchShares) && batchShares.length >= 2) {
+      const unlocked = await unlockBatchManifest2of3(
+        c23,
+        [batchShares[0], batchShares[batchShares.length - 1]],
+        "ENTERPRISE"
+      );
+      const unlockedRoot = unlocked?.merkleRoot ?? unlocked?.manifest?.merkleRoot ?? unlocked;
+      assert.equal(unlockedRoot, batch.merkleRoot, "El manifiesto desbloqueado debe coincidir con merkleRoot");
+    } else {
+      throw new Error("Estructura de custody2of3 sin shares accesibles: " + JSON.stringify(Object.keys(c23)));
+    }
   }
-  assert.equal(singleFailed, true, "Un solo share no debe poder descifrar");
+
+  console.log("CRYPTO_SELFTEST_OK");
+} catch (err) {
+  console.error("SELFTEST_DETAIL:", err?.stack || err?.message || String(err));
+  process.exit(1);
 }
-
-if (batchUrl) {
-  const { sealForensicBatch, verifyEvidenceInclusion, unlockBatchManifest2of3 } = await import(batchUrl);
-  const batch = await sealForensicBatch({
-    tenantId: "ENTERPRISE",
-    evidences: [
-      { evidence_id: "EV-1", prompt: "test 1" },
-      { evidence_id: "EV-2", prompt: "test 2" }
-    ],
-    enable2of3Custody: true
-  });
-
-  assert.equal(batch.leafCount, 2);
-  assert.ok(batch.merkleRoot && batch.merkleRoot.length === 64);
-  assert.ok(batch.proofsByEvidenceId["EV-1"]);
-
-  const inc = await verifyEvidenceInclusion({
-    tenantId: "ENTERPRISE",
-    leafHash: batch.proofsByEvidenceId["EV-1"].leafHash,
-    proof: batch.proofsByEvidenceId["EV-1"].proof,
-    merkleRoot: batch.merkleRoot
-  });
-  assert.equal(inc.verified, true, "La prueba de inclusion Merkle debe verificar");
-
-  const batchShares = batch.custody2of3?.shares ?? batch.custody2of3?.custody?.shares ?? [];
-  const unlocked = await unlockBatchManifest2of3(
-    batch.custody2of3,
-    [batchShares[0], batchShares[2]],
-    "ENTERPRISE"
-  );
-  assert.equal(unlocked.merkleRoot, batch.merkleRoot, "El manifiesto desbloqueado debe coincidir con merkleRoot");
-}
-
-console.log("CRYPTO_SELFTEST_OK");
 "@
 
     $tempMjs = Join-Path $env:TEMP ("saare_crypto_selftest_" + [guid]::NewGuid().ToString("N") + ".mjs")
@@ -346,9 +386,11 @@ console.log("CRYPTO_SELFTEST_OK");
     try {
         $env:SAARE_TEST_SHAMIR_URL = $shamirUrl
         $env:SAARE_TEST_BATCH_URL  = $batchUrl
-        $out = & node $tempMjs 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            throw "Fallo en autotest criptografico Shamir 2-of-3 / Merkle:`n$($out -join "`n")"
+        $rawOut = & node $tempMjs 2>&1
+        $nodeExit = $LASTEXITCODE
+        $formattedOut = Format-NativeOutput -RawOutput $rawOut
+        if ($nodeExit -ne 0) {
+            throw "Fallo en autotest criptografico Shamir 2-of-3 / Merkle:`n$formattedOut"
         }
         Write-Host " -> [OK] Autotest criptografico Shamir 2-of-3 GF(256) + Merkle/eIDAS verificado." -ForegroundColor Green
     } finally {
@@ -509,10 +551,22 @@ try {
         $extStageDir = Join-Path $env:TEMP ("saare_l7_ext_" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $extStageDir | Out-Null
         try {
+            $contentScriptRel = if (Test-Path (Join-Path $extSrc "src/content/contentScript.js")) {
+                "src/content/contentScript.js"
+            } else {
+                "contentScript.js"
+            }
+
             $requiredExtFiles = @(
-                "manifest.json", "contentScript.js", "schema.json",
-                "src/background/background.js", "src/content/universalLlmInterceptor.js",
-                "src/popup/popup.html", "src/popup/popup.js", "assets/icon.png"
+                "manifest.json",
+                "schema.json",
+                "src/background/background.js",
+                "src/content/alarmOverlay.js",
+                $contentScriptRel,
+                "src/content/universalLlmInterceptor.js",
+                "src/popup/popup.html",
+                "src/popup/popup.js",
+                "assets/icon.png"
             )
             $missingExt = @($requiredExtFiles | Where-Object { -not (Test-Path (Join-Path $extSrc $_)) })
             if ($missingExt.Count -gt 0) {
@@ -1205,6 +1259,9 @@ try {
 } catch {
     $scriptFailed = $true
     Write-Host "`n[ERROR CRITICO] $($_.Exception.Message)" -ForegroundColor Red
+    if ($_.ScriptStackTrace) {
+        Write-Host $_.ScriptStackTrace -ForegroundColor DarkRed
+    }
 } finally {
     if (Test-Path Env:\SAARE_TEST_TOKEN) {
         Remove-Item Env:\SAARE_TEST_TOKEN -ErrorAction SilentlyContinue

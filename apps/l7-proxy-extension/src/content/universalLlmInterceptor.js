@@ -1,10 +1,10 @@
 (() => {
-  if (window.__SAARE_L7_AGNOSTIC_INTERCEPTOR_INSTALLED__) {
+  if (window.__SAARE_UNIVERSAL_LLM_INTERCEPTOR_INSTALLED__) {
     return;
   }
-  window.__SAARE_L7_AGNOSTIC_INTERCEPTOR_INSTALLED__ = true;
+  window.__SAARE_UNIVERSAL_LLM_INTERCEPTOR_INSTALLED__ = true;
 
-  const EXT_SOURCE = 'SAARE_L7_AGNOSTIC_INTERCEPTOR';
+  const EXT_SOURCE = 'SAARE_L7_UNIVERSAL_LLM_INTERCEPTOR';
   const inspectedSignatures = new Map();
   const bypassedBodiesSet = new Set();
   const replayingElements = new WeakSet();
@@ -41,6 +41,16 @@
     if (inspectedSignatures.size > 200) {
       const oldestKey = inspectedSignatures.keys().next().value;
       inspectedSignatures.delete(oldestKey);
+    }
+  };
+
+  const triggerAlarmUi = (verdict, originalPrompt) => {
+    if (typeof window.SAARE_L7_ALARM?.show === 'function') {
+      try {
+        window.SAARE_L7_ALARM.show(verdict, { originalPrompt });
+      } catch {
+        // No romper el flujo si falla el overlay
+      }
     }
   };
 
@@ -107,7 +117,7 @@
       return target;
     }
     const container = target.closest?.(
-      'form, [role="form"], main, [data-testid*="composer" i], [class*="composer" i], [class*="input" i]'
+      'form, [role="form"], main, [data-testid*="composer" i], [data-testid*="prompt" i], [class*="composer" i], [class*="prompt" i], [class*="input" i]'
     );
     if (container) {
       const candidates = container.querySelectorAll(
@@ -151,9 +161,17 @@
           },
           (response) => {
             if (chrome.runtime?.lastError || !response || !response.success) {
+              const failClosed = response?.failClosed !== false;
               resolve({
-                decision: response?.failClosed !== false ? 'DENY' : 'ALLOW',
+                decision: failClosed ? 'DENY' : 'ALLOW',
+                verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
                 sanitizedPrompt: text,
+                alarm: {
+                  triggered: failClosed,
+                  severity: failClosed ? 'HIGH' : 'INFO',
+                  iso42001_controls: failClosed ? ['A.6.2', 'A.9.4'] : [],
+                  rulesTriggered: failClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
+                },
                 error: chrome.runtime?.lastError?.message || response?.error
               });
               return;
@@ -162,7 +180,17 @@
           }
         );
       } catch {
-        resolve({ decision: 'DENY', sanitizedPrompt: text });
+        resolve({
+          decision: 'DENY',
+          verdict: 'FAIL_CLOSED_BLOCKED',
+          sanitizedPrompt: text,
+          alarm: {
+            triggered: true,
+            severity: 'HIGH',
+            iso42001_controls: ['A.6.2', 'A.9.4'],
+            rulesTriggered: ['AIMS_FAIL_CLOSED_TRIGGERED']
+          }
+        });
       }
     });
 
@@ -185,8 +213,16 @@
         ? verdict.sanitizedPrompt
         : rawPrompt;
 
+    if (
+      Boolean(verdict?.alarm?.triggered) ||
+      decision === 'DENY' ||
+      decision === 'BLOCK' ||
+      sanitized !== rawPrompt
+    ) {
+      triggerAlarmUi(verdict, rawPrompt);
+    }
+
     if (decision === 'DENY' || decision === 'BLOCK' || decision === 'CANCEL') {
-      console.warn('[S.A.A.R.E. L7] Envío bloqueado ex-ante:', verdict?.verdict || decision);
       return;
     }
 
@@ -198,7 +234,7 @@
     markInspected(sanitized);
     setTimeout(() => replayingElements.delete(editor), 400);
 
-    if (userAction === 'AGNOSTIC_KEY_ENTER') {
+    if (userAction === 'LLM_KEY_ENTER') {
       editor.dispatchEvent(
         new KeyboardEvent('keydown', {
           key: 'Enter',
@@ -209,7 +245,7 @@
           cancelable: true
         })
       );
-    } else if (userAction === 'AGNOSTIC_FORM_SUBMIT') {
+    } else if (userAction === 'LLM_FORM_SUBMIT') {
       const form = editor.closest?.('form');
       if (form) {
         if (typeof form.requestSubmit === 'function') {
@@ -218,7 +254,7 @@
           form.submit();
         }
       }
-    } else if (userAction === 'AGNOSTIC_SEND_CLICK') {
+    } else if (userAction === 'LLM_SEND_CLICK') {
       const sendBtn = event.target?.closest?.(
         'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]'
       );
@@ -234,7 +270,7 @@
       if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
         return;
       }
-      void handleUiSendInterception(event, 'AGNOSTIC_KEY_ENTER');
+      void handleUiSendInterception(event, 'LLM_KEY_ENTER');
     },
     true
   );
@@ -242,7 +278,7 @@
   window.addEventListener(
     'submit',
     (event) => {
-      void handleUiSendInterception(event, 'AGNOSTIC_FORM_SUBMIT');
+      void handleUiSendInterception(event, 'LLM_FORM_SUBMIT');
     },
     true
   );
@@ -254,13 +290,13 @@
         'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]'
       );
       if (!sendBtn) return;
-      void handleUiSendInterception(event, 'AGNOSTIC_SEND_CLICK');
+      void handleUiSendInterception(event, 'LLM_SEND_CLICK');
     },
     true
   );
 
   const extractAndReplacePromptInJson = (obj, replacerFn, depth = 0) => {
-    if (!obj || typeof obj !== 'object' || depth > 5) return { changed: false, original: '' };
+    if (!obj || typeof obj !== 'object' || depth > 6) return { changed: false, original: '' };
     const directKeys = ['prompt', 'input', 'query', 'text', 'message', 'content'];
     for (const key of directKeys) {
       if (typeof obj[key] === 'string' && obj[key].trim().length >= 2) {
@@ -310,8 +346,17 @@
 
           if (foundPrompt && !wasRecentlyInspected(foundPrompt, 600)) {
             markInspected(foundPrompt);
-            const verdict = await inspectExAnte(foundPrompt, 'AGNOSTIC_FETCH_JSON');
+            const verdict = await inspectExAnte(foundPrompt, 'LLM_FETCH_JSON');
             const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
+            if (
+              Boolean(verdict?.alarm?.triggered) ||
+              decision === 'DENY' ||
+              decision === 'BLOCK' ||
+              (typeof verdict?.sanitizedPrompt === 'string' &&
+                verdict.sanitizedPrompt !== foundPrompt)
+            ) {
+              triggerAlarmUi(verdict, foundPrompt);
+            }
             if (decision === 'DENY' || decision === 'BLOCK') {
               return new Response(
                 JSON.stringify({ error: 'Blocked by S.A.A.R.E. L7 ex-ante policy', verdict }),
@@ -332,30 +377,9 @@
           }
         }
       } catch {
-        // Cuerpos no JSON o errores de parseo pasan al flujo nativo
+        // Cuerpos no JSON pasan al flujo nativo
       }
       return nativeFetch(...args);
     };
   }
-
-  const nativeXhrSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.send = function patchedSend(body) {
-    try {
-      if (typeof body === 'string' && body.length > 0 && body.length < 262144) {
-        const parsed = JSON.parse(body);
-        let foundPrompt = '';
-        extractAndReplacePromptInJson(parsed, (p) => {
-          foundPrompt = p;
-          return p;
-        });
-        if (foundPrompt && !wasRecentlyInspected(foundPrompt, 600)) {
-          markInspected(foundPrompt);
-          void inspectExAnte(foundPrompt, 'AGNOSTIC_XHR_JSON');
-        }
-      }
-    } catch {
-      // Ignorar cuerpos no JSON
-    }
-    return nativeXhrSend.apply(this, arguments);
-  };
 })();

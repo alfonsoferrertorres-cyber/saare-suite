@@ -58,7 +58,7 @@ export function bytesToHex(bytes) {
 }
 
 export function hexToBytes(hex = "") {
-  const clean = String(hex || "").trim().toLowerCase();
+  const clean = String(hex ?? "").trim().toLowerCase();
   if (!clean || !/^[0-9a-f]+$/.test(clean) || clean.length % 2 !== 0) {
     throw new Error("Cadena hexadecimal inválida");
   }
@@ -159,7 +159,6 @@ export function reconstructSecret2of3(providedShares = []) {
       seenIndices.add(share.x);
       uniqueByIndex.push(share);
     }
-    if (uniqueByIndex.length === 2) break;
   }
 
   if (uniqueByIndex.length < 2) {
@@ -167,25 +166,34 @@ export function reconstructSecret2of3(providedShares = []) {
   }
 
   const [s0, s1] = uniqueByIndex;
+  const len = s0.bytes.length;
 
-  if (s0.bytes.length !== s1.bytes.length) {
-    throw new Error("Los fragmentos tienen longitudes distintas");
+  if (len === 0 || s1.bytes.length !== len) {
+    for (const item of parsedAll) {
+      item.bytes.fill(0);
+    }
+    throw new Error("Los fragmentos tienen longitudes inválidas o distintas");
   }
 
-  const len = s0.bytes.length;
   const reconstructed = new Uint8Array(len);
 
-  const denom0 = s0.x ^ s1.x;
-  const denom1 = s1.x ^ s0.x;
+  try {
+    const denom0 = s0.x ^ s1.x;
+    const denom1 = s1.x ^ s0.x;
 
-  const lagrange0 = gfMul(s1.x, gfInv(denom0));
-  const lagrange1 = gfMul(s0.x, gfInv(denom1));
+    const lagrange0 = gfMul(s1.x, gfInv(denom0));
+    const lagrange1 = gfMul(s0.x, gfInv(denom1));
 
-  for (let i = 0; i < len; i++) {
-    reconstructed[i] = gfMul(s0.bytes[i], lagrange0) ^ gfMul(s1.bytes[i], lagrange1);
+    for (let i = 0; i < len; i++) {
+      reconstructed[i] = gfMul(s0.bytes[i], lagrange0) ^ gfMul(s1.bytes[i], lagrange1);
+    }
+
+    return reconstructed;
+  } finally {
+    for (const item of parsedAll) {
+      item.bytes.fill(0);
+    }
   }
-
-  return reconstructed;
 }
 
 /**

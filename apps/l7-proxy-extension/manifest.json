@@ -54,7 +54,10 @@
         "http://127.0.0.1:5173/*",
         "http://localhost:3000/*"
       ],
-      "js": ["src/content/contentScript.js"],
+      "js": [
+        "src/content/alarmOverlay.js",
+        "src/content/contentScript.js"
+      ],
       "run_at": "document_idle"
     },
     {
@@ -66,7 +69,10 @@
         "https://copilot.microsoft.com/*",
         "https://poe.com/*"
       ],
-      "js": ["src/content/universalLlmInterceptor.js"],
+      "js": [
+        "src/content/alarmOverlay.js",
+        "src/content/universalLlmInterceptor.js"
+      ],
       "run_at": "document_idle"
     }
   ]

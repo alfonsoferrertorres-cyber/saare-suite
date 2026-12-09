@@ -44,6 +44,16 @@
     }
   };
 
+  const triggerAlarmUi = (verdict, originalPrompt = '') => {
+    if (typeof window.SAARE_L7_ALARM?.show === 'function') {
+      try {
+        window.SAARE_L7_ALARM.show(verdict, { originalPrompt });
+      } catch {
+        // Ignorar errores visuales sin interrumpir el flujo
+      }
+    }
+  };
+
   const readElementValue = (el) => {
     if (!el) return '';
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
@@ -151,9 +161,17 @@
           },
           (response) => {
             if (chrome.runtime?.lastError || !response || !response.success) {
+              const failClosed = response?.failClosed !== false;
               resolve({
-                decision: response?.failClosed !== false ? 'DENY' : 'ALLOW',
+                decision: failClosed ? 'DENY' : 'ALLOW',
+                verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
                 sanitizedPrompt: text,
+                alarm: {
+                  triggered: failClosed,
+                  severity: failClosed ? 'HIGH' : 'INFO',
+                  iso42001_controls: failClosed ? ['A.6.2', 'A.9.4'] : [],
+                  rulesTriggered: failClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
+                },
                 error: chrome.runtime?.lastError?.message || response?.error
               });
               return;
@@ -162,7 +180,17 @@
           }
         );
       } catch {
-        resolve({ decision: 'DENY', sanitizedPrompt: text });
+        resolve({
+          decision: 'DENY',
+          verdict: 'FAIL_CLOSED_BLOCKED',
+          sanitizedPrompt: text,
+          alarm: {
+            triggered: true,
+            severity: 'HIGH',
+            iso42001_controls: ['A.6.2', 'A.9.4'],
+            rulesTriggered: ['AIMS_FAIL_CLOSED_TRIGGERED']
+          }
+        });
       }
     });
 
@@ -184,6 +212,15 @@
       typeof verdict?.sanitizedPrompt === 'string' && verdict.sanitizedPrompt.trim()
         ? verdict.sanitizedPrompt
         : rawPrompt;
+
+    if (
+      Boolean(verdict?.alarm?.triggered) ||
+      decision === 'DENY' ||
+      decision === 'BLOCK' ||
+      sanitized !== rawPrompt
+    ) {
+      triggerAlarmUi(verdict, rawPrompt);
+    }
 
     if (decision === 'DENY' || decision === 'BLOCK' || decision === 'CANCEL') {
       console.warn('[S.A.A.R.E. L7] Envío bloqueado ex-ante:', verdict?.verdict || decision);
@@ -312,6 +349,15 @@
             markInspected(foundPrompt);
             const verdict = await inspectExAnte(foundPrompt, 'AGNOSTIC_FETCH_JSON');
             const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
+            if (
+              Boolean(verdict?.alarm?.triggered) ||
+              decision === 'DENY' ||
+              decision === 'BLOCK' ||
+              (typeof verdict?.sanitizedPrompt === 'string' &&
+                verdict.sanitizedPrompt !== foundPrompt)
+            ) {
+              triggerAlarmUi(verdict, foundPrompt);
+            }
             if (decision === 'DENY' || decision === 'BLOCK') {
               return new Response(
                 JSON.stringify({ error: 'Blocked by S.A.A.R.E. L7 ex-ante policy', verdict }),
@@ -350,7 +396,16 @@
         });
         if (foundPrompt && !wasRecentlyInspected(foundPrompt, 600)) {
           markInspected(foundPrompt);
-          void inspectExAnte(foundPrompt, 'AGNOSTIC_XHR_JSON');
+          void inspectExAnte(foundPrompt, 'AGNOSTIC_XHR_JSON').then((verdict) => {
+            const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
+            if (
+              Boolean(verdict?.alarm?.triggered) ||
+              decision === 'DENY' ||
+              decision === 'BLOCK'
+            ) {
+              triggerAlarmUi(verdict, foundPrompt);
+            }
+          });
         }
       }
     } catch {

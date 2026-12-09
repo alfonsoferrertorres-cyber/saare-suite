@@ -31,9 +31,14 @@ const EXTRA_KEYS = [
 ];
 
 let onUnauthorizedCallback = null;
+let onAlarmCallback = null;
 
 export function setUnauthorizedHandler(handler) {
   onUnauthorizedCallback = typeof handler === 'function' ? handler : null;
+}
+
+export function setAlarmHandler(handler) {
+  onAlarmCallback = typeof handler === 'function' ? handler : null;
 }
 
 function notifyUnauthorized(endpoint = '') {
@@ -44,6 +49,71 @@ function notifyUnauthorized(endpoint = '') {
       // Ignorar errores en callback externo
     }
   }
+}
+
+function notifyAlarm(verdict = {}, tenantId = '') {
+  if (typeof onAlarmCallback !== 'function' || !verdict || typeof verdict !== 'object') return;
+  const decision = String(verdict.decision || '').toUpperCase();
+  const hasAlarm = Boolean(verdict.alarm?.triggered) || decision === 'DENY' || decision === 'BLOCK';
+  if (!hasAlarm) return;
+
+  try {
+    onAlarmCallback({
+      tenantId: tenantId || verdict.tenant_id || verdict.tenant || '',
+      decision,
+      verdict: verdict.verdict || decision,
+      alarm: {
+        triggered: true,
+        severity: verdict.alarm?.severity || (decision === 'DENY' ? 'HIGH' : 'MEDIUM'),
+        iso42001_controls: Array.isArray(verdict.alarm?.iso42001_controls)
+          ? verdict.alarm.iso42001_controls
+          : [],
+        rulesTriggered: Array.isArray(verdict.alarm?.rulesTriggered)
+          ? verdict.alarm.rulesTriggered
+          : [],
+        findings: Array.isArray(verdict.alarm?.findings) ? verdict.alarm.findings : []
+      },
+      timestamp: new Date().toISOString()
+    });
+  } catch {
+    // Ignorar errores en callback de alarma
+  }
+}
+
+function enrichVerdictWithAlarm(rawVerdict, tenantId = '') {
+  const base = rawVerdict && typeof rawVerdict === 'object' ? { ...rawVerdict } : {};
+  const decision = String(base.decision || '').toUpperCase();
+  const rules = Array.isArray(base.alarm?.rulesTriggered)
+    ? base.alarm.rulesTriggered
+    : Array.isArray(base.detox?.rulesTriggered)
+      ? base.detox.rulesTriggered
+      : [];
+  const findings = Array.isArray(base.alarm?.findings)
+    ? base.alarm.findings
+    : Array.isArray(base.detox?.findings)
+      ? base.detox.findings
+      : [];
+  const controls = Array.isArray(base.alarm?.iso42001_controls)
+    ? base.alarm.iso42001_controls
+    : findings
+        .map((f) => f?.iso42001_control)
+        .filter((c) => typeof c === 'string' && c.trim().length > 0);
+
+  const isDenied = decision === 'DENY' || decision === 'BLOCK';
+  const triggered =
+    base.alarm?.triggered !== undefined ? Boolean(base.alarm.triggered) : isDenied || rules.length > 0;
+
+  base.alarm = {
+    ...(base.alarm || {}),
+    triggered,
+    tenant: tenantId || base.alarm?.tenant || base.tenant_id || '',
+    severity: base.alarm?.severity || (isDenied ? 'HIGH' : triggered ? 'MEDIUM' : 'INFO'),
+    iso42001_controls: controls,
+    rulesTriggered: rules,
+    findings
+  };
+
+  return base;
 }
 
 export function sanitizeTenantCode(rawTenant = '') {
@@ -289,6 +359,7 @@ export async function saareFetch(endpoint, options = {}) {
 
 export const apiService = {
   setUnauthorizedHandler,
+  setAlarmHandler,
 
   getToken() {
     if (isExplicitlyLoggedOut()) return '';
@@ -806,7 +877,25 @@ export const apiService = {
             );
             return explicitTenant === activeTenant;
           })
-          .map((item) => normalizeTraceRecord(item, activeTenant));
+          .map((item) => {
+            const normalized = normalizeTraceRecord(item, activeTenant);
+            return {
+              ...item,
+              ...normalized,
+              timestamp:
+                normalized?.timestamp ||
+                item?.timestamp ||
+                item?.createdAt ||
+                item?.ts ||
+                '',
+              hash:
+                normalized?.hash ||
+                item?.hash ||
+                item?.canonical_jcs_sha256 ||
+                item?.merkleRoot ||
+                ''
+            };
+          });
       }
     } catch (e) {
       console.warn('[SAARE API] Error al recuperar trazas de telemetría:', e);
@@ -886,15 +975,20 @@ export const apiService = {
       : '';
 
     if (!resolvedTenant) {
-      return normalizeVerdictResponse(
-        {
-          decision: 'DENY',
-          verdict: 'TENANT_REQUIRED',
-          error: 'TENANT_REQUIRED',
-          message: 'Se requiere un identificador de tenant válido para interceptar prompts.'
-        },
-        { simulation: isSimulation, tenantId: '' }
+      const result = enrichVerdictWithAlarm(
+        normalizeVerdictResponse(
+          {
+            decision: 'DENY',
+            verdict: 'TENANT_REQUIRED',
+            error: 'TENANT_REQUIRED',
+            message: 'Se requiere un identificador de tenant válido para interceptar prompts.'
+          },
+          { simulation: isSimulation, tenantId: '' }
+        ),
+        ''
       );
+      notifyAlarm(result, '');
+      return result;
     }
 
     const cleanBody = {
@@ -947,40 +1041,50 @@ export const apiService = {
         const isDeny =
           localData?.verdict === 'DENY' || localRes.status === 403 || !localRes.ok;
 
-        return normalizeVerdictResponse(
-          {
-            ...localData,
-            success: !isDeny,
-            route: 'LOCAL_SIDECAR_RAM',
-            tenant: resolvedTenant,
-            evidence_id: localData?.evidence_hash
-              ? `EV-${String(localData.evidence_hash).slice(0, 10).toUpperCase()}`
-              : '',
-            decision: isDeny ? 'DENY' : 'ALLOW',
-            enforcement: {
-              verdict: isDeny ? 'DENY' : 'ALLOW',
-              sanitizedInRam: true,
-              piiDetected: Boolean(localData?.threat_detected),
-              ms3vIntegrityHash: localData?.evidence_hash || '',
-              latencyMs: localData?.latency_ms ?? 0
+        const result = enrichVerdictWithAlarm(
+          normalizeVerdictResponse(
+            {
+              ...localData,
+              success: !isDeny,
+              route: 'LOCAL_SIDECAR_RAM',
+              tenant: resolvedTenant,
+              evidence_id: localData?.evidence_hash
+                ? `EV-${String(localData.evidence_hash).slice(0, 10).toUpperCase()}`
+                : '',
+              decision: isDeny ? 'DENY' : 'ALLOW',
+              enforcement: {
+                verdict: isDeny ? 'DENY' : 'ALLOW',
+                sanitizedInRam: true,
+                piiDetected: Boolean(localData?.threat_detected),
+                ms3vIntegrityHash: localData?.evidence_hash || '',
+                latencyMs: localData?.latency_ms ?? 0
+              },
+              inference: {
+                provider: 'LOCAL_SIDECAR',
+                responseContent: isDeny ? '' : localData?.clean_prompt || ''
+              }
             },
-            inference: {
-              provider: 'LOCAL_SIDECAR',
-              responseContent: isDeny ? '' : localData?.clean_prompt || ''
-            }
-          },
-          { simulation: isSimulation, tenantId: resolvedTenant }
+            { simulation: isSimulation, tenantId: resolvedTenant }
+          ),
+          resolvedTenant
         );
+        notifyAlarm(result, resolvedTenant);
+        return result;
       } catch (e) {
-        return normalizeVerdictResponse(
-          {
-            decision: 'DENY',
-            verdict: 'LOCAL_SIDECAR_UNREACHABLE',
-            error: e?.message || 'Error conectando con el agente local.',
-            message: e?.message || 'Error conectando con el agente local.'
-          },
-          { simulation: isSimulation, tenantId: resolvedTenant }
+        const result = enrichVerdictWithAlarm(
+          normalizeVerdictResponse(
+            {
+              decision: 'DENY',
+              verdict: 'LOCAL_SIDECAR_UNREACHABLE',
+              error: e?.message || 'Error conectando con el agente local.',
+              message: e?.message || 'Error conectando con el agente local.'
+            },
+            { simulation: isSimulation, tenantId: resolvedTenant }
+          ),
+          resolvedTenant
         );
+        notifyAlarm(result, resolvedTenant);
+        return result;
       }
     }
 
@@ -1002,10 +1106,15 @@ export const apiService = {
 
       const data = await safeParseJson(res);
       if (res && res.ok) {
-        return normalizeVerdictResponse(data, {
-          simulation: isSimulation,
-          tenantId: resolvedTenant
-        });
+        const result = enrichVerdictWithAlarm(
+          normalizeVerdictResponse(data, {
+            simulation: isSimulation,
+            tenantId: resolvedTenant
+          }),
+          resolvedTenant
+        );
+        notifyAlarm(result, resolvedTenant);
+        return result;
       }
 
       const isAuthError = res?.status === 401;
@@ -1016,27 +1125,37 @@ export const apiService = {
           ? 'HTTP 401: Sesión no autorizada o token inválido.'
           : `HTTP ${res?.status}: Acceso bloqueado.`);
 
-      return normalizeVerdictResponse(
-        {
-          ...data,
-          decision: 'DENY',
-          verdict: isAuthError ? 'UNAUTHORIZED_401' : 'FAIL_CLOSED_BLOCKED',
-          httpStatus: res?.status || 0,
-          error: errMsg,
-          message: errMsg
-        },
-        { simulation: isSimulation, tenantId: resolvedTenant }
+      const result = enrichVerdictWithAlarm(
+        normalizeVerdictResponse(
+          {
+            ...data,
+            decision: 'DENY',
+            verdict: isAuthError ? 'UNAUTHORIZED_401' : 'FAIL_CLOSED_BLOCKED',
+            httpStatus: res?.status || 0,
+            error: errMsg,
+            message: errMsg
+          },
+          { simulation: isSimulation, tenantId: resolvedTenant }
+        ),
+        resolvedTenant
       );
+      notifyAlarm(result, resolvedTenant);
+      return result;
     } catch (e) {
-      return normalizeVerdictResponse(
-        {
-          decision: 'DENY',
-          verdict: 'FAIL_CLOSED',
-          error: e?.message || 'Error en intercepción de prompt.',
-          message: e?.message || 'Error en intercepción de prompt.'
-        },
-        { simulation: isSimulation, tenantId: resolvedTenant }
+      const result = enrichVerdictWithAlarm(
+        normalizeVerdictResponse(
+          {
+            decision: 'DENY',
+            verdict: 'FAIL_CLOSED',
+            error: e?.message || 'Error en intercepción de prompt.',
+            message: e?.message || 'Error en intercepción de prompt.'
+          },
+          { simulation: isSimulation, tenantId: resolvedTenant }
+        ),
+        resolvedTenant
       );
+      notifyAlarm(result, resolvedTenant);
+      return result;
     }
   },
 

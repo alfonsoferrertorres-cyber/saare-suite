@@ -31,37 +31,59 @@ document.addEventListener('DOMContentLoaded', () => {
     return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   };
 
+  const formatAlarmSummary = (detox) => {
+    const alarm = detox?.alarm;
+    if (!alarm || !alarm.triggered) return '';
+    const controls =
+      Array.isArray(alarm.iso42001_controls) && alarm.iso42001_controls.length
+        ? alarm.iso42001_controls.join(', ')
+        : '';
+    const rules =
+      Array.isArray(alarm.rulesTriggered) && alarm.rulesTriggered.length
+        ? alarm.rulesTriggered.join(', ')
+        : '';
+    const detail = [controls, rules].filter(Boolean).join(' · ');
+    return detail
+      ? ` [ALARMA ${alarm.severity || 'HIGH'}: ${detail}]`
+      : ` [ALARMA ${alarm.severity || 'HIGH'}]`;
+  };
+
   const refreshTenantTelemetry = (activeTenant) => {
     const cleanTenant = sanitizeTenant(activeTenant);
-    chrome.storage.local.get(['saareTenantLastDetoxMap', 'lastDetoxStatus', 'saareEvidenceTraces'], (res) => {
-      const map =
-        res?.saareTenantLastDetoxMap && typeof res.saareTenantLastDetoxMap === 'object'
-          ? res.saareTenantLastDetoxMap
-          : null;
-      const detox = (cleanTenant && map && map[cleanTenant]) || res?.lastDetoxStatus || null;
-      const traces = Array.isArray(res?.saareEvidenceTraces) ? res.saareEvidenceTraces : [];
+    chrome.storage.local.get(
+      ['saareTenantLastDetoxMap', 'lastDetoxStatus', 'saareEvidenceTraces'],
+      (res) => {
+        const map =
+          res?.saareTenantLastDetoxMap && typeof res.saareTenantLastDetoxMap === 'object'
+            ? res.saareTenantLastDetoxMap
+            : null;
+        const detox = (cleanTenant && map && map[cleanTenant]) || res?.lastDetoxStatus || null;
+        const traces = Array.isArray(res?.saareEvidenceTraces) ? res.saareEvidenceTraces : [];
 
-      const tenantTraces = cleanTenant
-        ? traces.filter((t) => {
-            const itemTenant = sanitizeTenant(t?.tenant_id || t?.tenant || '');
-            return !itemTenant || itemTenant === cleanTenant;
-          })
-        : traces;
+        const tenantTraces = cleanTenant
+          ? traces.filter((t) => {
+              const itemTenant = sanitizeTenant(t?.tenant_id || t?.tenant || '');
+              return !itemTenant || itemTenant === cleanTenant;
+            })
+          : traces;
 
-      telemetryCountEl.textContent = String(tenantTraces.length);
-      telemetryHostEl.textContent = detox?.targetHost || 'ninguno';
+        telemetryCountEl.textContent = String(tenantTraces.length);
+        telemetryHostEl.textContent = detox?.targetHost || 'ninguno';
 
-      if (detox?.verdict) {
-        telemetryStateEl.textContent = `${detox.verdict}${cleanTenant ? ` (${cleanTenant})` : ''}`;
-        telemetryStateEl.style.color = detox.decision === 'DENY' ? '#F87171' : '#34D399';
-      } else if (cleanTenant) {
-        telemetryStateEl.textContent = `READY (${cleanTenant})`;
-        telemetryStateEl.style.color = '#34D399';
-      } else {
-        telemetryStateEl.textContent = 'CLEAN';
-        telemetryStateEl.style.color = '#10B981';
+        if (detox?.verdict) {
+          const alarmText = formatAlarmSummary(detox);
+          telemetryStateEl.textContent = `${detox.verdict}${cleanTenant ? ` (${cleanTenant})` : ''}${alarmText}`;
+          telemetryStateEl.style.color =
+            detox.decision === 'DENY' || detox?.alarm?.triggered ? '#F87171' : '#34D399';
+        } else if (cleanTenant) {
+          telemetryStateEl.textContent = `READY (${cleanTenant})`;
+          telemetryStateEl.style.color = '#34D399';
+        } else {
+          telemetryStateEl.textContent = 'CLEAN';
+          telemetryStateEl.style.color = '#10B981';
+        }
       }
-    });
+    );
   };
 
   const populateFields = (cfg) => {

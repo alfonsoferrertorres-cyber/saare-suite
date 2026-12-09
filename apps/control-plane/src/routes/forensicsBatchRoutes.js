@@ -132,7 +132,7 @@ export async function sealForensicBatch(
 
   let custody2of3 = null;
   if (enable2of3Custody) {
-    const encrypted = await encryptWith2of3Key(JSON.parse(canonicalManifest), {
+    const encrypted = await encryptWith2of3Key(canonicalManifest, {
       tenantId: cleanTenant,
       keyId: `KEY-${batchId}`
     });
@@ -218,7 +218,7 @@ export async function unlockBatchManifest2of3(custody2of3, providedShares = [], 
       ivHex: custody2of3.ivHex,
       ciphertextHex: custody2of3.ciphertextHex
     },
-    { shares: providedShares }
+    providedShares
   );
 
   const parsed = JSON.parse(plainJson);
