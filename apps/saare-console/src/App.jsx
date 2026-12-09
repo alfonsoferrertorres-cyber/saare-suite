@@ -18,6 +18,11 @@ import {
   sanitizeTenantCode,
   isValidTenantCode
 } from './services/apiService';
+import {
+  validateMasterFreeCode,
+  buildFreeTenantSession,
+  normalizeFreeTenantId
+} from './utils/masterAccess';
 import { generatePdfFromElement } from './services/pdfGeneratorService';
 import cabeceraImg from './assets/cabecera.png';
 
@@ -90,6 +95,9 @@ function SaareConsoleContent() {
   const [userEmail, setUserEmail] = useState(ctxUserEmail || initialSession?.email || '');
   const [userRole, setUserRole] = useState(ctxRole || initialSession?.role || 'PLATFORM_ADMIN');
   const [tenantId, setTenantId] = useState(initialTenant);
+  const [masterCodeInput, setMasterCodeInput] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   const [governanceStatus, setGovernanceStatus] = useState('');
   const [selectedJson, setSelectedJson] = useState(null);
@@ -97,6 +105,7 @@ function SaareConsoleContent() {
   const [startDateFilter, setStartDateFilter] = useState('');
   const [endDateFilter, setEndDateFilter] = useState('');
 
+  const [showDeployHubModal, setShowDeployHubModal] = useState(false);
   const [auditTokenModal, setAuditTokenModal] = useState(false);
   const [auditTokenValue, setAuditTokenValue] = useState('');
   const [showReportModal, setShowReportModal] = useState(false);
@@ -136,9 +145,21 @@ function SaareConsoleContent() {
   useEffect(() => {
     if (ctxTenantId && isValidTenantCode(ctxTenantId)) {
       const clean = sanitizeTenantCode(ctxTenantId);
-      if (clean !== tenantId) setTenantId(clean);
+      setTenantId((prev) => (prev === clean ? prev : clean));
     }
-  }, [ctxTenantId, tenantId]);
+  }, [ctxTenantId]);
+
+  useEffect(() => {
+    if (ctxUserEmail) {
+      setUserEmail((prev) => (prev === ctxUserEmail ? prev : ctxUserEmail));
+    }
+  }, [ctxUserEmail]);
+
+  useEffect(() => {
+    if (ctxRole) {
+      setUserRole((prev) => (prev === ctxRole ? prev : ctxRole));
+    }
+  }, [ctxRole]);
 
   const triggerGovernance = useCallback((msg) => {
     setGovernanceStatus(msg);
@@ -202,8 +223,22 @@ function SaareConsoleContent() {
               : String(rawPromptVal || '');
 
           const evidenceId = item.evidence_id || item.trace_id || item.id || `EV-L7-${1000 + idx}`;
+          const pbNode = item.proofBundle?.proofBundle || item.proofBundle || {};
           const payloadHash =
-            item.merkle_root || item.merkleRoot || item.proofBundle?.payloadHash || '';
+            item.merkle_root ||
+            item.merkleRoot ||
+            pbNode.merkleRoot ||
+            pbNode.payloadHash ||
+            item.payload_hash ||
+            '';
+          const isEncryptedOrSigned = Boolean(
+            payloadHash ||
+            pbNode.ed25519Signature ||
+            item.ed25519_signature ||
+            item.encrypted ||
+            item.cipher ||
+            item.anchored
+          );
           const rawTime = item.timestamp || item.created_at || item.created || new Date().toISOString();
 
           return {
@@ -221,7 +256,8 @@ function SaareConsoleContent() {
             ),
             verdict: isDeny ? 'RECHAZADO' : 'PERMITIDO',
             decision: isDeny ? 'DENY' : 'ALLOW',
-            anchored: item.anchored !== undefined ? item.anchored : 1,
+            anchored: isEncryptedOrSigned ? 1 : 0,
+            encrypted: isEncryptedOrSigned,
             type:
               item.type ||
               (String(item.cat || item.category || '').toUpperCase().includes('PRIVACY') ||
@@ -231,6 +267,8 @@ function SaareConsoleContent() {
             user: item.user || item.user_id || item.user_email || userEmail,
             tenant: itemTenant || tenantId,
             merkleRoot: payloadHash,
+            hash: payloadHash,
+            sha256: payloadHash,
             node: item.node || '',
             latency: item.latency ?? item.metrics?.latency_ms ?? 0.84,
             rawJson: item
@@ -278,6 +316,84 @@ function SaareConsoleContent() {
     fetchTelemetryOnce();
   }, [isAuthenticated, tenantId, fetchTelemetryOnce]);
 
+  const handleMasterLogin = async (e) => {
+    if (e) e.preventDefault();
+    setAuthError('');
+
+    const cleanEmail = userEmail.trim().toLowerCase();
+    const cleanTenant = normalizeFreeTenantId(tenantId, cleanEmail);
+
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setAuthError('Introduce un correo electrónico válido.');
+      return;
+    }
+    if (!hasAcceptedTerms) {
+      setAuthError('Debes aceptar los términos de operación L7.');
+      return;
+    }
+    if (!validateMasterFreeCode(masterCodeInput)) {
+      setAuthError('Clave maestra incorrecta.');
+      return;
+    }
+
+    setIsLoggingIn(true);
+    try {
+      const freeSession = buildFreeTenantSession({
+        email: cleanEmail,
+        tenantId: cleanTenant,
+        role: 'PLATFORM_ADMIN'
+      });
+
+      let remoteToken = '';
+      try {
+        const loginRes = await saareFetch('/api/v1/auth/login', {
+          method: 'POST',
+          overrideTenant: cleanTenant,
+          overrideUser: cleanEmail,
+          overrideRole: 'PLATFORM_ADMIN',
+          body: JSON.stringify({
+            email: cleanEmail,
+            password: masterCodeInput.trim(),
+            tenantId: cleanTenant,
+            role: 'PLATFORM_ADMIN'
+          })
+        });
+        if (loginRes.ok) {
+          const loginData = await loginRes.json().catch(() => ({}));
+          if (loginData?.token) {
+            remoteToken = loginData.token;
+          }
+        }
+      } catch {
+        // Continúa con sesión maestra local si el endpoint remoto no emite JWT
+      }
+
+      const sessionPayload = {
+        ...freeSession,
+        token: remoteToken || undefined
+      };
+
+      if (typeof apiService?.setSession === 'function') {
+        apiService.setSession(sessionPayload);
+      }
+      if (typeof applySession === 'function') {
+        await applySession(sessionPayload);
+      } else if (typeof selectTenant === 'function') {
+        await selectTenant(cleanTenant);
+      }
+
+      localStorage.setItem('saare_consent_accepted', 'true');
+      localStorage.setItem('saare_master_session', JSON.stringify(sessionPayload));
+      setUserEmail(cleanEmail);
+      setUserRole('PLATFORM_ADMIN');
+      setTenantId(cleanTenant);
+      setIsAuthenticated(true);
+      if (typeof navigateTo === 'function') navigateTo('overview');
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
   const handleLogout = useCallback(() => {
     if (typeof apiService?.clearSession === 'function') {
       apiService.clearSession();
@@ -286,8 +402,10 @@ function SaareConsoleContent() {
       clearSession('Sesión cerrada.');
     }
     localStorage.removeItem('saare_consent_accepted');
+    localStorage.removeItem('saare_master_session');
     setIsAuthenticated(false);
     setHasAcceptedTerms(false);
+    setMasterCodeInput('');
     triggerGovernance('Sesión cerrada.');
   }, [clearSession, triggerGovernance]);
 
@@ -305,7 +423,8 @@ function SaareConsoleContent() {
           padding: '20px'
         }}
       >
-        <div
+        <form
+          onSubmit={handleMasterLogin}
           style={{
             maxWidth: '540px',
             width: '100%',
@@ -343,7 +462,7 @@ function SaareConsoleContent() {
               type="email"
               value={userEmail}
               onChange={(e) => setUserEmail(e.target.value)}
-              placeholder="operador@cliente.com"
+              placeholder="alfonsosb1@gmail.com"
               style={{
                 width: '100%',
                 padding: '9px 10px',
@@ -368,10 +487,47 @@ function SaareConsoleContent() {
                 background: '#FFFFFF',
                 border: '1px solid #C5C1B6',
                 borderRadius: '6px',
+                marginBottom: '10px',
+                boxSizing: 'border-box'
+              }}
+            />
+            <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}>
+              Clave de acceso maestro (Master Key)
+            </label>
+            <input
+              type="password"
+              value={masterCodeInput}
+              onChange={(e) => setMasterCodeInput(e.target.value)}
+              placeholder="••••••••"
+              style={{
+                width: '100%',
+                padding: '9px 10px',
+                background: '#FFFFFF',
+                border: '1px solid #C5C1B6',
+                borderRadius: '6px',
                 boxSizing: 'border-box'
               }}
             />
           </div>
+
+          {authError && (
+            <div
+              style={{
+                background: '#FEE2E2',
+                border: '1px solid #DC2626',
+                color: '#7F1D1D',
+                padding: '8px 10px',
+                borderRadius: '6px',
+                fontSize: '0.76rem',
+                fontWeight: '700',
+                marginBottom: '12px',
+                textAlign: 'left'
+              }}
+            >
+              {authError}
+            </div>
+          )}
+
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '18px', textAlign: 'left' }}>
             <input
               type="checkbox"
@@ -384,39 +540,28 @@ function SaareConsoleContent() {
             </label>
           </div>
           <button
-            type="button"
-            disabled={!hasAcceptedTerms || !userEmail.trim() || !isValidTenantCode(tenantId)}
-            onClick={() => {
-              const cleanEmail = userEmail.trim().toLowerCase();
-              const cleanTenant = sanitizeTenantCode(tenantId);
-              if (typeof apiService?.setSession === 'function') {
-                apiService.setSession({ email: cleanEmail, role: userRole, tenantId: cleanTenant });
-              }
-              if (typeof applySession === 'function') {
-                applySession({ email: cleanEmail, role: userRole, tenantId: cleanTenant });
-              } else if (typeof selectTenant === 'function') {
-                selectTenant(cleanTenant);
-              }
-              localStorage.setItem('saare_consent_accepted', 'true');
-              setUserEmail(cleanEmail);
-              setTenantId(cleanTenant);
-              setIsAuthenticated(true);
-              if (typeof navigateTo === 'function') navigateTo('overview');
-            }}
+            type="submit"
+            disabled={isLoggingIn || !hasAcceptedTerms || !userEmail.trim() || !masterCodeInput.trim()}
             style={{
               width: '100%',
               padding: '12px',
-              background: hasAcceptedTerms && userEmail.trim() && isValidTenantCode(tenantId) ? '#111827' : '#9CA3AF',
+              background:
+                hasAcceptedTerms && userEmail.trim() && masterCodeInput.trim()
+                  ? '#111827'
+                  : '#9CA3AF',
               color: '#FFFFFF',
               border: 'none',
               borderRadius: '6px',
               fontWeight: '700',
-              cursor: hasAcceptedTerms && userEmail.trim() && isValidTenantCode(tenantId) ? 'pointer' : 'not-allowed'
+              cursor:
+                hasAcceptedTerms && userEmail.trim() && masterCodeInput.trim()
+                  ? 'pointer'
+                  : 'not-allowed'
             }}
           >
-            ENTRAR A CONSOLA
+            {isLoggingIn ? 'AUTENTICANDO...' : 'ENTRAR A CONSOLA'}
           </button>
-        </div>
+        </form>
       </div>
     );
   }
@@ -551,7 +696,10 @@ function SaareConsoleContent() {
   };
 
   return (
-    <ConsoleShell onLogout={handleLogout}>
+    <ConsoleShell
+      onLinkNode={() => setShowDeployHubModal(true)}
+      onLogout={handleLogout}
+    >
       {governanceStatus && (
         <div
           style={{
@@ -617,6 +765,7 @@ function SaareConsoleContent() {
           totalDeny={totalDeny}
           tasaBloqueo={tasaBloqueo}
           avgLatencyMs={avgLatencyMs}
+          onRefresh={fetchTelemetryOnce}
           onAuditEvidence={(ev) => {
             setTestPrompt(ev.prompt || '');
             setAuditedEvidenceId(ev.id);
@@ -663,7 +812,117 @@ function SaareConsoleContent() {
           onOpenSeatsModal={() => setShowSeatsModal(true)}
           onDownloadGpo={handleDownloadEnterpriseGpoReg}
           onGenerateToken={handleOpenAuditTokenModal}
+          onOpenDeployHub={() => setShowDeployHubModal(true)}
         />
+      )}
+
+      {showDeployHubModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(17, 24, 39, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10000,
+            padding: '20px'
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '560px',
+              width: '100%',
+              background: '#F6F6F5',
+              border: '1px solid #C5C1B6',
+              borderRadius: '12px',
+              padding: '24px'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '800' }}>
+                DESPLIEGUE UNIFICADO NODO PERIMETRAL L7
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowDeployHubModal(false)}
+                style={{ background: 'none', border: 'none', fontWeight: '900', cursor: 'pointer', fontSize: '1rem' }}
+              >
+                ✕
+              </button>
+            </div>
+            <p style={{ fontSize: '0.8rem', color: '#4A5258', margin: '0 0 16px 0' }}>
+              Tenant activo: <strong>{tenantId}</strong> · Operador: <strong>{userEmail}</strong>
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
+              <a
+                href="/deploy/saare_l7_proxy_extension.zip"
+                download="saare_l7_proxy_extension.zip"
+                style={{
+                  display: 'block',
+                  textAlign: 'center',
+                  padding: '12px',
+                  background: '#111827',
+                  color: '#FFFFFF',
+                  borderRadius: '8px',
+                  fontWeight: '700',
+                  fontSize: '0.82rem',
+                  textDecoration: 'none'
+                }}
+              >
+                1. DESCARGAR EXTENSIÓN NAVEGADOR L7 (.ZIP)
+              </a>
+              <a
+                href="/deploy/saare_native_sidecar.zip"
+                download="saare_native_sidecar.zip"
+                style={{
+                  display: 'block',
+                  textAlign: 'center',
+                  padding: '12px',
+                  background: '#134E4A',
+                  color: '#FFFFFF',
+                  borderRadius: '8px',
+                  fontWeight: '700',
+                  fontSize: '0.82rem',
+                  textDecoration: 'none'
+                }}
+              >
+                2. DESCARGAR SIDECAR LOCAL PYTHON (.ZIP)
+              </a>
+              <button
+                type="button"
+                onClick={handleDownloadEnterpriseGpoReg}
+                style={{
+                  padding: '10px',
+                  background: '#FFFFFF',
+                  color: '#111827',
+                  border: '1px solid #B5B7B9',
+                  borderRadius: '8px',
+                  fontWeight: '700',
+                  fontSize: '0.8rem',
+                  cursor: 'pointer'
+                }}
+              >
+                3. DESCARGAR POLÍTICA GPO WINDOWS (.REG)
+              </button>
+            </div>
+            <div
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid #D1CEC5',
+                borderRadius: '8px',
+                padding: '10px 12px',
+                fontSize: '0.74rem',
+                color: '#374151',
+                lineHeight: 1.45
+              }}
+            >
+              <strong>Instalación rápida:</strong> Descomprime el ZIP de la extensión, abre{' '}
+              <code>chrome://extensions</code>, activa <em>Modo de desarrollador</em>, pulsa{' '}
+              <em>Cargar descomprimida</em> e introduce tu correo y Tenant ID (<code>{tenantId}</code>).
+            </div>
+          </div>
+        </div>
       )}
 
       {auditTokenModal && (
