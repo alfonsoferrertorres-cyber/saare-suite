@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { saareFetch, api } from '../services/apiService';
+import { saareFetch, apiService } from '../services/apiService';
+import { useConsole } from '../context/ConsoleContext';
 
 const ROLE_CONFIG = {
   CISO_ADMIN: {
@@ -20,6 +21,15 @@ const ROLE_CONFIG = {
   }
 };
 
+function readStoredSession() {
+  try {
+    const raw = localStorage.getItem('saare_master_session');
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
 async function readFetchResult(res) {
   if (!res) {
     return { ok: false, status: 0, data: {} };
@@ -34,10 +44,27 @@ async function readFetchResult(res) {
 }
 
 export default function SeatsManagementModal({ onClose, tenantId }) {
-  const currentUser = api?.getCurrentUser?.() || {};
-  const activeTenant = String(tenantId || currentUser.tenantId || '').trim();
+  const ctx = useConsole?.() || {};
+  const currentUser = apiService?.getCurrentUser?.() || {};
+  const storedSession = readStoredSession();
 
-  const [seatsData, setSeatsData] = useState({ maxSeats: 10, usedSeats: 0, users: [] });
+  const activeEmail = String(
+    ctx.userEmail || currentUser.email || storedSession.email || ''
+  )
+    .trim()
+    .toLowerCase();
+
+  const activeRole = String(
+    ctx.role || currentUser.role || storedSession.role || 'CISO_ADMIN'
+  ).trim();
+
+  const activeTenant = String(
+    tenantId || ctx.tenantId || currentUser.tenantId || storedSession.tenantId || ''
+  )
+    .trim()
+    .toUpperCase();
+
+  const [seatsData, setSeatsData] = useState({ maxSeats: 2, usedSeats: 0, users: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState({ text: '', type: '' });
@@ -51,9 +78,9 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
 
     if (!activeTenant) {
       setLoading(false);
-      setSeatsData({ maxSeats: 10, usedSeats: 0, users: [] });
+      setSeatsData({ maxSeats: 2, usedSeats: 0, users: [] });
       setMsg({
-        text: 'No hay un tenant activo configurado para consultar el organigrama de asientos.',
+        text: 'No hay un tenant activo configurado para consultar los asientos.',
         type: 'error'
       });
       return;
@@ -66,17 +93,44 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
         {
           method: 'GET',
           overrideTenant: activeTenant,
-          headers: { 'x-saare-tenant': activeTenant }
+          overrideUser: activeEmail,
+          overrideRole: activeRole,
+          headers: {
+            'x-saare-tenant': activeTenant,
+            ...(activeEmail ? { 'x-saare-user': activeEmail } : {})
+          }
         }
       );
 
       const { ok, status, data } = await readFetchResult(rawRes);
       if (!ok) {
+        if (status === 404) {
+          const fallbackUsers = activeEmail
+            ? [
+                {
+                  email: activeEmail,
+                  name: activeEmail.split('@')[0],
+                  role: activeRole,
+                  status: 'ACTIVO'
+                }
+              ]
+            : [];
+          setSeatsData({
+            maxSeats: 2,
+            usedSeats: fallbackUsers.length,
+            users: fallbackUsers
+          });
+          return;
+        }
         throw new Error(data?.message || data?.error || `Error HTTP ${status || 'de red'}`);
       }
 
-      const usersList = Array.isArray(data?.users) ? data.users : [];
-      const maxSeats = Math.max(1, Number(data?.maxSeats) || 10);
+      const usersList = Array.isArray(data?.users)
+        ? data.users
+        : Array.isArray(data?.seats)
+        ? data.seats
+        : [];
+      const maxSeats = Math.max(1, Number(data?.maxSeats ?? data?.seatsLimit) || 2);
       const usedSeats = Number.isFinite(Number(data?.usedSeats))
         ? Number(data.usedSeats)
         : usersList.length;
@@ -94,7 +148,7 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
     } finally {
       setLoading(false);
     }
-  }, [activeTenant]);
+  }, [activeTenant, activeEmail, activeRole]);
 
   useEffect(() => {
     loadSeats();
@@ -116,13 +170,13 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
     const cleanName = newName.trim() || cleanEmail.split('@')[0];
 
     if (!activeTenant) {
-      setMsg({ text: 'Selecciona un tenant válido antes de asignar asientos.', type: 'error' });
+      setMsg({ text: 'Inicia sesión con un correo válido antes de asignar asientos.', type: 'error' });
       return;
     }
     if (!cleanEmail) return;
     if (seatsData.usedSeats >= seatsData.maxSeats) {
       setMsg({
-        text: 'Se ha alcanzado el límite de asientos de la licencia para este tenant.',
+        text: 'Se ha alcanzado el límite de asientos activos para este tenant.',
         type: 'error'
       });
       return;
@@ -135,21 +189,25 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
       const rawRes = await saareFetch('/api/v1/executive/seats/assign', {
         method: 'POST',
         overrideTenant: activeTenant,
+        overrideUser: activeEmail,
+        overrideRole: activeRole,
         headers: {
           'Content-Type': 'application/json',
-          'x-saare-tenant': activeTenant
+          'x-saare-tenant': activeTenant,
+          ...(activeEmail ? { 'x-saare-user': activeEmail } : {})
         },
         body: JSON.stringify({
           email: cleanEmail,
           role: newRole,
           name: cleanName,
-          tenantId: activeTenant
+          tenantId: activeTenant,
+          ownerEmail: activeEmail
         })
       });
 
       const { ok, data } = await readFetchResult(rawRes);
       if (!ok) {
-        throw new Error(data?.message || data?.error || 'No se pudo asignar el asiento en el servidor.');
+        throw new Error(data?.message || data?.error || 'No se pudo asignar el asiento.');
       }
 
       setMsg({ text: `Asiento asignado correctamente a ${cleanEmail}`, type: 'success' });
@@ -166,8 +224,8 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
     }
   };
 
-  const getRoleBadge = (role) => {
-    const cfg = ROLE_CONFIG[role] || ROLE_CONFIG.BOARD_EXECUTIVE_LEVEL_1;
+  const getRoleBadge = (roleName) => {
+    const cfg = ROLE_CONFIG[roleName] || ROLE_CONFIG.BOARD_EXECUTIVE_LEVEL_1;
     return (
       <span
         style={{
@@ -241,10 +299,11 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
               GESTIÓN DE ASIENTOS Y ROLES RBAC
             </h2>
             <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-              Organigrama de gobernanza para:{' '}
+              Tenant activo:{' '}
               <strong style={{ color: activeTenant ? '#34d399' : '#f87171' }}>
                 {activeTenant || 'No definido'}
               </strong>
+              {activeEmail ? ` · Titular: ${activeEmail}` : ''}
             </p>
           </div>
           <button
@@ -287,7 +346,7 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                   textTransform: 'uppercase'
                 }}
               >
-                Ocupación de la Licencia:
+                Ocupación de Asientos:
               </span>
               <div style={{ fontSize: '1.2rem', fontWeight: '900', color: '#f8fafc', marginTop: '2px' }}>
                 {seatsData.usedSeats} / {seatsData.maxSeats}{' '}
@@ -366,12 +425,12 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                     marginBottom: '4px'
                   }}
                 >
-                  CORREO CORPORATIVO
+                  CORREO DEL OPERADOR
                 </label>
                 <input
                   type="email"
                   required
-                  placeholder="empleado@organizacion.es"
+                  placeholder="operador@empresa.com"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   style={{
@@ -400,7 +459,7 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                 </label>
                 <input
                   type="text"
-                  placeholder="Ej. Juan Pérez (Auditor GRC)"
+                  placeholder="Ej. Ana López (Auditoría)"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   style={{
@@ -455,7 +514,7 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                   CISO SECOPS (Nivel 3) — Reglas Custom, Webhooks y Resilience Lab
                 </option>
                 <option value="CISO_ADMIN">
-                  CISO ADMIN (Nivel 4) — Control Total de la Infraestructura
+                  CISO ADMIN (Nivel 4) — Control Total del Tenant
                 </option>
               </select>
             </div>
@@ -498,7 +557,7 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
 
             {loading ? (
               <div style={{ textAlign: 'center', padding: '20px', color: '#94a3b8', fontSize: '0.8rem' }}>
-                Cargando asientos de la organización...
+                Cargando asientos del tenant...
               </div>
             ) : seatsData.users.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '20px', color: '#64748b', fontSize: '0.8rem' }}>

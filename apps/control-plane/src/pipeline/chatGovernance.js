@@ -7,6 +7,7 @@ import {
 import { assertTenantScope, normalizeTenantCode } from "../services/tenantIsolation.js";
 import { generateProofBundle } from "../services/proofBundle.js";
 import { computeSha256 } from "../services/keyManager.js";
+import { EvidenceVaultEngine } from "../engines/evidenceVaultEngine.js";
 
 const MAX_CHAT_BODY_BYTES = 1024 * 1024; // 1 MB
 const GENESIS_TRACE_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -37,7 +38,13 @@ function defaultTenantRequired(corsHeaders) {
   );
 }
 
-function defaultTenantConflict(corsHeaders, headerTenant, bodyTenant, message = null, conflictReason = "TENANT_MISMATCH") {
+function defaultTenantConflict(
+  corsHeaders,
+  headerTenant,
+  bodyTenant,
+  message = null,
+  conflictReason = "TENANT_MISMATCH"
+) {
   return defaultRespond(
     {
       error: "TENANT_MISMATCH",
@@ -57,14 +64,38 @@ function defaultTenantConflict(corsHeaders, headerTenant, bodyTenant, message = 
   );
 }
 
-async function parseJsonSafe(request) {
+async function parseJsonSafe(request, preParsedBody = null, preRawText = null) {
+  if (preParsedBody && typeof preParsedBody === "object" && !Array.isArray(preParsedBody)) {
+    return { ok: true, data: preParsedBody };
+  }
+
+  if (typeof preRawText === "string") {
+    if (new TextEncoder().encode(preRawText).byteLength > MAX_CHAT_BODY_BYTES) {
+      return { ok: false, status: 413, error: "PAYLOAD_TOO_LARGE" };
+    }
+    if (!preRawText.trim()) {
+      return { ok: true, data: {} };
+    }
+    try {
+      const parsed = JSON.parse(preRawText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, status: 400, error: "INVALID_JSON_BODY" };
+      }
+      return { ok: true, data: parsed };
+    } catch {
+      return { ok: false, status: 400, error: "INVALID_JSON_BODY" };
+    }
+  }
+
   if (!request || typeof request.text !== "function") {
     return { ok: true, data: {} };
   }
+
   const contentLength = Number(request.headers?.get?.("content-length") || 0);
   if (Number.isFinite(contentLength) && contentLength > MAX_CHAT_BODY_BYTES) {
     return { ok: false, status: 413, error: "PAYLOAD_TOO_LARGE" };
   }
+
   const raw = await request.text();
   if (!raw || !raw.trim()) {
     return { ok: true, data: {} };
@@ -72,6 +103,7 @@ async function parseJsonSafe(request) {
   if (new TextEncoder().encode(raw).byteLength > MAX_CHAT_BODY_BYTES) {
     return { ok: false, status: 413, error: "PAYLOAD_TOO_LARGE" };
   }
+
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -166,7 +198,10 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
   const {
     request,
     env = {},
+    ctx = null,
     corsHeaders = {},
+    parsedBody: preParsedBody = null,
+    rawBodyText: preRawText = null,
     tenantId = "",
     scopedTenantId = "",
     boundTenant = "",
@@ -188,11 +223,13 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
   } = ctxObj;
 
   const respond = typeof jsonResponse === "function" ? jsonResponse : defaultRespond;
-  const reqTenantResp = typeof tenantRequiredResponse === "function" ? tenantRequiredResponse : defaultTenantRequired;
-  const conflictResp = typeof tenantConflictResponse === "function" ? tenantConflictResponse : defaultTenantConflict;
+  const reqTenantResp =
+    typeof tenantRequiredResponse === "function" ? tenantRequiredResponse : defaultTenantRequired;
+  const conflictResp =
+    typeof tenantConflictResponse === "function" ? tenantConflictResponse : defaultTenantConflict;
 
   try {
-    const parsedBody = await parseJsonSafe(request);
+    const parsedBody = await parseJsonSafe(request, preParsedBody, preRawText);
     if (!parsedBody.ok) {
       return respond(
         {
@@ -236,7 +273,12 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
     const activeTenant = normalizeTenantCode(scope.tenantId);
 
     if (typeof checkTenantQuotaAndStatus === "function") {
-      const quotaCheck = await checkTenantQuotaAndStatus(env?.DB, activeTenant, tenantPlan, isMasterSession);
+      const quotaCheck = await checkTenantQuotaAndStatus(
+        env?.DB,
+        activeTenant,
+        tenantPlan,
+        Boolean(isMasterSession)
+      );
       if (quotaCheck && quotaCheck.allowed === false) {
         return respond(
           {
@@ -251,17 +293,20 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
     }
 
     const rawPrompt = extractPromptText(body);
-    const rulesEnabled = typeof getTenantRulesEnabled === "function"
-      ? await getTenantRulesEnabled(env, activeTenant)
-      : true;
+    const rulesEnabled =
+      typeof getTenantRulesEnabled === "function"
+        ? await getTenantRulesEnabled(env, activeTenant)
+        : true;
 
-    const protocolCommands = typeof getTenantProtocolCommands === "function"
-      ? await getTenantProtocolCommands(env, activeTenant)
-      : {};
+    const protocolCommands =
+      typeof getTenantProtocolCommands === "function"
+        ? await getTenantProtocolCommands(env, activeTenant)
+        : {};
 
-    const parsedCmd = typeof parseSemanticCommand === "function"
-      ? parseSemanticCommand(rawPrompt, env, body.command || body.protocolCommand || "")
-      : null;
+    const parsedCmd =
+      typeof parseSemanticCommand === "function"
+        ? parseSemanticCommand(rawPrompt, env, body.command || body.protocolCommand || "")
+        : null;
 
     if (parsedCmd?.code && typeof isProtocolCommandEnabled === "function") {
       const cmdAllowed = isProtocolCommandEnabled(protocolCommands, parsedCmd.code);
@@ -307,18 +352,20 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
         mahalanobis?.triggerGateFired
     );
 
-    const safeActor = typeof body.user === "string" && body.user.trim()
-      ? body.user.trim().slice(0, 128)
-      : "operator";
+    const safeActor =
+      typeof body.user === "string" && body.user.trim()
+        ? body.user.trim().slice(0, 128)
+        : "operator";
 
-    const evidenceId = typeof generateDeterministicEvidenceId === "function"
-      ? await generateDeterministicEvidenceId(
-          safeActor,
-          rawPrompt,
-          body.evidenceId,
-          activeTenant
-        ).catch(() => `EV-L7-${Date.now()}`)
-      : `EV-L7-${Date.now()}`;
+    const evidenceId =
+      typeof generateDeterministicEvidenceId === "function"
+        ? await generateDeterministicEvidenceId(
+            safeActor,
+            rawPrompt,
+            body.evidenceId || body.evidence_id,
+            activeTenant
+          ).catch(() => `EV-L7-${Date.now()}`)
+        : `EV-L7-${Date.now()}`;
 
     const eventTimestamp = new Date().toISOString();
     const traceId = `tr_${evidenceId}`;
@@ -338,21 +385,22 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
         : Promise.resolve(GENESIS_TRACE_HASH)
     ]);
 
-    const integrityHash = typeof computeTraceIntegrityHash === "function"
-      ? await computeTraceIntegrityHash({
-          traceId,
-          evidenceId,
-          tenantId: activeTenant,
-          user: safeActor,
-          decision: isBlocked ? "DENY" : "ALLOW",
-          verdict: isBlocked ? "RECHAZADO" : "PERMITIDO",
-          timestamp: eventTimestamp,
-          sanitizedPayload: sanitizedText,
-          payloadHash: payloadSha256,
-          prevHash,
-          canonicalJcs: canonicalPayload
-        }).catch(() => payloadSha256)
-      : payloadSha256;
+    const integrityHash =
+      typeof computeTraceIntegrityHash === "function"
+        ? await computeTraceIntegrityHash({
+            traceId,
+            evidenceId,
+            tenantId: activeTenant,
+            user: safeActor,
+            decision: isBlocked ? "DENY" : "ALLOW",
+            verdict: isBlocked ? "RECHAZADO" : "PERMITIDO",
+            timestamp: eventTimestamp,
+            sanitizedPayload: sanitizedText,
+            payloadHash: payloadSha256,
+            prevHash,
+            canonicalJcs: canonicalPayload
+          }).catch(() => payloadSha256)
+        : payloadSha256;
 
     const signedEnvelope = await generateProofBundle(
       {
@@ -381,6 +429,50 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
     const verdictId = signedEnvelope.verdictId;
     const resolvedIntegrityHash = integrityHash || proofBundle.payloadHash;
 
+    // Persistencia de evidencia en Vault (D1 + KV) aislada por tenant
+    const recordOp = (async () => {
+      try {
+        const vaultEngine = new EvidenceVaultEngine(env);
+        await vaultEngine.recordNodeEvidence({
+          trace_id: resolvedTraceId,
+          evidence_id: evidenceId,
+          verdictId,
+          tenant_id: activeTenant,
+          tenant: activeTenant,
+          user: safeActor,
+          prompt: rawPrompt,
+          sanitized_payload: sanitizedText,
+          responseOutput: isBlocked
+            ? `[BLOQUEADO S.A.A.R.E. L7] Reglas: ${rulesTriggered.join(", ") || "POLICY_BLOCK"}`
+            : `[S.A.A.R.E. L7 VERIFICADO] Prompt procesado bajo gobernanza ex-ante.`,
+          decision: isBlocked ? "DENY" : "ALLOW",
+          verdict: isBlocked ? "RECHAZADO" : "PERMITIDO",
+          payload_hash: payloadSha256,
+          ms3v_hash: resolvedIntegrityHash,
+          merkleRoot: resolvedIntegrityHash,
+          timestamp: eventTimestamp,
+          compliance: {
+            rulesTriggered,
+            mahalanobis
+          },
+          evaluator_chain: {
+            final_evaluator: "RUN_CHAT_GOVERNANCE_PIPELINE_L7",
+            rulesTriggered,
+            mahalanobis,
+            prev_hash: prevHash
+          }
+        });
+      } catch (vaultErr) {
+        console.error("[runChatGovernancePipeline] Error registrando evidencia:", vaultErr?.message || vaultErr);
+      }
+    })();
+
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(recordOp);
+    } else {
+      await recordOp;
+    }
+
     if (typeof incrementTenantUsage === "function") {
       await incrementTenantUsage(env?.DB, activeTenant, 1).catch(() => {});
     }
@@ -406,9 +498,10 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
       );
     }
 
-    const modelName = typeof body.model === "string" && body.model.trim()
-      ? body.model.trim().slice(0, 80)
-      : "saare-l7-governed";
+    const modelName =
+      typeof body.model === "string" && body.model.trim()
+        ? body.model.trim().slice(0, 80)
+        : "saare-l7-governed";
 
     return respond(
       {

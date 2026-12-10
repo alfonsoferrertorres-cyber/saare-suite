@@ -78,39 +78,9 @@ function formatRoleLabel(role) {
   return ROLE_LABELS[clean] || clean.replace(/_/g, ' ');
 }
 
-function normalizeTenantOption(item, index = 0) {
-  if (typeof item === 'string' || typeof item === 'number') {
-    const str = normalizeTenantCode(item);
-    return {
-      key: str || `tenant-${index}`,
-      value: str,
-      label: str || 'Sin tenant'
-    };
-  }
-  if (item && typeof item === 'object') {
-    const rawId = normalizeTenantCode(
-      item.id ?? item.tenantId ?? item.tenant ?? item.code ?? ''
-    );
-    const rawName = toSafeText(item.name ?? item.label ?? item.title ?? rawId ?? '').trim();
-    const value = rawId;
-    const label = rawName || rawId || `Tenant ${index + 1}`;
-    return {
-      key: value || `tenant-obj-${index}`,
-      value,
-      label
-    };
-  }
-  return {
-    key: `tenant-fallback-${index}`,
-    value: '',
-    label: `Tenant ${index + 1}`
-  };
-}
-
 export default function ConsoleShell({
   children,
   detailPanel = null,
-  availableTenants = [],
   onLinkNode,
   onLogout,
   headerActions = null,
@@ -118,7 +88,6 @@ export default function ConsoleShell({
 }) {
   const {
     tenantId,
-    selectTenant,
     userEmail,
     role,
     sessionSummary,
@@ -140,61 +109,13 @@ export default function ConsoleShell({
   const safeUserEmail = toSafeText(userEmail).trim();
   const safeRole = toSafeText(role).trim();
 
-  const [manualTenantInput, setManualTenantInput] = useState(safeTenantId);
-  const [tenantInputError, setTenantInputError] = useState('');
   const [routeBusy, setRouteBusy] = useState(false);
   const [routeError, setRouteError] = useState('');
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
 
   useEffect(() => {
-    setManualTenantInput(safeTenantId);
-    setTenantInputError('');
-  }, [safeTenantId]);
-
-  useEffect(() => {
     setLogoLoadFailed(false);
   }, [logoSrc]);
-
-  const applyTenantValue = async (rawVal) => {
-    const trimmed = toSafeText(rawVal).trim();
-    if (!trimmed) {
-      setManualTenantInput('');
-      setTenantInputError('');
-      if (typeof selectTenant === 'function') {
-        try {
-          await selectTenant('');
-        } catch (err) {
-          setTenantInputError(toSafeText(err?.message, 'No se pudo limpiar el tenant.'));
-        }
-      }
-      return;
-    }
-
-    if (!isValidTenantIdentifier(trimmed)) {
-      setTenantInputError('Tenant inválido (mín. 2 caracteres, sin @).');
-      return;
-    }
-
-    const normalized = normalizeTenantCode(trimmed);
-    setManualTenantInput(normalized);
-    setTenantInputError('');
-    if (typeof selectTenant === 'function') {
-      try {
-        await selectTenant(normalized);
-      } catch (err) {
-        setTenantInputError(toSafeText(err?.message, 'No se pudo aplicar el tenant.'));
-      }
-    }
-  };
-
-  const handleApplyTenant = (e) => {
-    e.preventDefault();
-    applyTenantValue(manualTenantInput);
-  };
-
-  const handleSelectDropdownTenant = (e) => {
-    applyTenantValue(e.target.value);
-  };
 
   const handleNavigate = (route) => {
     if (typeof setMobileNavOpen === 'function') {
@@ -228,12 +149,6 @@ export default function ConsoleShell({
       onLogout();
     }
   };
-
-  const normalizedTenants = Array.isArray(availableTenants)
-    ? availableTenants
-        .map((item, idx) => normalizeTenantOption(item, idx))
-        .filter((opt) => opt.value && isValidTenantIdentifier(opt.value))
-    : [];
 
   const safeRouteList = Array.isArray(routeList)
     ? routeList.map((r, idx) => ({
@@ -366,81 +281,6 @@ export default function ConsoleShell({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          {normalizedTenants.length > 0 ? (
-            <select
-              aria-label="Seleccionar tenant activo"
-              value={safeTenantId}
-              onChange={handleSelectDropdownTenant}
-              style={{
-                padding: '6px 10px',
-                borderRadius: '6px',
-                background: SHELL_PALETTE.insetBg,
-                color: SHELL_PALETTE.textPrimary,
-                border: `1px solid ${SHELL_PALETTE.border}`,
-                fontSize: '0.75rem',
-                fontWeight: '600'
-              }}
-            >
-              <option value="">Sin tenant seleccionado</option>
-              {normalizedTenants.map((opt) => (
-                <option key={opt.key} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <form
-              onSubmit={handleApplyTenant}
-              style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}
-            >
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                <input
-                  type="text"
-                  aria-label="Tenant activo"
-                  aria-invalid={Boolean(tenantInputError)}
-                  placeholder="Tenant ID..."
-                  value={manualTenantInput}
-                  onChange={(e) => {
-                    setManualTenantInput(e.target.value);
-                    if (tenantInputError) setTenantInputError('');
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: '6px',
-                    background: SHELL_PALETTE.insetBg,
-                    color: SHELL_PALETTE.textPrimary,
-                    border: `1px solid ${
-                      tenantInputError ? SHELL_PALETTE.denyBorder : SHELL_PALETTE.border
-                    }`,
-                    fontSize: '0.75rem',
-                    width: '150px'
-                  }}
-                />
-                <button
-                  type="submit"
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: '6px',
-                    background: SHELL_PALETTE.insetBg,
-                    color: SHELL_PALETTE.textPrimary,
-                    border: `1px solid ${SHELL_PALETTE.border}`,
-                    fontSize: '0.72rem',
-                    fontWeight: '700',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap'
-                  }}
-                >
-                  Aplicar
-                </button>
-              </div>
-              {tenantInputError && (
-                <span style={{ fontSize: '0.66rem', color: SHELL_PALETTE.denyText }}>
-                  {tenantInputError}
-                </span>
-              )}
-            </form>
-          )}
-
           <div
             role="group"
             aria-label="Modo de ruta"

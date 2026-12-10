@@ -262,7 +262,7 @@ export default function Login({
 
       if (typeof apiService?.setSession === 'function') {
         apiService.setSession({
-          token: cleanToken || undefined,
+          token: cleanToken || cleanKey || undefined,
           tenant: cleanTenant || undefined,
           email: cleanEmail || undefined,
           role: cleanRole || undefined
@@ -378,7 +378,9 @@ export default function Login({
           const res = await fetch(
             `${baseUrl}/api/v1/deploy/gpo-policy?tenant=${encodeURIComponent(cleanTenant)}`,
             {
-              headers: existingToken ? { Authorization: `Bearer ${existingToken}` } : {}
+              headers: existingToken || cleanKey
+                ? { Authorization: `Bearer ${existingToken || cleanKey}` }
+                : {}
             }
           );
           if (res.ok) {
@@ -535,7 +537,7 @@ export default function Login({
       }
 
       const authResponse = await api.login(cleanEmail, password, cleanTenant);
-      const token = authResponse?.token || getDualStorage('saare_token') || '';
+      const token = authResponse?.token || getDualStorage('saare_token') || cleanKey || '';
       if (!token) {
         throw new Error('La respuesta de autenticación no incluyó un token válido.');
       }

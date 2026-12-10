@@ -18,14 +18,16 @@ export default function OverviewView({
   tenantId,
   auditStats = {},
   seats = [],
-  seatsLimit = 5,
+  seatsLimit = 2,
   onRevokeSeat,
-  onNavigateTab,
+  onNavigateTab
 }) {
   const normalizedTenant = useMemo(() => {
     const clean = sanitizeTenantCode(tenantId || '');
     return isValidTenantCode(tenantId || '') ? clean : '';
   }, [tenantId]);
+
+  const effectiveSeatsLimit = Math.max(1, Number(seatsLimit) || 2);
 
   const { extensionConnected, bridgeTraces, lastSyncAt, requestExtensionSync } =
     useExtensionBridge(normalizedTenant);
@@ -38,12 +40,8 @@ export default function OverviewView({
   const totalIntercepted = Number(
     auditStats?.totalIntercepted ?? auditStats?.totalTraces ?? bridgeTraces.length ?? 0
   );
-  const blockedCount = Number(
-    auditStats?.blockedCount ?? auditStats?.blockedTraces ?? 0
-  );
-  const redactedCount = Number(
-    auditStats?.redactedCount ?? auditStats?.redactedTraces ?? 0
-  );
+  const blockedCount = Number(auditStats?.blockedCount ?? auditStats?.blockedTraces ?? 0);
+  const redactedCount = Number(auditStats?.redactedCount ?? auditStats?.redactedTraces ?? 0);
 
   const rawCompliance =
     auditStats?.complianceScore ?? auditStats?.compliancePercent ?? auditStats?.score;
@@ -57,7 +55,11 @@ export default function OverviewView({
     : 0;
 
   const issuedSeatsCount = useMemo(
-    () => Math.max(Array.isArray(seats) ? seats.length : 0, readIssuedSeatsCount(normalizedTenant)),
+    () =>
+      Math.max(
+        Array.isArray(seats) ? seats.length : 0,
+        readIssuedSeatsCount(normalizedTenant)
+      ),
     [seats, normalizedTenant]
   );
 
@@ -76,7 +78,7 @@ export default function OverviewView({
     if (!normalizedTenant) {
       setRevokeFeedback({
         type: 'error',
-        message: 'Selecciona un Tenant ID válido antes de revocar un asiento.',
+        message: 'Inicia sesión con un correo válido antes de revocar un asiento.'
       });
       return;
     }
@@ -85,7 +87,7 @@ export default function OverviewView({
       setConfirmRevoke(true);
       setRevokeFeedback({
         type: 'warning',
-        message: `Confirma retirar el asiento de "${targetEmail}" en [${normalizedTenant}]. Pulsa de nuevo para ejecutar.`,
+        message: `Confirma retirar el asiento de "${targetEmail}" en [${normalizedTenant}]. Pulsa de nuevo para ejecutar.`
       });
       return;
     }
@@ -95,19 +97,19 @@ export default function OverviewView({
       await onRevokeSeat({
         email: targetEmail,
         tenantId: normalizedTenant,
-        tenant: normalizedTenant,
+        tenant: normalizedTenant
       });
       setSeatEmailToRevoke('');
       setConfirmRevoke(false);
       setRevokeFeedback({
         type: 'success',
-        message: `Plaza revocada para ${targetEmail}.`,
+        message: `Asiento revocado para ${targetEmail}.`
       });
     } catch (err) {
       setConfirmRevoke(false);
       setRevokeFeedback({
         type: 'error',
-        message: err?.message || 'No se pudo revocar el asiento.',
+        message: err?.message || 'No se pudo revocar el asiento.'
       });
     } finally {
       setRevoking(false);
@@ -144,7 +146,6 @@ export default function OverviewView({
         </div>
       </div>
 
-      {/* KPIs Principales */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
           <div className="text-xs uppercase text-zinc-400">Eventos Interceptados</div>
@@ -176,18 +177,17 @@ export default function OverviewView({
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        {/* Retirada segura de asientos */}
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-white">Revocación Rápida de Asiento</h3>
             <span className="font-mono text-xs text-zinc-400">
-              {issuedSeatsCount}/{seatsLimit} plazas
+              {issuedSeatsCount}/{effectiveSeatsLimit} asientos
             </span>
           </div>
 
           <form onSubmit={handleRevokeClick} className="space-y-3">
             <label htmlFor="revoke-seat-email" className="block text-xs text-zinc-300">
-              Correo del usuario a revocar
+              Correo del asiento a revocar
             </label>
             <div className="flex gap-2">
               <input
@@ -200,7 +200,7 @@ export default function OverviewView({
                   setConfirmRevoke(false);
                   setRevokeFeedback(null);
                 }}
-                placeholder="usuario@organizacion.es"
+                placeholder="operador@empresa.com"
                 className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white placeholder-zinc-500"
               />
               <button
@@ -233,7 +233,6 @@ export default function OverviewView({
           )}
         </div>
 
-        {/* Accesos rápidos */}
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5">
           <h3 className="font-semibold text-white">Operaciones Inmediatas</h3>
           <p className="text-xs text-zinc-400">

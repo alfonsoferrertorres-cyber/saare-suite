@@ -181,9 +181,10 @@ export class EvidenceVaultEngine {
       `VRD-${year}-${String(evidenceId).replace(/^EV-L7-/i, "")}`;
     const user = safePayload.user || "anonymous";
 
+    const rawAction = String(safePayload.verdict_data?.action || "").toUpperCase();
     const decision =
       safePayload.decision ||
-      (safePayload.verdict_data?.action === "BLOCKED" ? "DENY" : "ALLOW");
+      (rawAction === "BLOCKED" || rawAction === "DENY" ? "DENY" : "ALLOW");
     const verdict =
       safePayload.verdict ||
       safePayload.verdict_data?.verdict ||
@@ -370,7 +371,7 @@ export class EvidenceVaultEngine {
                 item?.tenant || item?.tenant_id || "",
                 ""
               );
-              return !itemTenant || itemTenant === tenantId;
+              return itemTenant === tenantId;
             })
           : [];
         const updatedKv = [fullRecord, ...scopedExisting].slice(0, 100);
@@ -438,9 +439,9 @@ export class EvidenceVaultEngine {
       base.tenant || base.tenant_id || parsedPayload.tenant || parsedPayload.tenant_id || "",
       ""
     );
-    if (declaredTenant && declaredTenant !== cleanExpectedTenant) {
+    if (!declaredTenant || declaredTenant !== cleanExpectedTenant) {
       const err = new Error(
-        `TENANT_MISMATCH: La traza pertenece a ${declaredTenant}, no a ${cleanExpectedTenant}.`
+        `TENANT_MISMATCH: La traza pertenece a ${declaredTenant || "NONE"}, no a ${cleanExpectedTenant}.`
       );
       err.code = "TENANT_MISMATCH";
       throw err;
@@ -534,11 +535,15 @@ export class EvidenceVaultEngine {
           .all();
 
         if (results && results.length > 0) {
-          return await Promise.all(
-            results.map((item) =>
-              this.normalizeTraceItem(item, cleanTenant, d1HashMap)
-            )
-          );
+          const normalized = [];
+          for (const item of results) {
+            try {
+              normalized.push(await this.normalizeTraceItem(item, cleanTenant, d1HashMap));
+            } catch (mismatchErr) {
+              console.warn("[Vault Engine] Traza descartada por tenant:", mismatchErr.message);
+            }
+          }
+          return normalized;
         }
       } catch (err) {
         console.error("[Vault Engine] Error consultando trazas en D1:", err.message);
@@ -557,16 +562,18 @@ export class EvidenceVaultEngine {
               item.tenant || item.tenant_id || "",
               ""
             );
-            return !itemTenant || itemTenant === cleanTenant;
+            return itemTenant === cleanTenant;
           });
 
-          return await Promise.all(
-            matchingItems
-              .slice(0, safeLimit)
-              .map((item) =>
-                this.normalizeTraceItem(item, cleanTenant, d1HashMap)
-              )
-          );
+          const normalized = [];
+          for (const item of matchingItems.slice(0, safeLimit)) {
+            try {
+              normalized.push(await this.normalizeTraceItem(item, cleanTenant, d1HashMap));
+            } catch (mismatchErr) {
+              console.warn("[Vault Engine] Traza KV descartada por tenant:", mismatchErr.message);
+            }
+          }
+          return normalized;
         }
       } catch (err) {
         if (!this.allowFallbackVault) throw err;

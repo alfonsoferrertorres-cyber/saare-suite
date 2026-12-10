@@ -75,6 +75,14 @@ function isValidConsoleTenantId(id = '') {
   return normalizeConsoleTenantId(raw).length >= 2;
 }
 
+function deriveTenantFromEmail(email = '') {
+  const clean = toSafeText(email).trim().toLowerCase();
+  if (!clean.includes('@')) return '';
+  const localPart = clean.split('@')[0].replace(/[^a-z0-9]+/gi, '_');
+  const candidate = normalizeConsoleTenantId(`T_${localPart}`);
+  return isValidConsoleTenantId(candidate) ? candidate : '';
+}
+
 function sanitizeTokenString(raw = '') {
   const clean = toSafeText(raw)
     .replace(/^Bearer\s+/i, '')
@@ -203,14 +211,17 @@ function readInitialSession() {
 
   const hasSessionToken = Boolean(rawToken);
   const currentUser = hasSessionToken ? apiService?.getCurrentUser?.() || {} : {};
-  const candidateTenant =
-    rawTenant || (hasSessionToken ? currentUser.tenantId : '') || '';
-  const finalTenant = isValidConsoleTenantId(candidateTenant)
-    ? normalizeConsoleTenantId(candidateTenant)
-    : '';
   const finalUser = toSafeText(rawEmail || (hasSessionToken ? currentUser.email : ''))
     .trim()
     .toLowerCase();
+
+  const candidateTenant =
+    rawTenant ||
+    (hasSessionToken ? currentUser.tenantId : '') ||
+    (finalUser ? deriveTenantFromEmail(finalUser) : '');
+  const finalTenant = isValidConsoleTenantId(candidateTenant)
+    ? normalizeConsoleTenantId(candidateTenant)
+    : '';
 
   const detectedRole =
     rawRole ||
@@ -496,10 +507,12 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   const applySession = useCallback(
     (session = {}) => {
       const cleanToken = sanitizeTokenString(session.token || '');
-      const cleanTenant = isValidConsoleTenantId(session.tenantId || session.tenantName || '')
-        ? normalizeConsoleTenantId(session.tenantId || session.tenantName || '')
-        : '';
       const cleanEmail = toSafeText(session.email).trim().toLowerCase();
+      const rawTenantCandidate =
+        session.tenantId || session.tenantName || (cleanEmail ? deriveTenantFromEmail(cleanEmail) : '');
+      const cleanTenant = isValidConsoleTenantId(rawTenantCandidate)
+        ? normalizeConsoleTenantId(rawTenantCandidate)
+        : '';
       const normRole = session.role ? normalizeRole(toSafeText(session.role)) : ROLES.TENANT_ADMIN;
 
       writeStoredValue([LOGGED_OUT_FLAG_KEY], '');

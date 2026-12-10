@@ -768,7 +768,6 @@ const D1_TABLE_SCHEMAS = [
       decision TEXT NOT NULL DEFAULT 'ALLOW',
       final_decision TEXT NOT NULL DEFAULT 'ALLOW',
       final_action TEXT NOT NULL DEFAULT 'ALLOWED',
-      verdict TEXT NOT NULL DEFAULT 'PERMITIDO',
       risk_score REAL NOT NULL DEFAULT 0,
       execution_latency_ms REAL NOT NULL DEFAULT 0,
       prompt TEXT NOT NULL DEFAULT '',
@@ -2187,12 +2186,24 @@ export default {
       }
 
       if ((path === "/v1/chat/completions" || path === "/api/v1/chat/completions" || path === "/chat/completions") && method === "POST") {
-        const rawBodyText = await request.clone().text().catch(() => "");
+        const rawBodyText = await request.text().catch(() => "");
+        let parsedChatBody = {};
+        if (rawBodyText.trim()) {
+          try {
+            const p = JSON.parse(rawBodyText);
+            if (p && typeof p === "object" && !Array.isArray(p)) {
+              parsedChatBody = p;
+            }
+          } catch {}
+        }
+
         const baseResponse = await runChatGovernancePipeline({
           request,
           env,
           ctx,
           corsHeaders,
+          parsedBody: parsedChatBody,
+          rawBodyText,
           path,
           method,
           clientIp,
@@ -2704,7 +2715,12 @@ export default {
           requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
           fallbackTenant: scopedTenantId
         });
-        if (targetRes.conflict) return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        if (!targetRes.tenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
         const limit = Math.min(200, Math.max(1, Number(urlObj.searchParams.get("limit")) || 50));
         const vaultEngine = new EvidenceVaultEngine(env);
         const traces = await vaultEngine.getTenantTraces(targetRes.tenantId, limit);
@@ -2719,9 +2735,22 @@ export default {
           requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
           fallbackTenant: scopedTenantId
         });
-        if (targetRes.conflict) return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
-        const rows = env.DB
-          ? await env.DB.prepare("SELECT id, email, role, status, created_at FROM users WHERE tenant_id = ? ORDER BY rowid DESC").bind(targetRes.tenantId).all().catch(() => ({ results: [] }))
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        if (!targetRes.tenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
+
+        if (env?.DB) {
+          await ensureD1TablesExist(env.DB);
+        }
+        const rows = env?.DB
+          ? await env.DB
+              .prepare("SELECT rowid AS id, email, name, company, role, is_verified, created_at FROM users WHERE tenant_id = ? ORDER BY rowid DESC")
+              .bind(targetRes.tenantId)
+              .all()
+              .catch(() => ({ results: [] }))
           : { results: [] };
         return jsonResponse({ ok: true, tenantId: targetRes.tenantId, seats: rows?.results || [] }, 200, corsHeaders);
       }
@@ -2736,13 +2765,58 @@ export default {
           requestedTenant: body.tenantId || body.tenant || requestedTenantHeader,
           fallbackTenant: scopedTenantId
         });
-        if (targetRes.conflict) return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        if (!targetRes.tenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
+
+        const targetEmail = sanitizeEmail(body.email || body.userEmail || "");
         const isRevoke = path.endsWith("/revoke");
+        if (!targetEmail || !isValidEmail(targetEmail)) {
+          return jsonResponse({ error: "BAD_REQUEST", message: "Se requiere un 'email' válido para el asiento." }, 400, corsHeaders);
+        }
+
+        if (env?.DB) {
+          await ensureD1TablesExist(env.DB);
+          if (isRevoke) {
+            await env.DB
+              .prepare("DELETE FROM users WHERE email = ? AND tenant_id = ?")
+              .bind(targetEmail, targetRes.tenantId)
+              .run();
+          } else {
+            const seatRole = String(body.role || "OPERATOR_AGENT_USER").trim().toUpperCase();
+            const seatName = String(body.name || targetEmail.split("@")[0]).trim().slice(0, 120);
+            const seatHash = await hashPasswordPbkdf2(crypto.randomUUID());
+            try {
+              await upsertUserRecord(env.DB, {
+                email: targetEmail,
+                passwordHash: seatHash,
+                name: seatName,
+                company: targetRes.tenantId,
+                tenantId: targetRes.tenantId,
+                role: seatRole,
+                isVerified: 1
+              });
+            } catch (conflictErr) {
+              if (conflictErr?.code === "TENANT_USER_CONFLICT") {
+                return jsonResponse(
+                  { error: "TENANT_USER_CONFLICT", message: conflictErr.message },
+                  409,
+                  corsHeaders
+                );
+              }
+              throw conflictErr;
+            }
+          }
+        }
+
         return jsonResponse({
           ok: true,
           tenantId: targetRes.tenantId,
           action: isRevoke ? "REVOKED" : "ASSIGNED",
-          seat: body.email || body.seatId || body.userId || null
+          seat: targetEmail
         }, 200, corsHeaders);
       }
 
@@ -2888,6 +2962,7 @@ export default {
           fallbackTenant: scopedTenantId
         });
         if (targetRes.conflict) return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        if (!targetRes.tenantId) return tenantRequiredResponse(corsHeaders);
         const token = `saare_audit_${crypto.randomUUID().replace(/-/g, "")}`;
         return jsonResponse({
           ok: true,
@@ -2908,6 +2983,7 @@ export default {
           fallbackTenant: scopedTenantId
         });
         if (targetRes.conflict) return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        if (!targetRes.tenantId) return tenantRequiredResponse(corsHeaders);
         return jsonResponse({
           ok: true,
           tenantId: targetRes.tenantId,
@@ -3377,9 +3453,19 @@ export default {
           return jsonResponse({ error: "BAD_REQUEST", message: "Los campos 'to' y 'body' son obligatorios." }, 400, corsHeaders);
         }
 
-        const priorityOrder = Array.isArray(body.priority) ? body.priority : ["twilio", "messagebird", "vonage", "infobip"];
-        const auditTenantId = scopedTenantId;
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: body.tenantId || body.tenant || requestedTenantHeader,
+          fallbackTenant: scopedTenantId || (isGlobalAdmin ? configuredDefaultTenant : "")
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        const auditTenantId = targetRes.tenantId;
         if (!auditTenantId) return tenantRequiredResponse(corsHeaders);
+
+        const priorityOrder = Array.isArray(body.priority) ? body.priority : ["twilio", "messagebird", "vonage", "infobip"];
 
         try {
           const cpaasResult = await CPaaSAdapterManager.sendWithFailover(body, env, priorityOrder);

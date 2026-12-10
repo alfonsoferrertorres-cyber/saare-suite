@@ -39,15 +39,13 @@ function writeSkRegistry(registry) {
 export default function AdministrationView({
   tenantId,
   userEmail,
-  userRole = 'TENANT_ADMIN',
+  userRole = 'CISO_ADMIN',
   licenseStatus = {},
   seats = [],
-  seatsLimit = 5,
+  seatsLimit = 2,
   saareFetch,
-  onOpenAuthModal,
   onOpenSeatsModal,
   onRefreshSeats,
-  onDownloadGpo,
   onOpenDeployHub
 }) {
   const [licenseKeyInput, setLicenseKeyInput] = useState('');
@@ -60,13 +58,9 @@ export default function AdministrationView({
   const [copiedSkId, setCopiedSkId] = useState('');
   const [skRegistry, setSkRegistry] = useState(() => readSkRegistry());
 
-  const [auditToken, setAuditToken] = useState('');
-  const [copiedToken, setCopiedToken] = useState(false);
-  const [generatingToken, setGeneratingToken] = useState(false);
-  const [tokenError, setTokenError] = useState('');
-
   const hasValidTenant = isValidTenantCode(tenantId || '');
   const normalizedTenant = hasValidTenant ? sanitizeTenantCode(tenantId) : 'SIN_TENANT';
+  const effectiveSeatsLimit = Math.max(1, Number(seatsLimit) || 2);
   const isTenantAdmin = ADMIN_ROLES.has(String(userRole || '').toUpperCase());
 
   const tenantSkState = useMemo(() => {
@@ -80,6 +74,11 @@ export default function AdministrationView({
     }
     return { totalIssued: 0, activeKey: '', keys: [] };
   }, [skRegistry, normalizedTenant]);
+
+  const usedSeatsCount = Math.max(
+    Array.isArray(seats) ? seats.length : 0,
+    tenantSkState.totalIssued
+  );
 
   useEffect(() => {
     if (typeof onRefreshSeats === 'function' && hasValidTenant) {
@@ -159,14 +158,21 @@ export default function AdministrationView({
     if (!hasValidTenant) {
       setSkFeedback({
         type: 'error',
-        message: 'Selecciona un Tenant ID válido antes de generar una credencial sk_saare.'
+        message: 'Inicia sesión con un correo válido antes de generar una credencial sk_saare.'
       });
       return;
     }
     if (!isTenantAdmin) {
       setSkFeedback({
         type: 'error',
-        message: 'Tu rol actual no tiene permisos de administración para emitir claves de asiento.'
+        message: 'Tu rol actual no tiene permisos para emitir credenciales sk_saare.'
+      });
+      return;
+    }
+    if (usedSeatsCount >= effectiveSeatsLimit) {
+      setSkFeedback({
+        type: 'error',
+        message: `Has alcanzado el límite de ${effectiveSeatsLimit} asientos de tu plan actual.`
       });
       return;
     }
@@ -174,8 +180,8 @@ export default function AdministrationView({
     setGeneratingSk(true);
     setSkFeedback(null);
 
-    const nextSeatCounter = tenantSkState.totalIssued + 1;
-    const assignee = seatAssigneeInput.trim().toLowerCase() || userEmail || 'agente@tenant.local';
+    const nextSeatCounter = usedSeatsCount + 1;
+    const assignee = seatAssigneeInput.trim().toLowerCase() || userEmail || '';
     const entropy = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`.toLowerCase();
     let issuedSk = `sk_saare_${normalizedTenant.toLowerCase()}_s${nextSeatCounter}_${entropy}`;
     let persistedOnServer = false;
@@ -185,6 +191,7 @@ export default function AdministrationView({
         method: 'POST',
         body: JSON.stringify({
           tenantId: normalizedTenant,
+          ownerEmail: userEmail,
           issuedBy: userEmail,
           assigneeEmail: assignee,
           role: userRole,
@@ -193,7 +200,8 @@ export default function AdministrationView({
           scope: 'AGENT_SEAT_RUNTIME_CREDENTIAL'
         })
       });
-      const candidate = serverResp?.apiKey || serverResp?.key || serverResp?.token || serverResp?.data?.token;
+      const candidate =
+        serverResp?.apiKey || serverResp?.key || serverResp?.token || serverResp?.data?.token;
       if (typeof candidate === 'string' && candidate.trim()) {
         issuedSk = candidate.trim();
         persistedOnServer = true;
@@ -204,7 +212,7 @@ export default function AdministrationView({
       id: `SEAT-KEY-${nextSeatCounter}-${Date.now()}`,
       seatNumber: nextSeatCounter,
       key: issuedSk,
-      assignee,
+      assignee: assignee || userEmail || 'operador',
       issuedBy: userEmail || 'admin',
       issuedAt: new Date().toISOString(),
       status: 'ACTIVE',
@@ -229,20 +237,22 @@ export default function AdministrationView({
     setSkFeedback({
       type: 'success',
       message: persistedOnServer
-        ? `Credencial sk_saare generada y registrada en servidor (Asiento #${nextSeatCounter}).`
-        : `Credencial sk_saare #${nextSeatCounter} emitida y vinculada en consola/nodo (pendiente de alta en backend si el endpoint requiere sesión previa).`
+        ? `Credencial sk_saare generada y registrada (Asiento #${nextSeatCounter}).`
+        : `Credencial sk_saare #${nextSeatCounter} emitida y sincronizada con el nodo.`
     });
     setGeneratingSk(false);
   }, [
     generatingSk,
     hasValidTenant,
     isTenantAdmin,
-    tenantSkState,
+    usedSeatsCount,
+    effectiveSeatsLimit,
     seatAssigneeInput,
     userEmail,
     normalizedTenant,
     invokeApi,
     userRole,
+    tenantSkState.keys,
     skRegistry,
     syncKeyWithBrowserNode
   ]);
@@ -265,7 +275,7 @@ export default function AdministrationView({
       if (!hasValidTenant) {
         setLicenseFeedback({
           type: 'error',
-          message: 'Selecciona un Tenant ID válido antes de activar la licencia.'
+          message: 'Inicia sesión con un correo válido antes de vincular la clave.'
         });
         return;
       }
@@ -282,7 +292,7 @@ export default function AdministrationView({
           })
         });
         if (res && res.ok === false) {
-          throw new Error(res.error || res.message || 'No se pudo validar la clave de licencia.');
+          throw new Error(res.error || res.message || 'No se pudo validar la clave.');
         }
 
         if (trimmedKey.startsWith('sk_saare_')) {
@@ -300,13 +310,13 @@ export default function AdministrationView({
 
         setLicenseFeedback({
           type: 'success',
-          message: res?.message || 'Credencial verificada y vinculada al nodo L7.'
+          message: res?.message || 'Credencial verificada y vinculada al nodo.'
         });
         setLicenseKeyInput('');
       } catch (err) {
         setLicenseFeedback({
           type: 'error',
-          message: err?.message || 'No se pudo validar la clave de licencia.'
+          message: err?.message || 'No se pudo validar la clave.'
         });
       } finally {
         setVerifyingLicense(false);
@@ -325,50 +335,6 @@ export default function AdministrationView({
     ]
   );
 
-  const handleGenerateAuditToken = useCallback(async () => {
-    if (generatingToken) return;
-    if (!hasValidTenant) {
-      setTokenError('Selecciona un Tenant ID válido antes de emitir un token de auditoría.');
-      return;
-    }
-
-    setGeneratingToken(true);
-    setTokenError('');
-    setCopiedToken(false);
-    try {
-      const res = await invokeApi('/api/v1/auth/audit-token', {
-        method: 'POST',
-        body: JSON.stringify({
-          tenantId: normalizedTenant,
-          scope: 'READ_ONLY_FORENSIC_AUDIT'
-        })
-      });
-      if (res && res.ok === false) {
-        throw new Error(res.error || res.message || 'Error al emitir token de auditoría externa.');
-      }
-      const issued = res?.token || res?.data?.token || '';
-      if (!issued) {
-        throw new Error('El plano de control no devolvió un token de auditoría.');
-      }
-      setAuditToken(issued);
-    } catch (err) {
-      setTokenError(err?.message || 'Error al emitir token de auditoría externa.');
-    } finally {
-      setGeneratingToken(false);
-    }
-  }, [generatingToken, hasValidTenant, invokeApi, normalizedTenant]);
-
-  const handleCopyToken = useCallback(async () => {
-    if (!auditToken || typeof navigator === 'undefined' || !navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(auditToken);
-      setCopiedToken(true);
-      setTimeout(() => setCopiedToken(false), 2000);
-    } catch {
-      setCopiedToken(false);
-    }
-  }, [auditToken]);
-
   const handleOpenSeatsManager = () => {
     if (typeof onOpenSeatsModal === 'function') {
       onOpenSeatsModal(hasValidTenant ? normalizedTenant : '');
@@ -383,69 +349,47 @@ export default function AdministrationView({
   );
 
   return (
-    <section className="space-y-6" aria-label="Administración del Tenant y Licencias">
+    <section className="space-y-6" aria-label="Administración del Tenant y Asientos">
       <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center">
         <div>
-          <h2 className="text-xl font-bold text-white">Administración &amp; Soberanía del Tenant</h2>
+          <h2 className="text-xl font-bold text-white">Administración &amp; Asientos del Tenant</h2>
           <p className="text-sm text-zinc-400">
-            Organización: <span className="font-mono text-zinc-200">{normalizedTenant}</span> ·
-            Operador: <span className="text-zinc-200">{userEmail || 'Sesión local'}</span> ·
+            Tenant: <span className="font-mono text-zinc-200">{normalizedTenant}</span> ·
+            Correo validado: <span className="text-zinc-200">{userEmail || 'No identificado'}</span> ·
             Control Plane: <span className="font-mono text-zinc-300">{API_ENDPOINTS.baseUrl}</span>
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {typeof onOpenDeployHub === 'function' && (
-            <button
-              type="button"
-              onClick={onOpenDeployHub}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
-            >
-              Despliegue Nodo L7
-            </button>
-          )}
-          {typeof onDownloadGpo === 'function' && (
-            <button
-              type="button"
-              onClick={onDownloadGpo}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
-            >
-              Descargar GPO (.reg)
-            </button>
-          )}
-          {typeof onOpenAuthModal === 'function' && (
-            <button
-              type="button"
-              onClick={() => onOpenAuthModal('LOGIN')}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
-            >
-              Cambiar credenciales / Sesión
-            </button>
-          )}
-        </div>
+        {typeof onOpenDeployHub === 'function' && (
+          <button
+            type="button"
+            onClick={onOpenDeployHub}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+          >
+            Despliegue Nodo L7
+          </button>
+        )}
       </div>
 
-      {/* EMISIÓN DE CREDENCIALES SK_SAARE POR ASIENTO Y CONTABILIDAD DE BILLING */}
       <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/80 p-5">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
             <h3 className="font-semibold text-white">
-              Emisión de Credenciales de Asiento (sk_saare) &amp; Contabilidad del Tenant
+              Credenciales sk_saare por Asiento
             </h3>
             <p className="text-xs text-zinc-400">
-              Genera claves de acceso para cada agente o nodo subordinado y contabiliza el total de
-              asientos emitidos por el administrador del tenant.
+              Emite claves sk_saare ligadas al correo validado y al tenant para operar con tus asientos.
             </p>
           </div>
           <div className="flex items-center gap-3 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2">
             <div className="text-right">
               <div className="text-[10px] uppercase tracking-wider text-zinc-400">
-                Códigos sk_saare emitidos (Facturable)
+                Asientos / Claves emitidas
               </div>
               <div className="font-mono text-base font-bold text-emerald-400">
-                {tenantSkState.totalIssued}{' '}
+                {usedSeatsCount}{' '}
                 <span className="text-xs font-normal text-zinc-400">
-                  / {seatsLimit} plazas máx.
+                  / {effectiveSeatsLimit} plazas
                 </span>
               </div>
             </div>
@@ -454,27 +398,21 @@ export default function AdministrationView({
 
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
-            type="text"
+            type="email"
             value={seatAssigneeInput}
             onChange={(e) => setSeatAssigneeInput(e.target.value)}
-            placeholder="Correo del operador o identificador del agente (opcional)"
+            placeholder="Correo del operador del asiento (opcional)"
             className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white placeholder-zinc-500"
           />
           <button
             type="button"
             onClick={handleGenerateSkSaareCredential}
-            disabled={generatingSk || !isTenantAdmin}
+            disabled={generatingSk || !isTenantAdmin || usedSeatsCount >= effectiveSeatsLimit}
             className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
           >
             {generatingSk ? 'Emitiendo sk_saare...' : 'Generar Credencial sk_saare (+1 Asiento)'}
           </button>
         </div>
-
-        {!isTenantAdmin && (
-          <p className="text-xs text-amber-400">
-            Solo los perfiles administradores del tenant pueden emitir nuevas credenciales sk_saare.
-          </p>
-        )}
 
         {skFeedback && (
           <div
@@ -492,8 +430,8 @@ export default function AdministrationView({
         {tenantSkState.keys.length > 0 && (
           <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/80 p-3">
             <div className="flex items-center justify-between text-[11px] uppercase text-zinc-400">
-              <span>Registro de claves emitidas en {normalizedTenant}</span>
-              <span>Total histórico: {tenantSkState.totalIssued}</span>
+              <span>Claves emitidas en {normalizedTenant}</span>
+              <span>Total: {usedSeatsCount}</span>
             </div>
             <div className="max-h-52 space-y-2 overflow-y-auto">
               {tenantSkState.keys.map((item) => (
@@ -506,8 +444,6 @@ export default function AdministrationView({
                       <span className="font-bold text-zinc-200">Asiento #{item.seatNumber}</span>
                       <span>·</span>
                       <span className="truncate">{item.assignee}</span>
-                      <span>·</span>
-                      <span>{new Date(item.issuedAt).toLocaleString('es-ES')}</span>
                     </div>
                     <code className="block truncate font-mono text-xs text-emerald-300">
                       {item.key}
@@ -519,7 +455,7 @@ export default function AdministrationView({
                       onClick={() => syncKeyWithBrowserNode(item.key, item.seatNumber, item.assignee)}
                       className="rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800"
                     >
-                      Inyectar en Nodo L7
+                      Inyectar en Nodo
                     </button>
                     <button
                       type="button"
@@ -539,18 +475,18 @@ export default function AdministrationView({
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5">
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-white">Estado de Licencia SAARE</h3>
+            <h3 className="font-semibold text-white">Estado de Licencia / Clave</h3>
             <StatusPill status={isLicenseActive ? 'ACTIVE' : 'PENDING'} />
           </div>
 
           <p className="text-xs text-zinc-400">
             Plan actual:{' '}
-            <strong className="text-zinc-200">{licenseStatus?.plan || 'PRO_ENTERPRISE'}</strong>
+            <strong className="text-zinc-200">{licenseStatus?.plan || 'TRIAL_2_SEATS'}</strong>
           </p>
 
           <form onSubmit={handleVerifyCredential} className="space-y-3">
             <label htmlFor="saare-license-key" className="block text-xs font-medium text-zinc-300">
-              Activar o vincular clave de licencia / sk_saare
+              Vincular clave sk_saare o licencia
             </label>
             <div className="flex gap-2">
               <input
@@ -558,7 +494,7 @@ export default function AdministrationView({
                 type="text"
                 value={licenseKeyInput}
                 onChange={(e) => setLicenseKeyInput(e.target.value)}
-                placeholder="sk_saare_... o SAARE-XXXX-XXXX"
+                placeholder="sk_saare_..."
                 className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-500"
               />
               <button
@@ -587,20 +523,20 @@ export default function AdministrationView({
 
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5">
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-white">Gestión de Plazas (Seats)</h3>
+            <h3 className="font-semibold text-white">Gestión de Asientos</h3>
             <span className="font-mono text-xs text-zinc-300">
-              {Math.max(seats.length, tenantSkState.totalIssued)} / {seatsLimit} asignadas
+              {usedSeatsCount} / {effectiveSeatsLimit} asignados
             </span>
           </div>
 
           <ProgressBar
-            label="Ocupación de licencias y claves emitidas"
-            value={Math.max(seats.length, tenantSkState.totalIssued)}
-            max={seatsLimit}
+            label="Ocupación de asientos del tenant"
+            value={usedSeatsCount}
+            max={effectiveSeatsLimit}
           />
 
           <p className="text-xs text-zinc-400">
-            Sincronizado con las plazas activas y el contador de credenciales emitidas del tenant.
+            Administra los correos y roles asignados dentro del cupo de asientos de tu tenant.
           </p>
 
           <button
@@ -608,56 +544,8 @@ export default function AdministrationView({
             onClick={handleOpenSeatsManager}
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-100 hover:bg-zinc-800"
           >
-            Administrar usuarios y plazas
+            Administrar asientos
           </button>
-        </div>
-
-        <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5 lg:col-span-2">
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div>
-              <h3 className="font-semibold text-white">Token de Auditoría Forense (Solo Lectura)</h3>
-              <p className="text-xs text-zinc-400">
-                Genera un token temporal firmado para auditores externos o certificadores ISO 42001.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleGenerateAuditToken}
-              disabled={generatingToken}
-              className="rounded-lg bg-zinc-800 px-4 py-2 text-xs font-semibold text-white hover:bg-red-600 disabled:opacity-50"
-            >
-              {generatingToken ? 'Generando...' : 'Emitir Token de Auditoría'}
-            </button>
-          </div>
-
-          {tokenError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-500/40 bg-red-950/40 p-3 text-xs text-red-300"
-            >
-              {tokenError}
-            </div>
-          )}
-
-          {auditToken && (
-            <div className="space-y-2 rounded-lg border border-zinc-700 bg-zinc-900 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] uppercase text-zinc-400">
-                  Token generado (cópialo ahora):
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyToken}
-                  className="rounded border border-zinc-600 bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700"
-                >
-                  {copiedToken ? 'Copiado' : 'Copiar token'}
-                </button>
-              </div>
-              <code className="block break-all font-mono text-xs text-emerald-300">
-                {auditToken}
-              </code>
-            </div>
-          )}
         </div>
       </div>
     </section>

@@ -14,7 +14,7 @@ const DEFAULT_TIMEOUT_MS = 15000;
 const ROUTE_MODE_KEY = 'SAARE_ROUTE_MODE';
 const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
 
-const TOKEN_KEYS = ['saare_auth_token', 'saare_token'];
+const TOKEN_KEYS = ['saare_auth_token', 'saare_token', 'saare_api_key'];
 const TENANT_KEYS = ['saare_tenant_domain', 'saare_tenant'];
 const USER_KEYS = ['saare_user_email'];
 const ROLE_KEYS = ['saare_user_role'];
@@ -374,18 +374,18 @@ export const apiService = {
     const cleanToken = sanitizeTokenValue(nextToken);
     if (cleanToken) {
       writeStorage(LOGGED_OUT_FLAG_KEY, '');
-      writeStorageKeys(TOKEN_KEYS, cleanToken);
+      writeStorageKeys(['saare_auth_token', 'saare_token'], cleanToken);
       if (tenantId && isValidTenantCode(tenantId)) {
         writeStorageKeys(TENANT_KEYS, sanitizeTenantCode(tenantId));
       }
     } else {
-      writeStorageKeys(TOKEN_KEYS, '');
+      writeStorageKeys(['saare_auth_token', 'saare_token'], '');
     }
     return cleanToken;
   },
 
   clearToken() {
-    writeStorageKeys(TOKEN_KEYS, '');
+    writeStorageKeys(['saare_auth_token', 'saare_token'], '');
   },
 
   setSession({ token, tenant, email, role } = {}) {
@@ -567,6 +567,60 @@ export const apiService = {
     };
   },
 
+  async listSeats(overrideTenant = '') {
+    const { tenant } = getAuthContext();
+    const targetTenant = isValidTenantCode(overrideTenant || tenant)
+      ? sanitizeTenantCode(overrideTenant || tenant)
+      : '';
+    if (!targetTenant) {
+      return { maxSeats: 2, usedSeats: 0, users: [] };
+    }
+    const res = await saareFetch(`/executive/seats?tenant=${encodeURIComponent(targetTenant)}`, {
+      method: 'GET',
+      overrideTenant: targetTenant
+    });
+    const data = await safeParseJson(res);
+    if (!res.ok) {
+      const err = new Error(data?.message || data?.error || `Error consultando asientos (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
+    const users = Array.isArray(data?.users) ? data.users : Array.isArray(data?.seats) ? data.seats : [];
+    const maxSeats = Math.max(1, Number(data?.maxSeats ?? data?.seatsLimit) || 2);
+    const usedSeats = Number.isFinite(Number(data?.usedSeats)) ? Number(data.usedSeats) : users.length;
+    return { maxSeats, usedSeats, users };
+  },
+
+  async assignSeat({ email = '', name = '', role = 'DPO_GRC_LEVEL_2', tenantId = '' } = {}) {
+    const { tenant, user } = getAuthContext();
+    const targetTenant = isValidTenantCode(tenantId || tenant)
+      ? sanitizeTenantCode(tenantId || tenant)
+      : '';
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!targetTenant || !cleanEmail) {
+      throw new Error('Se requiere un Tenant ID válido y el correo del operador.');
+    }
+    const res = await saareFetch('/executive/seats/assign', {
+      method: 'POST',
+      overrideTenant: targetTenant,
+      body: JSON.stringify({
+        tenantId: targetTenant,
+        tenant: targetTenant,
+        email: cleanEmail,
+        name: String(name || cleanEmail.split('@')[0]).trim(),
+        role: String(role || 'DPO_GRC_LEVEL_2').trim(),
+        ownerEmail: user
+      })
+    });
+    const data = await safeParseJson(res);
+    if (!res.ok) {
+      const err = new Error(data?.message || data?.error || `Error asignando asiento (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  },
+
   async revokeExecutiveSeat(overrideTenant = '', email = '') {
     const { tenant } = getAuthContext();
     const targetTenant = isValidTenantCode(overrideTenant || tenant)
@@ -578,7 +632,7 @@ export const apiService = {
       throw new Error('Se requiere un Tenant ID válido y el correo electrónico del asiento a revocar.');
     }
 
-    const res = await saareFetch('/tenants/seats/revoke', {
+    const res = await saareFetch('/executive/seats/revoke', {
       method: 'POST',
       overrideTenant: targetTenant,
       body: JSON.stringify({
@@ -636,7 +690,7 @@ export const apiService = {
   },
 
   clearSession() {
-    writeStorageKeys(TOKEN_KEYS, '');
+    writeStorageKeys(['saare_auth_token', 'saare_token'], '');
     writeStorageKeys(TENANT_KEYS, '');
     writeStorageKeys(USER_KEYS, '');
     writeStorageKeys(ROLE_KEYS, '');
@@ -699,7 +753,7 @@ export const apiService = {
     ).trim();
 
     writeStorage(LOGGED_OUT_FLAG_KEY, '');
-    if (token) writeStorageKeys(TOKEN_KEYS, token);
+    if (token) writeStorageKeys(['saare_auth_token', 'saare_token'], token);
     if (resolvedTenant) writeStorageKeys(TENANT_KEYS, resolvedTenant);
     if (resolvedEmail) writeStorageKeys(USER_KEYS, resolvedEmail);
     if (resolvedRole) writeStorageKeys(ROLE_KEYS, resolvedRole);
