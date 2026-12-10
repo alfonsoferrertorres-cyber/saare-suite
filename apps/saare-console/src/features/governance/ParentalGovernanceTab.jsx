@@ -1,6 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { StatusPill } from '../../components/SharedUI';
-import { sanitizeTenantCode, isValidTenantCode } from '../../services/apiService';
+import {
+  sanitizeTenantCode,
+  isValidTenantCode,
+  saareFetch as defaultSaareFetch
+} from '../../services/apiService';
 
 const LEGAL_AGE_PROFILES = [
   {
@@ -35,6 +39,23 @@ const LEGAL_AGE_PROFILES = [
 
 const VALID_AGES = new Set(['13', '14', '16', '18']);
 
+function readLocalParentalPolicy(tenantCode) {
+  if (!tenantCode) return null;
+  try {
+    const raw = localStorage.getItem(`saare_parental_policy_${tenantCode}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalParentalPolicy(tenantCode, payload) {
+  if (!tenantCode) return;
+  try {
+    localStorage.setItem(`saare_parental_policy_${tenantCode}`, JSON.stringify(payload));
+  } catch {}
+}
+
 export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
   const [strictMinorMode, setStrictMinorMode] = useState(true);
   const [ageThreshold, setAgeThreshold] = useState('16');
@@ -46,13 +67,42 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
   const [isError, setIsError] = useState(false);
 
   const cleanBaseTenant = isValidTenantCode(tenantId) ? sanitizeTenantCode(tenantId) : '';
+  const fetchClient = typeof saareFetch === 'function' ? saareFetch : defaultSaareFetch;
+
+  const applyPolicyObject = useCallback((data) => {
+    if (!data || typeof data !== 'object' || data.error) return;
+    if (typeof data.strictMinorMode === 'boolean') {
+      setStrictMinorMode(data.strictMinorMode);
+    }
+    if (data.ageThreshold !== undefined && data.ageThreshold !== null) {
+      const parsedAge = String(data.ageThreshold);
+      if (VALID_AGES.has(parsedAge)) {
+        setAgeThreshold(parsedAge);
+      }
+    }
+    if (typeof data.blockSelfHarmAndGrooming === 'boolean') {
+      setBlockSelfHarmAndGrooming(data.blockSelfHarmAndGrooming);
+    }
+    if (data.linkedAgentEmail) {
+      setLinkedAgentEmail(String(data.linkedAgentEmail));
+    }
+    if (data.linkedMinorTenantId && isValidTenantCode(data.linkedMinorTenantId)) {
+      setLinkedMinorTenantId(sanitizeTenantCode(data.linkedMinorTenantId));
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
+    if (!cleanBaseTenant) return;
+
+    const cached = readLocalParentalPolicy(cleanBaseTenant);
+    if (cached && active) {
+      applyPolicyObject(cached);
+    }
+
     async function loadCurrentPolicy() {
-      if (typeof saareFetch !== 'function' || !cleanBaseTenant) return;
       try {
-        const res = await saareFetch(
+        const res = await fetchClient(
           `/api/v1/parental/policy?tenant=${encodeURIComponent(cleanBaseTenant)}`,
           {
             method: 'GET',
@@ -62,36 +112,21 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
         if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
           return;
         }
-        const data = res && typeof res.json === 'function' ? await res.json().catch(() => null) : res;
+        const data =
+          res && typeof res.json === 'function' ? await res.json().catch(() => null) : res;
         if (!active || !data || typeof data !== 'object' || data.error) return;
-
-        if (typeof data.strictMinorMode === 'boolean') {
-          setStrictMinorMode(data.strictMinorMode);
-        }
-        if (data.ageThreshold !== undefined && data.ageThreshold !== null) {
-          const parsedAge = String(data.ageThreshold);
-          if (VALID_AGES.has(parsedAge)) {
-            setAgeThreshold(parsedAge);
-          }
-        }
-        if (typeof data.blockSelfHarmAndGrooming === 'boolean') {
-          setBlockSelfHarmAndGrooming(data.blockSelfHarmAndGrooming);
-        }
-        if (data.linkedAgentEmail) {
-          setLinkedAgentEmail(String(data.linkedAgentEmail));
-        }
-        if (data.linkedMinorTenantId && isValidTenantCode(data.linkedMinorTenantId)) {
-          setLinkedMinorTenantId(sanitizeTenantCode(data.linkedMinorTenantId));
-        }
+        applyPolicyObject(data);
+        writeLocalParentalPolicy(cleanBaseTenant, data);
       } catch {
-        // Conserva valores por defecto si no hay conexión al backend
+        // Conserva caché local o valores por defecto si no hay conexión
       }
     }
+
     loadCurrentPolicy();
     return () => {
       active = false;
     };
-  }, [cleanBaseTenant, saareFetch]);
+  }, [cleanBaseTenant, fetchClient, applyPolicyObject]);
 
   const handleSaveSettings = async (e) => {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
@@ -119,35 +154,56 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
     }
 
     const cleanEmail = linkedAgentEmail.trim().toLowerCase();
+    const policyPayload = {
+      parentTenantId: cleanBaseTenant || targetTenant,
+      tenantId: targetTenant,
+      linkedAgentEmail: cleanEmail,
+      strictMinorMode,
+      ageThreshold: Number(ageThreshold),
+      blockSelfHarmAndGrooming,
+      updatedAt: new Date().toISOString()
+    };
 
     try {
-      if (typeof saareFetch === 'function') {
-        const res = await saareFetch('/api/v1/parental/policy', {
-          method: 'POST',
-          overrideTenant: targetTenant,
-          body: JSON.stringify({
-            parentTenantId: cleanBaseTenant || targetTenant,
-            tenantId: targetTenant,
-            linkedAgentEmail: cleanEmail,
-            strictMinorMode,
-            ageThreshold: Number(ageThreshold),
-            blockSelfHarmAndGrooming,
-          }),
-        });
+      const res = await fetchClient('/api/v1/parental/policy', {
+        method: 'POST',
+        overrideTenant: targetTenant,
+        body: JSON.stringify(policyPayload)
+      });
 
-        if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
-          const errBody = typeof res.json === 'function' ? await res.json().catch(() => ({})) : {};
-          throw new Error(errBody?.message || errBody?.error || `HTTP ${res.status || 400}`);
-        }
+      if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
+        const errBody =
+          typeof res.json === 'function' ? await res.json().catch(() => ({})) : {};
+        throw new Error(errBody?.message || errBody?.error || `HTTP ${res.status || 400}`);
       }
+
+      writeLocalParentalPolicy(targetTenant, policyPayload);
+      if (cleanBaseTenant && cleanBaseTenant !== targetTenant) {
+        writeLocalParentalPolicy(cleanBaseTenant, policyPayload);
+      }
+
+      try {
+        window.postMessage(
+          {
+            source: 'SAARE_CONSOLE_WEB',
+            type: 'SAARE_PARENTAL_POLICY_UPDATED',
+            payload: policyPayload,
+            ...policyPayload
+          },
+          window.location.origin
+        );
+      } catch {}
 
       setIsError(false);
       setStatusMessage(
         `Reglas de edad (${ageThreshold} años) aplicadas sobre ${targetTenant}${cleanEmail ? ` (${cleanEmail})` : ''}.`
       );
     } catch (err) {
+      writeLocalParentalPolicy(targetTenant, policyPayload);
       setIsError(true);
-      setStatusMessage(err?.message || 'Error al guardar la configuración de protección.');
+      setStatusMessage(
+        `${err?.message || 'Error al guardar en servidor'}. Guardado en respaldo local para ${targetTenant}.`
+      );
     } finally {
       setSaving(false);
     }
@@ -198,7 +254,10 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <label htmlFor="parental-agent-email" className="mb-1 block text-xs font-medium text-zinc-300">
+          <label
+            htmlFor="parental-agent-email"
+            className="mb-1 block text-xs font-medium text-zinc-300"
+          >
             Correo del agente / menor vinculado
           </label>
           <input
@@ -211,7 +270,10 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
           />
         </div>
         <div>
-          <label htmlFor="parental-minor-tenant" className="mb-1 block text-xs font-medium text-zinc-300">
+          <label
+            htmlFor="parental-minor-tenant"
+            className="mb-1 block text-xs font-medium text-zinc-300"
+          >
             Tenant vinculado (vacío = {cleanBaseTenant || tenantId || 'ACTIVO'})
           </label>
           <input
@@ -251,7 +313,9 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
             className="mt-1 h-4 w-4 accent-red-600"
           />
           <label htmlFor="parental-safety-filter" className="text-xs text-zinc-200">
-            <span className="block font-semibold text-white">Escudo Anti-Autolesión y Grooming</span>
+            <span className="block font-semibold text-white">
+              Escudo Anti-Autolesión y Grooming
+            </span>
             Cortafuegos determinista inmediato con registro de auditoría local sin fuga de datos.
           </label>
         </div>

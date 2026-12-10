@@ -3,6 +3,17 @@ import { StatusPill, ProgressBar } from '../../components/SharedUI';
 import { useExtensionBridge } from '../../components/hooks/useExtensionBridge';
 import { sanitizeTenantCode, isValidTenantCode } from '../../services/apiService';
 
+function readIssuedSeatsCount(tenantCode) {
+  if (!tenantCode) return 0;
+  try {
+    const raw = localStorage.getItem('saare_tenant_sk_registry_v1');
+    const parsed = raw ? JSON.parse(raw) : {};
+    return Number(parsed?.[tenantCode]?.totalIssued || 0);
+  } catch {
+    return 0;
+  }
+}
+
 export default function OverviewView({
   tenantId,
   auditStats = {},
@@ -24,16 +35,36 @@ export default function OverviewView({
   const [revoking, setRevoking] = useState(false);
   const [revokeFeedback, setRevokeFeedback] = useState(null);
 
-  const totalIntercepted = Number(auditStats?.totalIntercepted ?? bridgeTraces.length ?? 0);
-  const blockedCount = Number(auditStats?.blockedCount ?? 0);
-  const redactedCount = Number(auditStats?.redactedCount ?? 0);
+  const totalIntercepted = Number(
+    auditStats?.totalIntercepted ?? auditStats?.totalTraces ?? bridgeTraces.length ?? 0
+  );
+  const blockedCount = Number(
+    auditStats?.blockedCount ?? auditStats?.blockedTraces ?? 0
+  );
+  const redactedCount = Number(
+    auditStats?.redactedCount ?? auditStats?.redactedTraces ?? 0
+  );
+
+  const rawCompliance =
+    auditStats?.complianceScore ?? auditStats?.compliancePercent ?? auditStats?.score;
   const hasComplianceScore =
-    auditStats?.complianceScore !== undefined &&
-    auditStats?.complianceScore !== null &&
-    Number.isFinite(Number(auditStats.complianceScore));
+    rawCompliance !== undefined &&
+    rawCompliance !== null &&
+    rawCompliance !== '' &&
+    Number.isFinite(Number(rawCompliance));
   const complianceScore = hasComplianceScore
-    ? Math.max(0, Math.min(100, Number(auditStats.complianceScore)))
+    ? Math.max(0, Math.min(100, Number(rawCompliance)))
     : 0;
+
+  const issuedSeatsCount = useMemo(
+    () => Math.max(Array.isArray(seats) ? seats.length : 0, readIssuedSeatsCount(normalizedTenant)),
+    [seats, normalizedTenant]
+  );
+
+  const handleNavigate = (routeKey) => {
+    if (typeof onNavigateTab !== 'function') return;
+    onNavigateTab(String(routeKey || '').toLowerCase());
+  };
 
   const handleRevokeClick = async (e) => {
     e.preventDefault();
@@ -61,7 +92,11 @@ export default function OverviewView({
 
     setRevoking(true);
     try {
-      await onRevokeSeat({ email: targetEmail, tenantId: normalizedTenant, tenant: normalizedTenant });
+      await onRevokeSeat({
+        email: targetEmail,
+        tenantId: normalizedTenant,
+        tenant: normalizedTenant,
+      });
       setSeatEmailToRevoke('');
       setConfirmRevoke(false);
       setRevokeFeedback({
@@ -102,7 +137,7 @@ export default function OverviewView({
           <button
             type="button"
             onClick={() => typeof requestExtensionSync === 'function' && requestExtensionSync()}
-            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 cursor-pointer"
           >
             Sincronizar Bridge
           </button>
@@ -146,7 +181,7 @@ export default function OverviewView({
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-white">Revocación Rápida de Asiento</h3>
             <span className="font-mono text-xs text-zinc-400">
-              {seats.length}/{seatsLimit} plazas
+              {issuedSeatsCount}/{seatsLimit} plazas
             </span>
           </div>
 
@@ -171,7 +206,7 @@ export default function OverviewView({
               <button
                 type="submit"
                 disabled={revoking || !seatEmailToRevoke.trim()}
-                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-40 ${
+                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-40 cursor-pointer ${
                   confirmRevoke
                     ? 'bg-red-700 ring-2 ring-red-400 hover:bg-red-600'
                     : 'bg-zinc-800 hover:bg-red-600'
@@ -207,22 +242,22 @@ export default function OverviewView({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => typeof onNavigateTab === 'function' && onNavigateTab('EVIDENCE')}
-              className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500"
+              onClick={() => handleNavigate('evidence')}
+              className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500 cursor-pointer"
             >
               Ver Evidencias &amp; Sellado
             </button>
             <button
               type="button"
-              onClick={() => typeof onNavigateTab === 'function' && onNavigateTab('RUNTIME')}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              onClick={() => handleNavigate('runtime')}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 cursor-pointer"
             >
               Inspeccionar Runtime
             </button>
             <button
               type="button"
-              onClick={() => typeof onNavigateTab === 'function' && onNavigateTab('GOVERNANCE')}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              onClick={() => handleNavigate('governance')}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 cursor-pointer"
             >
               Matriz GRC
             </button>

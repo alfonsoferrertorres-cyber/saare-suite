@@ -44,11 +44,24 @@ function resolveTraceHash(item) {
   );
 }
 
+function resolveTraceDecision(item) {
+  const raw = String(item?.decision || item?.status || item?.verdict || 'ALLOW')
+    .trim()
+    .toUpperCase();
+  if (raw === 'RECHAZADO' || raw === 'REJECTED') return 'DENY';
+  if (raw === 'PERMITIDO') return 'ALLOW';
+  return raw || 'ALLOW';
+}
+
 export default function EvidenceView({
   tenantId,
   traces = [],
   onSealBatch,
   onExportManifest,
+  onInspectJson,
+  onAuditEvidence,
+  onOpenFriaModal,
+  onOpenReportModal,
 }) {
   const hasValidTenant = isValidTenantCode(tenantId || '');
   const normalizedTenant = useMemo(
@@ -105,7 +118,7 @@ export default function EvidenceView({
   const filteredTraces = useMemo(() => {
     if (filterDecision === 'ALL') return combinedTraces;
     return combinedTraces.filter((t) => {
-      const val = String(t?.decision || t?.status || t?.verdict || '').toUpperCase();
+      const val = resolveTraceDecision(t);
       if (filterDecision === 'DENY' || filterDecision === 'BLOCK') {
         return val === 'DENY' || val === 'BLOCK' || val.includes('DENY') || val.includes('BLOCK');
       }
@@ -155,7 +168,10 @@ export default function EvidenceView({
     setIsErrorFeedback(false);
     try {
       if (typeof onSealBatch === 'function') {
-        await onSealBatch(filteredTraces, normalizedTenant);
+        const result = await onSealBatch(filteredTraces, normalizedTenant);
+        if (result && (result.ok === false || result.error)) {
+          throw new Error(result.error || 'No se pudo completar el sellado del lote.');
+        }
       } else if (typeof apiService?.sealMerkleBatch === 'function') {
         const res = await apiService.sealMerkleBatch({
           tenantId: normalizedTenant,
@@ -212,6 +228,9 @@ export default function EvidenceView({
     [onExportManifest, exportScheduleMode]
   );
 
+  const hasRowActions =
+    typeof onInspectJson === 'function' || typeof onAuditEvidence === 'function';
+
   return (
     <section className="space-y-6" aria-label="Evidencias Forenses y Cadena de Custodia">
       <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center">
@@ -267,6 +286,26 @@ export default function EvidenceView({
             {syncing ? 'Refrescando...' : 'Refrescar Trazas'}
           </button>
 
+          {typeof onOpenFriaModal === 'function' && (
+            <button
+              type="button"
+              onClick={onOpenFriaModal}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+            >
+              FRIA
+            </button>
+          )}
+
+          {typeof onOpenReportModal === 'function' && (
+            <button
+              type="button"
+              onClick={onOpenReportModal}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+            >
+              Informe Exportación
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => handleExport(filteredTraces, normalizedTenant)}
@@ -307,12 +346,16 @@ export default function EvidenceView({
               <th className="px-4 py-3">Destino / Modelo</th>
               <th className="px-4 py-3">Hash SHA-256</th>
               <th className="px-4 py-3">Decisión</th>
+              {hasRowActions && <th className="px-4 py-3 text-right">Acciones</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-800/80">
             {filteredTraces.length === 0 ? (
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-zinc-400">
+                <td
+                  colSpan={hasRowActions ? 5 : 4}
+                  className="px-4 py-8 text-center text-zinc-400"
+                >
                   No hay trazas forenses disponibles para el criterio actual.
                 </td>
               </tr>
@@ -321,7 +364,7 @@ export default function EvidenceView({
                 const hashVal = resolveTraceHash(trace);
                 const tsVal = resolveTraceTimestamp(trace);
                 const targetVal = resolveTraceTarget(trace);
-                const statusVal = trace.decision || trace.status || trace.verdict || 'ALLOW';
+                const statusVal = resolveTraceDecision(trace);
                 const rowKey =
                   trace.id ||
                   trace.evidenceId ||
@@ -342,6 +385,30 @@ export default function EvidenceView({
                     <td className="px-4 py-3">
                       <StatusPill status={statusVal} />
                     </td>
+                    {hasRowActions && (
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex gap-1.5">
+                          {typeof onAuditEvidence === 'function' && (
+                            <button
+                              type="button"
+                              onClick={() => onAuditEvidence(trace)}
+                              className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                            >
+                              Auditar
+                            </button>
+                          )}
+                          {typeof onInspectJson === 'function' && (
+                            <button
+                              type="button"
+                              onClick={() => onInspectJson(trace.rawJson || trace)}
+                              className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                            >
+                              JSON
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 );
               })
