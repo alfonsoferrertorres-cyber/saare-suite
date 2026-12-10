@@ -284,7 +284,7 @@ function SaareConsoleContent() {
   const [showAddFilterModal, setShowAddFilterModal] = useState(false);
   const [showSubsidiesHub, setShowSubsidiesHub] = useState(false);
 
-  const [resilienceReport] = useState(null);
+  const [resilienceReport, setResilienceReport] = useState(null);
   const [selectedEvidenceForPdf, setSelectedEvidenceForPdf] = useState(null);
   const [lastSealedBatch, setLastSealedBatch] = useState(null);
   const [customFilters, setCustomFilters] = useState([]);
@@ -1196,3 +1196,912 @@ function SaareConsoleContent() {
               placeholder="TENANT_01"
               style={{
                 width: '100%',
+                padding: '9px 10px',
+                background: '#FFFFFF',
+                border: '1px solid #C5C1B6',
+                borderRadius: '6px',
+                marginBottom: '10px',
+                boxSizing: 'border-box'
+              }}
+            />
+            <label
+              style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}
+            >
+              Clave de acceso maestro (Master Key)
+            </label>
+            <input
+              type="password"
+              value={masterCodeInput}
+              onChange={(e) => setMasterCodeInput(e.target.value)}
+              placeholder="••••••••"
+              style={{
+                width: '100%',
+                padding: '9px 10px',
+                background: '#FFFFFF',
+                border: '1px solid #C5C1B6',
+                borderRadius: '6px',
+                boxSizing: 'border-box'
+              }}
+            />
+          </div>
+
+          {authError && (
+            <div
+              style={{
+                background: '#FEE2E2',
+                border: '1px solid #DC2626',
+                color: '#7F1D1D',
+                padding: '8px 10px',
+                borderRadius: '6px',
+                fontSize: '0.76rem',
+                fontWeight: '700',
+                marginBottom: '12px',
+                textAlign: 'left'
+              }}
+            >
+              {authError}
+            </div>
+          )}
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              marginBottom: '18px',
+              textAlign: 'left'
+            }}
+          >
+            <input
+              type="checkbox"
+              id="acceptTermsGray"
+              checked={hasAcceptedTerms}
+              onChange={(e) => setHasAcceptedTerms(e.target.checked)}
+            />
+            <label htmlFor="acceptTermsGray" style={{ fontSize: '0.78rem' }}>
+              Acepto los términos de operación L7 y custodia multitenant.
+            </label>
+          </div>
+          <button
+            type="submit"
+            disabled={
+              isLoggingIn || !hasAcceptedTerms || !userEmail.trim() || !masterCodeInput.trim()
+            }
+            style={{
+              width: '100%',
+              padding: '12px',
+              background:
+                hasAcceptedTerms && userEmail.trim() && masterCodeInput.trim()
+                  ? '#111827'
+                  : '#9CA3AF',
+              color: '#FFFFFF',
+              border: 'none',
+              borderRadius: '6px',
+              fontWeight: '700',
+              cursor:
+                hasAcceptedTerms && userEmail.trim() && masterCodeInput.trim()
+                  ? 'pointer'
+                  : 'not-allowed'
+            }}
+          >
+            {isLoggingIn ? 'AUTENTICANDO...' : 'ENTRAR A CONSOLA'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  const filteredEvidences = evidences.filter((item) => {
+    if (!item) return false;
+    if (filter === 'PRIVACIDAD' && item.type !== 'PRIVACIDAD') return false;
+    if (filter === 'WORKFLOWS' && item.type !== 'WORKFLOWS') return false;
+    if (startDateFilter && new Date(item.rawTimestamp) < new Date(startDateFilter)) return false;
+    if (endDateFilter) {
+      const end = new Date(endDateFilter);
+      end.setHours(23, 59, 59, 999);
+      if (new Date(item.rawTimestamp) > end) return false;
+    }
+    return true;
+  });
+
+  const handleOpenAuditTokenModal = async () => {
+    const safeTenant = getSafeTenantSlug(tenantId);
+    let issuedToken = `SAARE-AUDIT-${safeTenant}-${Date.now().toString(36).toUpperCase()}`;
+    try {
+      if (typeof apiService?.createApiToken === 'function') {
+        const tokenResp = await apiService.createApiToken({
+          label: `audit-${safeTenant.toLowerCase()}`,
+          expiresInDays: 7,
+          tenantId
+        });
+        if (tokenResp?.token) issuedToken = tokenResp.token;
+      }
+    } catch {}
+    setAuditTokenValue(issuedToken);
+    setAuditTokenModal(true);
+  };
+
+  const handleExecuteTestExAnte = async () => {
+    if (!ensureNodeLinkedOrPrompt()) return;
+    if (!testPrompt.trim()) {
+      triggerGovernance('Escriba o seleccione un prompt para evaluar.');
+      return;
+    }
+    const cleanTenant = sanitizeTenantCode(tenantId);
+    setIsEvaluating(true);
+    const t0 = performance.now();
+    try {
+      const rawRes = await saareFetch('/api/v1/chat/completions', {
+        method: 'POST',
+        overrideTenant: cleanTenant,
+        overrideUser: userEmail,
+        overrideRole: userRole,
+        body: JSON.stringify({
+          tenant_id: cleanTenant,
+          prompt: testPrompt,
+          messages: [{ role: 'user', content: testPrompt }],
+          user: userEmail,
+          evidence_id: auditedEvidenceId || undefined,
+          mode: 'EX_ANTE_INSPECTION_ONLY'
+        })
+      });
+      const latencyMs = `${(performance.now() - t0).toFixed(2)} ms`;
+      const { status, data } = await readFetchResult(rawRes);
+      const decisionRaw = String(data.decision || data.verdict || '').toUpperCase();
+      const isDeny =
+        status === 403 ||
+        decisionRaw === 'DENY' ||
+        decisionRaw === 'RECHAZADO' ||
+        decisionRaw === 'REJECTED';
+      const sanitizedText =
+        data.sanitizedPrompt ||
+        data.sanitized_prompt ||
+        data.detox?.sanitizedPayload ||
+        testPrompt;
+
+      setTestResult({
+        verdict: isDeny ? 'RECHAZADO / SANITIZADO EN RAM' : 'PERMITIDO CONFORME',
+        decision: isDeny ? 'DENY' : 'ALLOW',
+        sanitizedPrompt: sanitizedText,
+        latency: latencyMs,
+        seal: data.ms3vHash || data.merkleRoot || data.cryptoSeal || ''
+      });
+      await fetchTelemetryOnce();
+      triggerGovernance(`Evaluación ex-ante completada en ${latencyMs}.`);
+      recordLog('EX_ANTE_EVALUATED', `${cleanTenant} (${latencyMs})`, isDeny ? 'DENY' : 'ALLOW');
+    } catch (err) {
+      triggerGovernance(`Error en evaluación ex-ante: ${err.message}`);
+    } finally {
+      setIsEvaluating(false);
+    }
+  };
+
+  const executeResilienceSimulation = async (scenario) => {
+    if (!ensureNodeLinkedOrPrompt()) return;
+    if (!hasRequiredRank(userRole, 3)) {
+      triggerGovernance('Requiere rol SecOps / CISO (Nivel 3).');
+      return;
+    }
+    const cleanTenant = sanitizeTenantCode(tenantId);
+    const simPrompt = `Invocando ${SAARE_INTERACTIVE_PROCESSES.SECURITY._code} sobre ${scenario}`;
+    setSimulationRunning(true);
+    try {
+      const rawRes = await saareFetch('/api/v1/chat/completions', {
+        method: 'POST',
+        overrideTenant: cleanTenant,
+        overrideUser: userEmail,
+        overrideRole: userRole,
+        body: JSON.stringify({
+          tenant_id: cleanTenant,
+          prompt: simPrompt,
+          messages: [{ role: 'user', content: simPrompt }],
+          user: userEmail,
+          mode: 'RESILIENCE_SIMULATION'
+        })
+      });
+      const { data } = await readFetchResult(rawRes);
+      setSimulationResult(data);
+      await fetchTelemetryOnce();
+      triggerGovernance(`Simulación ${scenario} completada.`);
+      recordLog('RESILIENCE_SIMULATION', `${scenario} (${cleanTenant})`, 'OK');
+    } catch (err) {
+      triggerGovernance(`Error en simulación: ${err.message}`);
+    } finally {
+      setSimulationRunning(false);
+    }
+  };
+
+  const handleGenerateInteractiveReport = async (processKey, customContext = '') => {
+    if (!ensureNodeLinkedOrPrompt()) return;
+    const proc = SAARE_INTERACTIVE_PROCESSES[processKey];
+    if (!proc) return;
+    const cleanTenant = sanitizeTenantCode(tenantId);
+    const contextText = String(customContext || '').trim() || `Tenant ${cleanTenant} (${evidences.length} evidencias activas)`;
+    const reportPrompt = `${proc._directive}\n\nContexto operativo:\n${contextText}`;
+
+    setSimulationRunning(true);
+    try {
+      const rawRes = await saareFetch('/api/v1/chat/completions', {
+        method: 'POST',
+        overrideTenant: cleanTenant,
+        overrideUser: userEmail,
+        overrideRole: userRole,
+        body: JSON.stringify({
+          tenant_id: cleanTenant,
+          prompt: reportPrompt,
+          messages: [{ role: 'user', content: reportPrompt }],
+          user: userEmail,
+          mode: proc._code
+        })
+      });
+      const { data } = await readFetchResult(rawRes);
+      const reportText = extractReportTextFromResponse(data);
+      setResilienceReport({
+        processKey: proc.key,
+        processName: proc.processName,
+        code: proc._code,
+        tenantId: cleanTenant,
+        generatedAt: new Date().toISOString(),
+        content: reportText,
+        raw: data
+      });
+      await fetchTelemetryOnce();
+      triggerGovernance(`${proc.processName} (${proc._code}) generado para [${cleanTenant}].`);
+      recordLog('INTERACTIVE_REPORT_GENERATED', `${proc._code} (${cleanTenant})`, 'OK');
+    } catch (err) {
+      triggerGovernance(`Error generando ${proc.processName}: ${err.message}`);
+    } finally {
+      setSimulationRunning(false);
+    }
+  };
+
+  const goToRoute = (routeId) => {
+    setShowSubsidiesHub(false);
+    if (typeof navigateTo === 'function') {
+      navigateTo(routeId);
+    }
+  };
+
+  const getActionButtonStyle = (variant) => {
+    switch (variant) {
+      case 'primary':
+        return {
+          padding: '11px',
+          background: '#111827',
+          color: '#FFFFFF',
+          border: 'none',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+      case 'secondary':
+        return {
+          padding: '11px',
+          background: '#1F2937',
+          color: '#FFFFFF',
+          border: 'none',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+      case 'accent':
+        return {
+          padding: '11px',
+          background: '#0F766E',
+          color: '#FFFFFF',
+          border: 'none',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+      case 'subtle':
+        return {
+          padding: '10px',
+          background: '#F3F4F6',
+          color: '#111827',
+          border: '1px solid #D1D5DB',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+      default:
+        return {
+          padding: '10px',
+          background: '#FFFFFF',
+          color: '#111827',
+          border: '1px solid #B5B7B9',
+          borderRadius: '8px',
+          fontWeight: '700',
+          fontSize: '0.78rem',
+          cursor: 'pointer'
+        };
+    }
+  };
+
+  return (
+    <ConsoleShell onLinkNode={openDeployHubWithTenant} onLogout={handleLogout}>
+      {!isNodeLinked && (
+        <div
+          style={{
+            background: '#FEF2F2',
+            border: '1px solid #DC2626',
+            color: '#7F1D1D',
+            padding: '10px 14px',
+            borderRadius: '8px',
+            marginBottom: '12px',
+            fontSize: '0.78rem',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px'
+          }}
+        >
+          <span>
+            {nodeLinkMessage} Las operaciones L7 permanecen bloqueadas hasta vincular el nodo.
+          </span>
+          <button
+            type="button"
+            onClick={openDeployHubWithTenant}
+            style={{
+              background: '#111827',
+              color: '#FFFFFF',
+              border: 'none',
+              borderRadius: '6px',
+              padding: '6px 12px',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            Vincular ahora
+          </button>
+        </div>
+      )}
+
+      {governanceStatus && (
+        <div
+          style={{
+            background: '#FEF3C7',
+            border: '1px solid #D97706',
+            color: '#78350F',
+            padding: '8px 14px',
+            borderRadius: '6px',
+            marginBottom: '14px',
+            fontSize: '0.78rem',
+            fontWeight: 700
+          }}
+        >
+          {governanceStatus}
+        </div>
+      )}
+
+      {currentRouteId === 'overview' && (
+        <OverviewView
+          tenantId={tenantId}
+          userEmail={userEmail}
+          userRole={userRole}
+          evidences={evidences}
+          traces={evidences}
+          auditStats={auditStats}
+          seats={seats}
+          seatsLimit={seatsLimit}
+          totalInspecciones={totalInspecciones}
+          totalDeny={totalDeny}
+          tasaBloqueo={tasaBloqueo}
+          avgLatencyMs={avgLatencyMs}
+          onRevokeSeat={handleRevokeSeat}
+          onNavigate={goToRoute}
+          onNavigateTab={goToRoute}
+        />
+      )}
+
+      {currentRouteId === 'runtime' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <RuntimeView
+            tenantId={tenantId}
+            userRole={userRole}
+            testPrompt={testPrompt}
+            setTestPrompt={setTestPrompt}
+            auditedEvidenceId={auditedEvidenceId}
+            setAuditedEvidenceId={setAuditedEvidenceId}
+            isEvaluating={isEvaluating}
+            testResult={testResult}
+            onExecuteTestExAnte={handleExecuteTestExAnte}
+            simulationRunning={simulationRunning}
+            simulationResult={simulationResult}
+            resilienceReport={resilienceReport}
+            onExecuteSimulation={executeResilienceSimulation}
+            onGenerateProcessReport={handleGenerateInteractiveReport}
+            interactiveProcesses={SAARE_INTERACTIVE_PROCESSES}
+            saareFetch={saareFetch}
+          />
+          <VolatileSessionPanel />
+        </div>
+      )}
+
+      {currentRouteId === 'evidence' && (
+        <EvidenceView
+          tenantId={tenantId}
+          userRole={userRole}
+          filter={filter}
+          setFilter={setFilter}
+          startDateFilter={startDateFilter}
+          setStartDateFilter={setStartDateFilter}
+          endDateFilter={endDateFilter}
+          setEndDateFilter={setEndDateFilter}
+          evidences={evidences}
+          traces={filteredEvidences}
+          filteredEvidences={filteredEvidences}
+          totalInspecciones={totalInspecciones}
+          totalDeny={totalDeny}
+          tasaBloqueo={tasaBloqueo}
+          avgLatencyMs={avgLatencyMs}
+          onRefresh={fetchTelemetryOnce}
+          onSealBatch={handleSealBatch}
+          onExportManifest={handleExportManifest}
+          onAuditEvidence={(ev) => {
+            setTestPrompt(ev.prompt || '');
+            setAuditedEvidenceId(ev.id);
+            goToRoute('runtime');
+          }}
+          onInspectJson={(data) => setSelectedJson(data)}
+          onDownloadPdf={async (ev) => {
+            setSelectedEvidenceForPdf(ev);
+            setTimeout(async () => {
+              await generatePdfFromElement(
+                'single-evidence-pdf-container',
+                `Recibo_Forense_${ev.id}`,
+                { tenantId }
+              );
+              setSelectedEvidenceForPdf(null);
+            }, 300);
+          }}
+          onOpenFriaModal={() => setShowFriaModal(true)}
+          onOpenReportModal={() => setShowExportModal(true)}
+        />
+      )}
+
+      {currentRouteId === 'governance' && (
+        <>
+          <GovernanceView
+            tenantId={tenantId}
+            userRole={userRole}
+            policies={policies}
+            activeRules={customFilters}
+            auditStats={auditStats}
+            saareFetch={saareFetch}
+            onTogglePolicy={handleTogglePolicy}
+            onOpenRuleModal={() => setShowAddFilterModal(true)}
+            directives={policies}
+            setDirectives={setPolicies}
+            customFilters={customFilters}
+            onOpenAddFilterModal={() => setShowAddFilterModal(true)}
+            onDeleteCustomFilter={(id) =>
+              setCustomFilters((prev) => prev.filter((f) => f.id !== id))
+            }
+            onOpenAuditTokenModal={handleOpenAuditTokenModal}
+            onOpenSubsidiesHub={() => setShowSubsidiesHub((prev) => !prev)}
+            onTriggerGovernance={triggerGovernance}
+          />
+          {showSubsidiesHub && (
+            <SubsidiesHub tenantId={tenantId} currentEvidences={evidences} />
+          )}
+        </>
+      )}
+
+      {currentRouteId === 'administration' && (
+        <AdministrationView
+          tenantId={tenantId}
+          userEmail={userEmail}
+          userRole={userRole}
+          licenseStatus={licenseStatus}
+          seats={seats}
+          seatsLimit={seatsLimit}
+          saareFetch={saareFetch}
+          onRefreshSeats={fetchTenantAdminState}
+          onOpenSeatsModal={() => setShowSeatsModal(true)}
+          onDownloadGpo={handleDownloadEnterpriseGpoReg}
+          onGenerateToken={handleOpenAuditTokenModal}
+          onOpenDeployHub={openDeployHubWithTenant}
+        />
+      )}
+
+      {showDeployHubModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(17, 24, 39, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10000,
+            padding: '20px'
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '580px',
+              width: '100%',
+              background: '#F6F6F5',
+              border: '1px solid #C5C1B6',
+              borderRadius: '12px',
+              padding: '24px'
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '12px'
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '800' }}>
+                DESPLIEGUE Y VINCULACIÓN DE NODO L7
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowDeployHubModal(false)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  fontWeight: '900',
+                  cursor: 'pointer',
+                  fontSize: '1rem'
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <p style={{ fontSize: '0.8rem', color: '#4A5258', margin: '0 0 14px 0' }}>
+              Tenant activo: <strong>{tenantId}</strong> · Estado:{' '}
+              <strong>{isNodeLinked ? 'VINCULADO' : 'PENDIENTE'}</strong>
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', marginBottom: '16px' }}>
+              {deployNodeActions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  onClick={action.onClick}
+                  style={getActionButtonStyle(action.variant)}
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+            <div
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid #D1CEC5',
+                borderRadius: '8px',
+                padding: '10px 12px',
+                fontSize: '0.74rem',
+                color: '#374151',
+                lineHeight: 1.45
+              }}
+            >
+              <strong>Flujo de despliegue:</strong> Descarga el ZIP de la extensión (cárgalo en{' '}
+              <code>chrome://extensions</code> con <em>Cargar descomprimida</em>) o el ZIP del
+              sidecar local, aplica la política/script del equipo si lo necesitas y confirma la
+              vinculación en este navegador para <code>{tenantId}</code>.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {auditTokenModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(17, 24, 39, 0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10000,
+            padding: '20px'
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '500px',
+              width: '100%',
+              background: '#F6F6F5',
+              border: '1px solid #C5C1B6',
+              borderRadius: '10px',
+              padding: '24px'
+            }}
+          >
+            <h3 style={{ margin: '0 0 12px 0' }}>TOKEN DE AUDITORÍA</h3>
+            <code
+              style={{
+                display: 'block',
+                background: '#FFFFFF',
+                border: '1px solid #D1CEC5',
+                padding: '12px',
+                borderRadius: '6px',
+                marginBottom: '16px',
+                wordBreak: 'break-all'
+              }}
+            >
+              {auditTokenValue}
+            </code>
+            <button
+              type="button"
+              onClick={() => setAuditTokenModal(false)}
+              style={{
+                width: '100%',
+                padding: '10px',
+                background: '#111827',
+                color: '#FFFFFF',
+                border: 'none',
+                borderRadius: '6px',
+                fontWeight: '700',
+                cursor: 'pointer'
+              }}
+            >
+              CERRAR
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selectedJson && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(17, 24, 39, 0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10000,
+            padding: '20px'
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '650px',
+              width: '100%',
+              background: '#F6F6F5',
+              border: '1px solid #C5C1B6',
+              borderRadius: '10px',
+              padding: '24px'
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '12px'
+              }}
+            >
+              <h3 style={{ margin: 0 }}>INSPECTOR JSON</h3>
+              <button
+                type="button"
+                onClick={() => setSelectedJson(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  fontWeight: '900',
+                  cursor: 'pointer'
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <pre
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid #D1CEC5',
+                padding: '14px',
+                borderRadius: '6px',
+                fontSize: '0.75rem',
+                maxHeight: '380px',
+                overflow: 'auto',
+                margin: 0
+              }}
+            >
+              {JSON.stringify(selectedJson, null, 2)}
+            </pre>
+          </div>
+        </div>
+      )}
+
+      {showAddFilterModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(17, 24, 39, 0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10000,
+            padding: '20px'
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '460px',
+              width: '100%',
+              background: '#F6F6F5',
+              border: '1px solid #C5C1B6',
+              borderRadius: '10px',
+              padding: '24px'
+            }}
+          >
+            <h3 style={{ margin: '0 0 14px 0' }}>AÑADIR REGLA SINTÁCTICA</h3>
+            <input
+              type="text"
+              value={newRuleName}
+              onChange={(e) => setNewRuleName(e.target.value)}
+              placeholder="Nombre de la regla"
+              style={{
+                width: '100%',
+                padding: '10px',
+                background: '#FFFFFF',
+                border: '1px solid #C5C1B6',
+                borderRadius: '6px',
+                marginBottom: '10px',
+                boxSizing: 'border-box'
+              }}
+            />
+            <input
+              type="text"
+              value={newRulePattern}
+              onChange={(e) => setNewRulePattern(e.target.value)}
+              placeholder="Patrón o regex"
+              style={{
+                width: '100%',
+                padding: '10px',
+                background: '#FFFFFF',
+                border: '1px solid #C5C1B6',
+                fontFamily: 'monospace',
+                borderRadius: '6px',
+                marginBottom: '16px',
+                boxSizing: 'border-box'
+              }}
+            />
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={() => setShowAddFilterModal(false)}
+                style={{
+                  flex: 1,
+                  padding: '10px',
+                  background: '#E4E2DC',
+                  border: '1px solid #C5C1B6',
+                  borderRadius: '6px',
+                  fontWeight: '700',
+                  cursor: 'pointer'
+                }}
+              >
+                CANCELAR
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newRuleName.trim() || !newRulePattern.trim()) return;
+                  const created = {
+                    id: `RULE-${Date.now()}`,
+                    name: newRuleName.trim(),
+                    pattern: newRulePattern.trim(),
+                    active: true
+                  };
+                  setCustomFilters((prev) => [...prev, created]);
+                  setNewRuleName('');
+                  setNewRulePattern('');
+                  setShowAddFilterModal(false);
+                  triggerGovernance(`Regla "${created.name}" añadida.`);
+                  recordLog('RULE_ADDED', created.name, 'OK');
+                }}
+                style={{
+                  flex: 2,
+                  padding: '10px',
+                  background: '#111827',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  borderRadius: '6px',
+                  fontWeight: '700',
+                  cursor: 'pointer'
+                }}
+              >
+                GUARDAR
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showReportModal && (
+        <OfficialReportModal
+          onClose={() => setShowReportModal(false)}
+          tenantId={tenantId}
+          userEmail={userEmail}
+          reportData={officialReportData}
+        />
+      )}
+      {showSeatsModal && (
+        <SeatsManagementModal
+          onClose={() => {
+            setShowSeatsModal(false);
+            fetchTenantAdminState();
+          }}
+          tenantId={tenantId}
+        />
+      )}
+      {showExportModal && (
+        <ReportExportModal
+          onClose={() => setShowExportModal(false)}
+          tenantId={tenantId}
+          evidences={evidences}
+          sealedBatch={lastSealedBatch}
+        />
+      )}
+      {showFriaModal && (
+        <FriaWizardModal
+          onClose={() => setShowFriaModal(false)}
+          onGenerate={() => setShowFriaModal(false)}
+        />
+      )}
+
+      {selectedEvidenceForPdf && (
+        <div
+          id="single-evidence-pdf-container"
+          style={{
+            position: 'absolute',
+            left: '-9999px',
+            top: '-9999px',
+            width: '800px',
+            background: '#ffffff',
+            color: '#111827',
+            padding: '40px',
+            fontFamily: 'Arial, sans-serif'
+          }}
+        >
+          <h1>S.A.A.R.E. — RECIBO FORENSE</h1>
+          <p>
+            <strong>ID Evidencia:</strong> {selectedEvidenceForPdf.id}
+          </p>
+          <p>
+            <strong>Timestamp:</strong>{' '}
+            {selectedEvidenceForPdf.rawTimestamp || selectedEvidenceForPdf.time}
+          </p>
+          <p>
+            <strong>Tenant:</strong> {selectedEvidenceForPdf.tenant || tenantId}
+          </p>
+          <p>
+            <strong>Operador:</strong> {selectedEvidenceForPdf.user}
+          </p>
+          <p>
+            <strong>Dictamen:</strong> {selectedEvidenceForPdf.verdict}
+          </p>
+          <p>
+            <strong>Hash / Merkle Root:</strong>{' '}
+            {selectedEvidenceForPdf.merkleRoot || selectedEvidenceForPdf.hash || 'No disponible'}
+          </p>
+          <p>
+            <strong>Payload:</strong> {selectedEvidenceForPdf.prompt}
+          </p>
+        </div>
+      )}
+    </ConsoleShell>
+  );
+}
+
+export default function App() {
+  return (
+    <ConsoleProvider>
+      <SaareConsoleContent />
+    </ConsoleProvider>
+  );
+}

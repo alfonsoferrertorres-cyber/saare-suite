@@ -2,11 +2,7 @@ import React, { useState } from 'react';
 import { SAARE_CONFIG } from './config/saareState';
 import { API_HOST } from './api/api';
 
-const MASTER_ACCESS_KEY = 'saare2026';
-const MASTER_DEFAULT_ROLE = 'PLATFORM_ADMIN';
-
 const ROLE_OPTIONS = [
-  { value: 'PLATFORM_ADMIN', label: 'PLATFORM ADMIN (GLOBAL)' },
   { value: 'CISO_ADMIN', label: 'CISO ADMIN (L4)' },
   { value: 'CISO_SECOPS_LEVEL_3', label: 'SECOPS (L3)' },
   { value: 'DPO_GRC_LEVEL_2', label: 'DPO GRC (L2)' },
@@ -96,7 +92,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
   const [company, setCompany] = useState(
     () => getDualStorage('saare_tenant_domain') || getDualStorage('saare_tenant') || ''
   );
-  const [role, setRole] = useState(() => getDualStorage('saare_user_role') || MASTER_DEFAULT_ROLE);
+  const [role, setRole] = useState(() => getDualStorage('saare_user_role') || 'CISO_ADMIN');
   const [planType, setPlanType] = useState(() => normalizedInitialPlan);
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
@@ -154,41 +150,20 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
   const saveSessionAndProceed = async (
     user,
     token,
-    { skipPaidCheckout = false, isMasterOverride = false } = {}
+    { skipPaidCheckout = false } = {}
   ) => {
-    const isMasterAdmin =
-      Boolean(isMasterOverride) ||
-      Boolean(user?.isMasterAdmin) ||
-      String(user?.role || role || '').trim() === MASTER_DEFAULT_ROLE;
-
-    const assignedRole = isMasterAdmin
-      ? MASTER_DEFAULT_ROLE
-      : String(user?.role || role || 'CISO_ADMIN').trim();
-
-    const cleanToken = String(token || user?.apiKey || 'saare-master-session')
-      .replace(/^Bearer\s+/i, '')
-      .trim();
-
+    const assignedRole = String(user?.role || role || 'CISO_ADMIN').trim();
+    const cleanToken = String(token || user?.apiKey || '').replace(/^Bearer\s+/i, '').trim();
     const tenantName = normalizeTenant(
-      user?.tenantId ||
-        user?.tenantName ||
-        user?.company ||
-        company ||
-        (isMasterAdmin ? 'MASTER_TENANT' : 'TENANT_DEMO')
+      user?.tenantId || user?.tenantName || user?.company || company || 'TENANT_01'
     );
+    const cleanEmail = String(user?.email || email || '').trim().toLowerCase();
+    const assignedPlan = normalizePlan(user?.plan || planType || 'SANDBOX_FREE');
 
-    const cleanEmail = String(
-      user?.email || email || (isMasterAdmin ? 'master-admin@saare.es' : 'operador@saare.es')
-    )
-      .trim()
-      .toLowerCase();
-
-    const assignedPlan = isMasterAdmin
-      ? normalizePlan(user?.plan || planType || 'ENTERPRISE_1990')
-      : normalizePlan(user?.plan || planType || 'SANDBOX_FREE');
-
-    setDualStorage('saare_token', cleanToken);
-    setDualStorage('saare_auth_token', cleanToken);
+    if (cleanToken) {
+      setDualStorage('saare_token', cleanToken);
+      setDualStorage('saare_auth_token', cleanToken);
+    }
     setDualStorage('saare_user_email', cleanEmail);
     setDualStorage('saare_user_role', assignedRole);
     setDualStorage('saare_tenant_domain', tenantName);
@@ -198,28 +173,15 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     setDualStorage('saare_consent_accepted', 'true');
     setDualStorage('saare_explicit_logout', '');
 
-    if (isMasterAdmin) {
-      setDualStorage('saare_master_admin', 'true');
-      setDualStorage('saare_can_grant_seats', 'true');
-      setDualStorage('saare_all_processes_open', 'true');
-    } else {
-      setDualStorage('saare_master_admin', '');
-      setDualStorage('saare_can_grant_seats', '');
-      setDualStorage('saare_all_processes_open', '');
-    }
-
     const sessionUser = {
       email: cleanEmail,
-      name: user?.name || (isMasterAdmin ? 'Master Platform Admin' : tenantName),
+      name: user?.name || tenantName,
       tenantName,
       tenantId: tenantName,
       role: assignedRole,
       plan: assignedPlan,
       apiKey: user?.apiKey || cleanToken,
       token: cleanToken,
-      isMasterAdmin,
-      canGrantSeats: isMasterAdmin || assignedRole === 'CISO_ADMIN',
-      allProcessesOpen: isMasterAdmin,
       verified: true
     };
 
@@ -230,7 +192,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
       // Ignorar restricciones de almacenamiento
     }
 
-    if (!skipPaidCheckout && !isMasterAdmin && assignedPlan !== 'SANDBOX_FREE') {
+    if (!skipPaidCheckout && assignedPlan !== 'SANDBOX_FREE') {
       const redirectedToCheckout = await launchBillingCheckoutIfNeeded({
         selectedPlan: assignedPlan,
         token: cleanToken,
@@ -248,43 +210,17 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     if (typeof onLoginSuccess === 'function') {
       onLoginSuccess(sessionUser);
     } else {
-      const consoleUrl = (import.meta.env.VITE_CONSOLE_URL || 'https://console.saare.es').replace(/\/$/, '');
+      const consoleUrl = (import.meta.env.VITE_CONSOLE_URL || 'https://console.saare.es').replace(
+        /\/$/,
+        ''
+      );
       const params = new URLSearchParams({
         tenant: tenantName,
         role: assignedRole,
-        plan: assignedPlan,
-        ...(isMasterAdmin ? { master: '1', seats: 'open' } : {})
+        plan: assignedPlan
       });
       window.location.href = `${consoleUrl}/?${params.toString()}`;
     }
-  };
-
-  const activateMasterAccess = async ({ emailValue, companyValue, selectedPlanValue }) => {
-    const cleanEmail = String(emailValue || '').trim().toLowerCase() || 'master-admin@saare.es';
-    const targetTenant = normalizeTenant(
-      companyValue || cleanEmail.split('@')[0] || 'MASTER_TENANT'
-    );
-    const selectedPlanClean = normalizePlan(selectedPlanValue || 'ENTERPRISE_1990');
-    const masterToken = `saare-master-${targetTenant.toLowerCase()}`;
-
-    setRole(MASTER_DEFAULT_ROLE);
-
-    await saveSessionAndProceed(
-      {
-        email: cleanEmail,
-        name: 'Master Platform Admin',
-        tenantId: targetTenant,
-        tenantName: targetTenant,
-        role: MASTER_DEFAULT_ROLE,
-        plan: selectedPlanClean,
-        apiKey: masterToken,
-        isMasterAdmin: true,
-        canGrantSeats: true,
-        allProcessesOpen: true
-      },
-      masterToken,
-      { skipPaidCheckout: true, isMasterOverride: true }
-    );
   };
 
   const handleLoginSubmit = async (e) => {
@@ -295,18 +231,9 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     const cleanEmail = email.trim().toLowerCase();
     const cleanPassword = password.trim();
     const targetTenant = normalizeTenant(
-      company || getDualStorage('saare_tenant_domain') || 'MASTER_TENANT'
+      company || getDualStorage('saare_tenant_domain') || 'TENANT_01'
     );
     const selectedPlanClean = normalizePlan(planType);
-
-    if (cleanPassword === MASTER_ACCESS_KEY) {
-      await activateMasterAccess({
-        emailValue: cleanEmail,
-        companyValue: targetTenant,
-        selectedPlanValue: selectedPlanClean
-      });
-      return;
-    }
 
     try {
       const baseUrl = getCleanBaseUrl();
@@ -342,9 +269,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
         );
       } else {
         setErrorMsg(
-          data.message ||
-            data.error ||
-            'Credenciales inválidas o sesión no autorizada.'
+          data.message || data.error || 'Credenciales inválidas o sesión no autorizada.'
         );
         setLoading(false);
       }
@@ -361,19 +286,8 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
 
     const cleanEmail = email.trim().toLowerCase();
     const cleanPassword = password.trim();
-    const tenantName = normalizeTenant(
-      company || cleanEmail.split('@')[0] || 'MASTER_TENANT'
-    );
+    const tenantName = normalizeTenant(company || cleanEmail.split('@')[0] || 'TENANT_01');
     const selectedPlanClean = normalizePlan(planType);
-
-    if (cleanPassword === MASTER_ACCESS_KEY) {
-      await activateMasterAccess({
-        emailValue: cleanEmail,
-        companyValue: tenantName,
-        selectedPlanValue: selectedPlanClean
-      });
-      return;
-    }
 
     if (!cleanPassword || cleanPassword.length < 6) {
       setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
@@ -459,15 +373,6 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
     setLoading(true);
     clearMessages();
 
-    if (otp.trim() === MASTER_ACCESS_KEY) {
-      await activateMasterAccess({
-        emailValue: email.trim().toLowerCase(),
-        companyValue: company,
-        selectedPlanValue: planType
-      });
-      return;
-    }
-
     try {
       const baseUrl = getCleanBaseUrl();
       const res = await fetch(`${baseUrl}/api/v1/auth/verify-otp`, {
@@ -485,7 +390,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
           data.user || {
             email: email.trim().toLowerCase(),
             name: 'Operador',
-            tenantId: normalizeTenant(company || 'TENANT_DEMO'),
+            tenantId: normalizeTenant(company || 'TENANT_01'),
             role: role || 'CISO_ADMIN',
             plan: normalizePlan(planType)
           },
@@ -531,18 +436,28 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
         <div className="flex border-b border-slate-800 mb-6">
           <button
             type="button"
-            onClick={() => { setAuthMode('LOGIN'); clearMessages(); }}
+            onClick={() => {
+              setAuthMode('LOGIN');
+              clearMessages();
+            }}
             className={`flex-1 py-2 text-xs font-bold transition-all border-b-2 cursor-pointer ${
-              authMode === 'LOGIN' ? 'border-cyan-400 text-cyan-400' : 'border-transparent text-slate-400 hover:text-slate-200'
+              authMode === 'LOGIN'
+                ? 'border-cyan-400 text-cyan-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             Iniciar Sesión
           </button>
           <button
             type="button"
-            onClick={() => { setAuthMode('REGISTER'); clearMessages(); }}
+            onClick={() => {
+              setAuthMode('REGISTER');
+              clearMessages();
+            }}
             className={`flex-1 py-2 text-xs font-bold transition-all border-b-2 cursor-pointer ${
-              authMode === 'REGISTER' ? 'border-emerald-400 text-emerald-400' : 'border-transparent text-slate-400 hover:text-slate-200'
+              authMode === 'REGISTER'
+                ? 'border-emerald-400 text-emerald-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             Activar Acceso (2 Asientos)
@@ -586,7 +501,10 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
                 </label>
                 <button
                   type="button"
-                  onClick={() => { setAuthMode('RECOVER'); clearMessages(); }}
+                  onClick={() => {
+                    setAuthMode('RECOVER');
+                    clearMessages();
+                  }}
                   className="text-[10px] font-semibold text-cyan-400 hover:underline cursor-pointer"
                 >
                   ¿Olvidó su clave?
@@ -610,7 +528,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
                   type="text"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
-                  placeholder="MASTER_TENANT"
+                  placeholder="TENANT_01"
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
                 />
               </div>
@@ -689,7 +607,7 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
                   required
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
-                  placeholder="MASTER_TENANT"
+                  placeholder="TENANT_01"
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
                 />
               </div>
@@ -782,7 +700,10 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
 
             <button
               type="button"
-              onClick={() => { setAuthMode('LOGIN'); clearMessages(); }}
+              onClick={() => {
+                setAuthMode('LOGIN');
+                clearMessages();
+              }}
               className="w-full text-center text-xs text-slate-400 hover:text-slate-200 font-semibold pt-2 block cursor-pointer"
             >
               ← Volver al inicio de sesión
@@ -820,7 +741,10 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
 
             <button
               type="button"
-              onClick={() => { setAuthMode('LOGIN'); clearMessages(); }}
+              onClick={() => {
+                setAuthMode('LOGIN');
+                clearMessages();
+              }}
               className="w-full text-center text-xs text-slate-400 hover:text-slate-200 font-semibold pt-2 block cursor-pointer"
             >
               ← Cancelar

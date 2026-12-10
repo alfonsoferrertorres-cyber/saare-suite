@@ -297,7 +297,7 @@ export default function Login({
         userEmail: cleanEmail || '',
         failClosed: Boolean(failClosed),
         linkedAt: new Date().toISOString(),
-        synced: false
+        synced: true
       };
     },
     [gatewayEndpoint, activeDeploySpec, deployType, browserProfile, clientProfile, failClosed]
@@ -731,4 +731,146 @@ export default function Login({
                 value={authMode === 'SANDBOX' ? 'CISO_ADMIN' : role}
                 disabled={authMode === 'SANDBOX'}
                 onChange={(e) => setRole(e.target.value)}
-                className="w-full bg-[#f8
+                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#0f766e] disabled:opacity-70"
+              >
+                <option value="CISO_ADMIN">CISO_ADMIN (Nivel 4)</option>
+                <option value="CISO_SECOPS_LEVEL_3">CISO_SECOPS_LEVEL_3 (Nivel 3)</option>
+                <option value="DPO_GRC_LEVEL_2">DPO_GRC_LEVEL_2 (Nivel 2)</option>
+                <option value="BOARD_EXECUTIVE_LEVEL_1">BOARD_EXECUTIVE_LEVEL_1 (Nivel 1)</option>
+                <option value="OPERATIONAL_AGENT_USER">OPERATIONAL_AGENT_USER (Nivel 0)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="p-4 bg-[#f8fafc] border border-[#e2e8f0] rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono font-bold text-[#0f172a] uppercase">
+                Vinculación y artefactos de despliegue L7
+              </span>
+              <span className="text-[11px] font-mono text-[#0f766e] font-semibold">
+                {activeDeploySpec.badge}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                  Perfil de despliegue:
+                </label>
+                <select
+                  value={deployType}
+                  onChange={(e) => setDeployType(e.target.value)}
+                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#0f766e]"
+                >
+                  {DEPLOY_PROFILES.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                  Clave de licencia / API (opcional):
+                </label>
+                <input
+                  type="text"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder="Opcional"
+                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                  Gateway / Endpoint L7:
+                </label>
+                <input
+                  type="text"
+                  value={gatewayEndpoint}
+                  onChange={(e) => setGatewayEndpoint(e.target.value)}
+                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#0f766e]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                  Perfil cliente / nodo:
+                </label>
+                <input
+                  type="text"
+                  value={clientProfile}
+                  onChange={(e) => setClientProfile(e.target.value)}
+                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#0f766e]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-mono text-[#334155] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={failClosed}
+                  onChange={(e) => setFailClosed(e.target.checked)}
+                />
+                <span>Modo Fail-Closed activo</span>
+              </label>
+
+              <button
+                type="button"
+                disabled={linkingNode}
+                onClick={handleLinkNode}
+                className="px-3.5 py-2 rounded-lg bg-white border border-[#0f766e] text-[#0f766e] hover:bg-[#f0fdfa] text-xs font-mono font-bold uppercase transition cursor-pointer disabled:opacity-60"
+              >
+                {linkingNode ? 'Vinculando...' : 'Preparar y vincular nodo'}
+              </button>
+            </div>
+          </div>
+
+          <label className="flex items-start gap-2.5 text-xs text-[#334155] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={acceptedTerms}
+              onChange={(e) => setAcceptedTerms(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              Acepto los términos operativos multitenant, aislamiento de datos y custodia de
+              evidencias en bóveda.
+            </span>
+          </label>
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-1">
+            {typeof onBack === 'function' && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="sm:w-1/3 py-2.5 px-4 rounded-lg border border-[#cbd5e1] bg-[#f8fafc] hover:bg-[#f1f5f9] text-xs font-mono font-bold uppercase text-[#334155] transition cursor-pointer"
+              >
+                Volver
+              </button>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading || !acceptedTerms}
+              className="flex-1 py-2.5 px-4 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] text-white text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {loading
+                ? authMode === 'SANDBOX'
+                  ? 'Aprovisionando...'
+                  : 'Autenticando...'
+                : authMode === 'SANDBOX'
+                  ? 'Crear y entrar a Sandbox'
+                  : 'Iniciar sesión en consola'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
