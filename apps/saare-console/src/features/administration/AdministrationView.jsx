@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { StatusPill, ProgressBar } from '../../components/SharedUI';
 import {
   sanitizeTenantCode,
@@ -158,7 +158,7 @@ export default function AdministrationView({
     if (!hasValidTenant) {
       setSkFeedback({
         type: 'error',
-        message: 'Inicia sesiÃ³n con un correo vÃ¡lido antes de generar una credencial sk_saare.'
+        message: 'Inicia sesión con un correo válido antes de generar una credencial sk_saare.'
       });
       return;
     }
@@ -172,7 +172,7 @@ export default function AdministrationView({
     if (usedSeatsCount >= effectiveSeatsLimit) {
       setSkFeedback({
         type: 'error',
-        message: `Has alcanzado el lÃ­mite de ${effectiveSeatsLimit} asientos de tu plan actual.`
+        message: `Has alcanzado el límite de ${effectiveSeatsLimit} asientos de tu plan actual.`
       });
       return;
     }
@@ -275,7 +275,7 @@ export default function AdministrationView({
       if (!hasValidTenant) {
         setLicenseFeedback({
           type: 'error',
-          message: 'Inicia sesiÃ³n con un correo vÃ¡lido antes de vincular la clave.'
+          message: 'Inicia sesión con un correo válido antes de vincular la clave.'
         });
         return;
       }
@@ -349,13 +349,13 @@ export default function AdministrationView({
   );
 
   return (
-    <section className="space-y-6" aria-label="AdministraciÃ³n del Tenant y Asientos">
+    <section className="space-y-6" aria-label="Administración del Tenant y Asientos">
       <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center">
         <div>
-          <h2 className="text-xl font-bold text-white">AdministraciÃ³n &amp; Asientos del Tenant</h2>
+          <h2 className="text-xl font-bold text-white">Administración &amp; Asientos del Tenant</h2>
           <p className="text-sm text-zinc-400">
-            Tenant: <span className="font-mono text-zinc-200">{normalizedTenant}</span> Â·
-            Correo validado: <span className="text-zinc-200">{userEmail || 'No identificado'}</span> Â·
+            Tenant: <span className="font-mono text-zinc-200">{normalizedTenant}</span> ·
+            Correo validado: <span className="text-zinc-200">{userEmail || 'No identificado'}</span> ·
             Control Plane: <span className="font-mono text-zinc-300">{API_ENDPOINTS.baseUrl}</span>
           </p>
         </div>
@@ -442,7 +442,7 @@ export default function AdministrationView({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 text-[11px] text-zinc-400">
                       <span className="font-bold text-zinc-200">Asiento #{item.seatNumber}</span>
-                      <span>Â·</span>
+                      <span>·</span>
                       <span className="truncate">{item.assignee}</span>
                     </div>
                     <code className="block truncate font-mono text-xs text-emerald-300">
@@ -523,14 +523,14 @@ export default function AdministrationView({
 
         <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5">
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-white">GestiÃ³n de Asientos</h3>
+            <h3 className="font-semibold text-white">Gestión de Asientos</h3>
             <span className="font-mono text-xs text-zinc-300">
               {usedSeatsCount} / {effectiveSeatsLimit} asignados
             </span>
           </div>
 
           <ProgressBar
-            label="OcupaciÃ³n de asientos del tenant"
+            label="Ocupación de asientos del tenant"
             value={usedSeatsCount}
             max={effectiveSeatsLimit}
           />

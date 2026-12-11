@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { StatusPill } from '../../components/SharedUI';
 import {
   sanitizeTenantCode,
@@ -9,29 +9,29 @@ import {
 const LEGAL_AGE_PROFILES = [
   {
     value: '13',
-    label: '13 AÃ‘OS',
-    law: 'EstÃ¡ndar COPPA',
+    label: '13 AÑOS',
+    law: 'Estándar COPPA',
     activeClass: 'border-red-500 bg-red-600 text-white',
     idleClass: 'border-red-500/40 bg-red-950/30 text-red-200 hover:bg-red-900/40',
   },
   {
     value: '14',
-    label: '14 AÃ‘OS',
-    law: 'LOPDGDD EspaÃ±a',
+    label: '14 AÑOS',
+    law: 'LOPDGDD España',
     activeClass: 'border-amber-500 bg-amber-600 text-white',
     idleClass: 'border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/40',
   },
   {
     value: '16',
-    label: '16 AÃ‘OS',
-    law: 'EstÃ¡ndar UE GDPR',
+    label: '16 AÑOS',
+    law: 'Estándar UE GDPR',
     activeClass: 'border-blue-500 bg-blue-600 text-white',
     idleClass: 'border-blue-500/40 bg-blue-950/30 text-blue-200 hover:bg-blue-900/40',
   },
   {
     value: '18',
-    label: '18 AÃ‘OS',
-    law: 'MayorÃ­a de edad',
+    label: '18 AÑOS',
+    law: 'Mayoría de edad',
     activeClass: 'border-emerald-500 bg-emerald-600 text-white',
     idleClass: 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200 hover:bg-emerald-900/40',
   },
@@ -118,7 +118,7 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
         applyPolicyObject(data);
         writeLocalParentalPolicy(cleanBaseTenant, data);
       } catch {
-        // Conserva cachÃ© local o valores por defecto si no hay conexiÃ³n
+        // Conserva caché local o valores por defecto si no hay conexión
       }
     }
 
@@ -137,7 +137,7 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
     const rawLinked = String(linkedMinorTenantId || '').trim();
     if (rawLinked && !isValidTenantCode(rawLinked)) {
       setIsError(true);
-      setStatusMessage('El Tenant vinculado no es vÃ¡lido (mÃ­nimo 2 caracteres, sin @).');
+      setStatusMessage('El Tenant vinculado no es válido (mínimo 2 caracteres, sin @).');
       setSaving(false);
       return;
     }
@@ -148,7 +148,7 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
 
     if (!targetTenant) {
       setIsError(true);
-      setStatusMessage('Selecciona o configura un Tenant ID vÃ¡lido antes de guardar.');
+      setStatusMessage('Selecciona o configura un Tenant ID válido antes de guardar.');
       setSaving(false);
       return;
     }
@@ -196,7 +196,7 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
 
       setIsError(false);
       setStatusMessage(
-        `Reglas de edad (${ageThreshold} aÃ±os) aplicadas sobre ${targetTenant}${cleanEmail ? ` (${cleanEmail})` : ''}.`
+        `Reglas de edad (${ageThreshold} años) aplicadas sobre ${targetTenant}${cleanEmail ? ` (${cleanEmail})` : ''}.`
       );
     } catch (err) {
       writeLocalParentalPolicy(targetTenant, policyPayload);
@@ -213,18 +213,18 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
     <form
       onSubmit={handleSaveSettings}
       className="space-y-5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-5"
-      aria-label="ConfiguraciÃ³n de Gobernanza Parental y ProtecciÃ³n de Menores"
+      aria-label="Configuración de Gobernanza Parental y Protección de Menores"
     >
       <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
         <div>
           <h3 className="font-semibold text-white">Salvaguarda Determinista de Menores</h3>
           <p className="text-xs text-zinc-400">
-            InterceptaciÃ³n local en Capa 7 antes de enviar prompts a modelos generativos externos.
+            Interceptación local en Capa 7 antes de enviar prompts a modelos generativos externos.
           </p>
         </div>
         <StatusPill
           status={strictMinorMode ? 'ACTIVE' : 'WARNING'}
-          label={strictMinorMode ? `PROTEGIDO Â· ${ageThreshold}+` : 'ESTÃNDAR'}
+          label={strictMinorMode ? `PROTEGIDO · ${ageThreshold}+` : 'ESTÁNDAR'}
         />
       </div>
 
@@ -274,7 +274,7 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
             htmlFor="parental-minor-tenant"
             className="mb-1 block text-xs font-medium text-zinc-300"
           >
-            Tenant vinculado (vacÃ­o = {cleanBaseTenant || tenantId || 'ACTIVO'})
+            Tenant vinculado (vacío = {cleanBaseTenant || tenantId || 'ACTIVO'})
           </label>
           <input
             id="parental-minor-tenant"
@@ -300,7 +300,7 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
             <span className="block font-semibold text-white">
               Modo Estricto de Entorno Educativo / Familiar
             </span>
-            Bloquea generaciÃ³n NSFW, violencia explÃ­cita y manipulaciÃ³n emocional en tiempo real.
+            Bloquea generación NSFW, violencia explícita y manipulación emocional en tiempo real.
           </label>
         </div>
 
@@ -314,9 +314,9 @@ export default function ParentalGovernanceTab({ tenantId, saareFetch }) {
           />
           <label htmlFor="parental-safety-filter" className="text-xs text-zinc-200">
             <span className="block font-semibold text-white">
-              Escudo Anti-AutolesiÃ³n y Grooming
+              Escudo Anti-Autolesión y Grooming
             </span>
-            Cortafuegos determinista inmediato con registro de auditorÃ­a local sin fuga de datos.
+            Cortafuegos determinista inmediato con registro de auditoría local sin fuga de datos.
           </label>
         </div>
       </div>

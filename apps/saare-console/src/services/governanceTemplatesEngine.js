@@ -1,4 +1,4 @@
-﻿// saare-console/src/services/governanceTemplatesEngine.js â€” Generador de plantillas GRC acotado por tenant
+// saare-console/src/services/governanceTemplatesEngine.js — Generador de plantillas GRC acotado por tenant
 import { SAARE_CONFIG } from '../config/saareState';
 import { sanitizeTenantCode, isValidTenantCode } from './api/apiService';
 
@@ -55,7 +55,7 @@ export function generateVirginizedGovernancePackage({
       generatedAt: timestamp
     },
     itRiskAssessment: {
-      title: 'INFORME DE GESTIÃ“N DE RIESGOS TECNOLÃ“GICOS Y RESILIENCIA OPERATIVA',
+      title: 'INFORME DE GESTIÓN DE RIESGOS TECNOLÓGICOS Y RESILIENCIA OPERATIVA',
       framework: 'EU Regulation 2022/2554 (DORA) / ISO/IEC 27001:2022',
       executiveSummary: {
         totalAuditedPrompts: scopedEvidences.length,
@@ -65,21 +65,21 @@ export function generateVirginizedGovernancePackage({
       riskHeatmap: Array.isArray(safeMetrics.riskHeatmap) ? safeMetrics.riskHeatmap : []
     },
     dpiaAssessment: {
-      title: 'EVALUACIÃ“N DE IMPACTO EN LA PROTECCIÃ“N DE DATOS (EIPD / DPIA)',
+      title: 'EVALUACIÓN DE IMPACTO EN LA PROTECCIÓN DE DATOS (EIPD / DPIA)',
       framework: 'RGPD (Reglamento UE 2016/679) / LOPDGDD 3/2018',
       dataCycle: {
         origin: 'Entradas de texto e inferencias procesadas por usuarios autorizados',
-        storage: safeMetrics.storageMode || 'OperaciÃ³n VolÃ¡til en RAM',
-        transfers: safeMetrics.transfersPolicy || 'SegÃºn configuraciÃ³n del tenant',
-        destruction: safeMetrics.retentionPolicy || 'SegÃºn polÃ­tica de retenciÃ³n del tenant'
+        storage: safeMetrics.storageMode || 'Operación Volátil en RAM',
+        transfers: safeMetrics.transfersPolicy || 'Según configuración del tenant',
+        destruction: safeMetrics.retentionPolicy || 'Según política de retención del tenant'
       },
       proportionalityAnalysis:
         safeMetrics.proportionalityAnalysis ||
-        'EvaluaciÃ³n sujeta a los parÃ¡metros y polÃ­ticas configuradas por el tenant.',
+        'Evaluación sujeta a los parámetros y políticas configuradas por el tenant.',
       identifiedMitigations: {
-        piiRedaction: safeMetrics.piiRedaction || 'SanitizaciÃ³n configurada por polÃ­tica del tenant',
+        piiRedaction: safeMetrics.piiRedaction || 'Sanitización configurada por política del tenant',
         evidenceAnchoring: sampleMerkle || null,
-        arcoRights: safeMetrics.arcoRights || 'Gestionado segÃºn procedimientos del tenant'
+        arcoRights: safeMetrics.arcoRights || 'Gestionado según procedimientos del tenant'
       },
       dpoApproval: {
         status: 'PENDIENTE_REVISION',
@@ -88,7 +88,7 @@ export function generateVirginizedGovernancePackage({
       }
     },
     aiBiasReport: {
-      title: 'INFORME DE EVALUACIÃ“N Y MITIGACIÃ“N DE SESGOS',
+      title: 'INFORME DE EVALUACIÓN Y MITIGACIÓN DE SESGOS',
       framework: 'EU Artificial Intelligence Act (Regulation UE 2024/1689)',
       modelInventory: {
         nodeType: 'PEP L7 Gateway',
@@ -101,13 +101,13 @@ export function generateVirginizedGovernancePackage({
         biasAuditResult: safeMetrics.biasAuditResult ?? null
       },
       appliedMitigations:
-        safeMetrics.appliedMitigations || 'SegÃºn reglas activas del tenant.',
+        safeMetrics.appliedMitigations || 'Según reglas activas del tenant.',
       humanInTheLoopClause:
         safeMetrics.humanInTheLoopClause ||
-        'Sujeto a los protocolos de supervisiÃ³n definidos por el tenant.'
+        'Sujeto a los protocolos de supervisión definidos por el tenant.'
     },
     einfEsgReport: {
-      title: 'ESTADO DE INFORMACIÃ“N NO FINANCIERA (EINF) Y DECLARACIÃ“N DNSH',
+      title: 'ESTADO DE INFORMACIÓN NO FINANCIERA (EINF) Y DECLARACIÓN DNSH',
       framework: 'Directiva CSRD (UE 2022/2464) / Marco DNSH',
       governanceDimension: {
         rbacSeatsStatus: safeMetrics.rbacSeatsStatus || 'Configurado por tenant',

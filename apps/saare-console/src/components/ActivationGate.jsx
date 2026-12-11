@@ -1,4 +1,4 @@
-﻿// saare-console/src/components/ActivationGate.jsx
+// saare-console/src/components/ActivationGate.jsx
 import React, { useState, useEffect, useRef } from 'react';
 import { SAARE_CONFIG } from '../config/saareState';
 import apiService, {
@@ -96,12 +96,12 @@ export default function ActivationGate({
     const cleanTenant = isValidTenantCode(tenant) ? normalizeTenant(tenant) : '';
 
     if (!cleanEmail || !cleanTenant) {
-      setErrorMsg('Indique un correo vÃ¡lido y un identificador de Tenant (mÃ­nimo 2 caracteres, sin @).');
+      setErrorMsg('Indique un correo válido y un identificador de Tenant (mínimo 2 caracteres, sin @).');
       return;
     }
 
     if (!acceptedTerms) {
-      setErrorMsg('Debe aceptar los tÃ©rminos operativos del tenant para continuar.');
+      setErrorMsg('Debe aceptar los términos operativos del tenant para continuar.');
       return;
     }
 
@@ -157,17 +157,17 @@ export default function ActivationGate({
       <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-8 shadow-2xl space-y-6">
         <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl text-center">
           <h1 className="text-lg font-black text-amber-400 tracking-wider">
-            Sistema de Alineamiento, AuditorÃ­a y Resiliencia Estructural
+            Sistema de Alineamiento, Auditoría y Resiliencia Estructural
           </h1>
           <p className="text-xs text-slate-400 font-mono mt-1">S.A.A.R.E. CONSOLE GRC</p>
         </div>
 
         <div className="text-center space-y-2">
           <h2 className="text-base font-extrabold uppercase text-slate-100 tracking-wide">
-            ACTIVACIÃ“N DE NODO MULTITENANT Y BÃ“VEDA D1
+            ACTIVACIÓN DE NODO MULTITENANT Y BÓVEDA D1
           </h2>
           <p className="text-xs text-slate-400 leading-relaxed max-w-md mx-auto">
-            Confirma los datos del <strong className="text-sky-400">Tenant</strong> y del operador para inicializar la sesiÃ³n aislada en la consola.
+            Confirma los datos del <strong className="text-sky-400">Tenant</strong> y del operador para inicializar la sesión aislada en la consola.
           </p>
         </div>
 
@@ -262,7 +262,7 @@ export default function ActivationGate({
               className="mt-1 accent-emerald-500 cursor-pointer"
             />
             <label htmlFor="terms" className="text-[11px] text-slate-400 leading-snug cursor-pointer">
-              Acepto los tÃ©rminos operativos del tenant y la trazabilidad de auditorÃ­a asociada a mi sesiÃ³n.
+              Acepto los términos operativos del tenant y la trazabilidad de auditoría asociada a mi sesión.
             </label>
           </div>
 
@@ -280,7 +280,7 @@ export default function ActivationGate({
               disabled={!acceptedTerms || loading || !email.trim() || !tenant.trim()}
               className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black rounded-xl text-xs transition uppercase tracking-wider shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 cursor-pointer"
             >
-              {loading ? 'ACTIVANDO SESIÃ“N...' : 'ACEPTAR Y ACTIVAR TENANT'}
+              {loading ? 'ACTIVANDO SESIÓN...' : 'ACEPTAR Y ACTIVAR TENANT'}
             </button>
           </div>
         </form>

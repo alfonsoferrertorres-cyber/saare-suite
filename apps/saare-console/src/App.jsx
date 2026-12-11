@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ConsoleProvider, useConsole } from './config/context/ConsoleContext';
 import ConsoleShell from './features/ConsoleShell';
 import OverviewView from './features/overview/OverviewView';
@@ -32,45 +32,45 @@ import cabeceraImg from './assets/cabecera.png';
 const SAARE_INTERACTIVE_PROCESSES = {
   FORENSIC: {
     key: 'FORENSIC',
-    processName: 'AuditorÃ­a Forense',
+    processName: 'Auditoría Forense',
     _code: 'SAARE-MD-FOR',
     _directive:
-      'Ejecuta el protocolo S.A.A.R.E. en formato de AuditorÃ­a Forense sobre los logs del sistema. Incluye identificadores CRYPTO-ID y marcas de tiempo de los nodos.'
+      'Ejecuta el protocolo S.A.A.R.E. en formato de Auditoría Forense sobre los logs del sistema. Incluye identificadores CRYPTO-ID y marcas de tiempo de los nodos.'
   },
   CORPORATE: {
     key: 'CORPORATE',
-    processName: 'CertificaciÃ³n Corporativa',
+    processName: 'Certificación Corporativa',
     _code: 'SAARE-MD-CORP',
     _directive:
-      'Genera un informe oficial de S.A.A.R.E. con formato de CertificaciÃ³n Corporativa. Incluye matriz de KPIs de resiliencia y el resumen ejecutivo orientado a negocio.'
+      'Genera un informe oficial de S.A.A.R.E. con formato de Certificación Corporativa. Incluye matriz de KPIs de resiliencia y el resumen ejecutivo orientado a negocio.'
   },
   SECURITY: {
     key: 'SECURITY',
     processName: 'Blindaje Activo',
     _code: 'SAARE-MD-SECU',
     _directive:
-      'Activa el protocolo S.A.A.R.E. en Modo Seguridad. Despliega filtros perimetrales y de mitigaciÃ³n en tiempo real para contrarrestar vulnerabilidades lÃ³gicas.'
+      'Activa el protocolo S.A.A.R.E. en Modo Seguridad. Despliega filtros perimetrales y de mitigación en tiempo real para contrarrestar vulnerabilidades lógicas.'
   },
   VERDICT: {
     key: 'VERDICT',
     processName: 'Veredicto de Integridad',
     _code: 'SAARE-MD-VERD',
     _directive:
-      'Ejecuta el Veredicto de Integridad del Protocolo S.A.A.R.E. sobre el siguiente flujo de datos. Clasifica cada componente como VALIDADO o RECHAZADO y proporciona la justificaciÃ³n forense de cada rechazo estructural.'
+      'Ejecuta el Veredicto de Integridad del Protocolo S.A.A.R.E. sobre el siguiente flujo de datos. Clasifica cada componente como VALIDADO o RECHAZADO y proporciona la justificación forense de cada rechazo estructural.'
   },
   LEGAL: {
     key: 'LEGAL',
-    processName: 'AuditorÃ­a JurÃ­dica',
+    processName: 'Auditoría Jurídica',
     _code: 'SAARE-MD-LEGAL',
     _directive:
-      'Ejecuta la AuditorÃ­a JurÃ­dica del Protocolo S.A.A.R.E. sobre el contexto legal/procesal provisto. Contrasta las variables frente a marcos normativos vigentes.'
+      'Ejecuta la Auditoría Jurídica del Protocolo S.A.A.R.E. sobre el contexto legal/procesal provisto. Contrasta las variables frente a marcos normativos vigentes.'
   },
   IP: {
     key: 'IP',
-    processName: 'AuditorÃ­a de Propiedad Intelectual',
+    processName: 'Auditoría de Propiedad Intelectual',
     _code: 'SAARE-MD-IPRES',
     _directive:
-      'Ejecuta la AuditorÃ­a de Propiedad Intelectual (IP) del Protocolo S.A.A.R.E. sobre el activo/cÃ³digo [Identificador]. Compara las firmas lÃ³gicas contra bases de patentes y registros de marcas para emitir la tasa de similitud y blindaje industrial.'
+      'Ejecuta la Auditoría de Propiedad Intelectual (IP) del Protocolo S.A.A.R.E. sobre el activo/código [Identificador]. Compara las firmas lógicas contra bases de patentes y registros de marcas para emitir la tasa de similitud y blindaje industrial.'
   }
 };
 
@@ -94,7 +94,7 @@ const ROLE_RANKS = {
 const INITIAL_POLICIES = [
   {
     id: 'POL-42001',
-    name: 'ISO/IEC 42001 - Sistema de GestiÃ³n de IA (SGIA)',
+    name: 'ISO/IEC 42001 - Sistema de Gestión de IA (SGIA)',
     active: true,
     enabled: true,
     standard: 'ISO/IEC 42001:2023 (Annex A.6 / A.8)',
@@ -110,7 +110,7 @@ const INITIAL_POLICIES = [
   },
   {
     id: 'POL-AIACT-PII',
-    name: 'EU AI Act - PrevenciÃ³n de Fugas PII',
+    name: 'EU AI Act - Prevención de Fugas PII',
     active: true,
     enabled: true,
     standard: 'Articles 10 & 15',
@@ -134,7 +134,7 @@ const INITIAL_POLICIES = [
   },
   {
     id: 'POL-L7-HOOK',
-    name: 'L7 Hook - IntercepciÃ³n de Prompts LLM',
+    name: 'L7 Hook - Intercepción de Prompts LLM',
     active: true,
     enabled: true,
     standard: 'Runtime Guardrail v1.0',
@@ -142,7 +142,7 @@ const INITIAL_POLICIES = [
   },
   {
     id: 'POL-ED25519',
-    name: 'Firma CriptogrÃ¡fica Ed25519 En Vivo',
+    name: 'Firma Criptográfica Ed25519 En Vivo',
     active: true,
     enabled: true,
     standard: 'RFC 8032 Standard',
@@ -150,7 +150,7 @@ const INITIAL_POLICIES = [
   },
   {
     id: 'POL-OWASP-LLM',
-    name: 'SanitizaciÃ³n de Archivos y Adjuntos',
+    name: 'Sanitización de Archivos y Adjuntos',
     active: true,
     enabled: true,
     standard: 'OWASP LLM01 / LLM06',
@@ -465,7 +465,7 @@ function SaareConsoleContent() {
   const ensureNodeLinkedOrPrompt = useCallback(() => {
     const cleanTenant = sanitizeTenantCode(tenantId);
     if (!cleanTenant) {
-      triggerGovernance('Indica un Tenant ID vÃ¡lido antes de operar.');
+      triggerGovernance('Indica un Tenant ID válido antes de operar.');
       return false;
     }
     if (isNodeLinked) return true;
@@ -722,11 +722,11 @@ function SaareConsoleContent() {
     const cleanTenant = normalizeFreeTenantId(tenantId, cleanEmail);
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      setAuthError('Introduce un correo electrÃ³nico vÃ¡lido.');
+      setAuthError('Introduce un correo electrónico válido.');
       return;
     }
     if (!hasAcceptedTerms) {
-      setAuthError('Debes aceptar los tÃ©rminos de operaciÃ³n L7.');
+      setAuthError('Debes aceptar los términos de operación L7.');
       return;
     }
     if (!validateMasterFreeCode(masterCodeInput)) {
@@ -821,7 +821,7 @@ function SaareConsoleContent() {
       apiService.clearSession();
     }
     if (typeof clearSession === 'function') {
-      clearSession('SesiÃ³n cerrada.');
+      clearSession('Sesión cerrada.');
     }
     try {
       localStorage.removeItem('saare_consent_accepted');
@@ -831,7 +831,7 @@ function SaareConsoleContent() {
     setHasAcceptedTerms(false);
     setMasterCodeInput('');
     setIsNodeLinked(false);
-    triggerGovernance('SesiÃ³n cerrada.');
+    triggerGovernance('Sesión cerrada.');
   }, [clearSession, triggerGovernance]);
 
   const totalInspecciones = evidences.length;
@@ -889,7 +889,7 @@ function SaareConsoleContent() {
       } catch {}
 
       const statusLabel = nextActive ? 'activada' : 'desactivada';
-      triggerGovernance(`PolÃ­tica "${target.name}" ${statusLabel}.`);
+      triggerGovernance(`Política "${target.name}" ${statusLabel}.`);
       recordLog('POLICY_TOGGLED', `${policyId} -> ${statusLabel}`, 'OK');
     },
     [policies, tenantId, userEmail, userRole, triggerGovernance, recordLog]
@@ -944,7 +944,7 @@ function SaareConsoleContent() {
             setLastSealedBatch(sealed);
           }
           await fetchTelemetryOnce();
-          triggerGovernance(`Lote sellado en bÃ³veda para [${cleanTenant}].`);
+          triggerGovernance(`Lote sellado en bóveda para [${cleanTenant}].`);
           recordLog('MERKLE_BATCH_SEALED', `${list.length} trazas en ${cleanTenant}`, 'OK');
           return sealed;
         }
@@ -1008,7 +1008,7 @@ function SaareConsoleContent() {
         const bytes = new Uint8Array(buf);
         const isZip = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
         if (!isZip) {
-          throw new Error('El artefacto descargado no es un ZIP vÃ¡lido (cabecera PK ausente).');
+          throw new Error('El artefacto descargado no es un ZIP válido (cabecera PK ausente).');
         }
 
         triggerBlobDownload(buf, `${baseFilename}_${safeTenant}.zip`, 'application/zip');
@@ -1016,7 +1016,7 @@ function SaareConsoleContent() {
         recordLog('ARTIFACT_ZIP_DOWNLOADED', `${baseFilename}_${safeTenant}.zip`, 'OK');
       } catch (err) {
         triggerGovernance(
-          `Error descargando ${label} (${err?.message || 'no disponible'}). Generando configuraciÃ³n alternativa...`
+          `Error descargando ${label} (${err?.message || 'no disponible'}). Generando configuración alternativa...`
         );
         const fallbackBundle = {
           tenantId: safeTenant,
@@ -1065,7 +1065,7 @@ function SaareConsoleContent() {
     const safeTenant = getSafeTenantSlug(tenantId);
     const cleanRoot = getCleanControlPlaneRoot();
     const ps1Content = [
-      `# ConfiguraciÃ³n local de nodo S.A.A.R.E. L7 para tenant ${safeTenant}`,
+      `# Configuración local de nodo S.A.A.R.E. L7 para tenant ${safeTenant}`,
       `$env:SAARE_TENANT_ID = "${safeTenant}"`,
       `$env:SAARE_VAULT_HOST = "${cleanRoot}"`,
       `$env:SAARE_GATEWAY_URL = "${cleanRoot}/api/v1/chat/completions"`,
@@ -1110,18 +1110,18 @@ function SaareConsoleContent() {
     () => [
       {
         id: 'extension_zip',
-        label: `1. NAVEGADOR â€” EXTENSIÃ“N L7 (.ZIP) Â· ${tenantId}`,
+        label: `1. NAVEGADOR — EXTENSIÓN L7 (.ZIP) · ${tenantId}`,
         variant: 'primary',
         onClick: () =>
           handleDownloadRealZip(
             '/deploy/saare_l7_proxy_extension.zip',
             'saare_l7_proxy_extension',
-            'ExtensiÃ³n Navegador L7 (.ZIP)'
+            'Extensión Navegador L7 (.ZIP)'
           )
       },
       {
         id: 'sidecar_zip',
-        label: `2. AGENTE LOCAL â€” SIDECAR PYTHON (.ZIP) Â· ${tenantId}`,
+        label: `2. AGENTE LOCAL — SIDECAR PYTHON (.ZIP) · ${tenantId}`,
         variant: 'secondary',
         onClick: () =>
           handleDownloadRealZip(
@@ -1132,25 +1132,25 @@ function SaareConsoleContent() {
       },
       {
         id: 'gpo_reg',
-        label: `3. EQUIPO WINDOWS â€” POLÃTICA GPO (.REG) Â· ${tenantId}`,
+        label: `3. EQUIPO WINDOWS — POLÍTICA GPO (.REG) · ${tenantId}`,
         variant: 'outline',
         onClick: handleDownloadEnterpriseGpoReg
       },
       {
         id: 'setup_ps1',
-        label: `4. EQUIPO WINDOWS â€” SCRIPT ENTORNO (.PS1) Â· ${tenantId}`,
+        label: `4. EQUIPO WINDOWS — SCRIPT ENTORNO (.PS1) · ${tenantId}`,
         variant: 'outline',
         onClick: handleDownloadWindowsSetupScript
       },
       {
         id: 'manifest_json',
-        label: `5. CONFIGURACIÃ“N DE NODO (.JSON) Â· ${tenantId}`,
+        label: `5. CONFIGURACIÓN DE NODO (.JSON) · ${tenantId}`,
         variant: 'subtle',
         onClick: handleDownloadNodeManifestJson
       },
       {
         id: 'confirm_link',
-        label: `6. CONFIRMAR VINCULACIÃ“N EN ESTE NAVEGADOR Â· ${tenantId}`,
+        label: `6. CONFIRMAR VINCULACIÓN EN ESTE NAVEGADOR · ${tenantId}`,
         variant: 'accent',
         onClick: confirmManualNodeLink
       }
@@ -1245,7 +1245,7 @@ function SaareConsoleContent() {
             />
           </div>
           <h2 style={{ fontSize: '1.2rem', fontWeight: '800', margin: '0 0 12px 0' }}>
-            ACTIVACIÃ“N DE CONSOLA S.A.A.R.E.
+            ACTIVACIÓN DE CONSOLA S.A.A.R.E.
           </h2>
           {authError && (
             <div
@@ -1313,7 +1313,7 @@ function SaareConsoleContent() {
               type="password"
               value={masterCodeInput}
               onChange={(e) => setMasterCodeInput(e.target.value)}
-              placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+              placeholder="••••••••"
               style={{
                 width: '100%',
                 padding: '9px 10px',
@@ -1338,7 +1338,7 @@ function SaareConsoleContent() {
                 checked={hasAcceptedTerms}
                 onChange={(e) => setHasAcceptedTerms(e.target.checked)}
               />
-              <span>Acepto los tÃ©rminos de operaciÃ³n L7 y aislamiento multitenant.</span>
+              <span>Acepto los términos de operación L7 y aislamiento multitenant.</span>
             </label>
           </div>
           <button
@@ -1557,7 +1557,7 @@ function SaareConsoleContent() {
                 {
                   prompt:
                     scenarioPayload.prompt ||
-                    'SimulaciÃ³n de guardia L7: verificar aislamiento multitenant y prevenciÃ³n PII.',
+                    'Simulación de guardia L7: verificar aislamiento multitenant y prevención PII.',
                   scenario: scenarioPayload.scenario || 'SIMULATION_GUARD',
                   simulation: true,
                   tenant: normalizedTenant,

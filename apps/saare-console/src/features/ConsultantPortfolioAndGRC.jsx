@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { GRC_MASTER_MATRIX } from '../config/grcMasterMatrix';
 import { StatusPill, ProgressBar } from '../components/SharedUI';
 import { sanitizeTenantCode } from '../services/api/apiService';
@@ -49,18 +49,18 @@ export default function ConsultantPortfolioAndGRC({
       <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 md:flex-row md:items-center">
         <div>
           <h3 className="text-lg font-bold text-white">
-            Cartera Multi-Tenant de ConsultorÃ­a &amp; AuditorÃ­a GRC
+            Cartera Multi-Tenant de Consultoría &amp; Auditoría GRC
           </h3>
           <p className="text-xs text-zinc-400">
             Sincronizado con {GRC_MASTER_MATRIX?.standard || 'SAARE-GRC-MASTER-MATRIX'} v
             {GRC_MASTER_MATRIX?.governanceVersion || '1.0.0'} ({controls.length} controles activos)
-            {requiresMerkleBatch ? ' Â· Lote Merkle obligatorio para exportaciÃ³n de ayudas' : ''}
+            {requiresMerkleBatch ? ' · Lote Merkle obligatorio para exportación de ayudas' : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <label htmlFor="consultant-tenant-search" className="sr-only">
-            Buscar organizaciÃ³n
+            Buscar organización
           </label>
           <input
             id="consultant-tenant-search"
@@ -81,7 +81,7 @@ export default function ConsultantPortfolioAndGRC({
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200"
           >
             <option value="ALL">Todas las fases</option>
-            <option value="DIAGNOSIS">DiagnÃ³stico</option>
+            <option value="DIAGNOSIS">Diagnóstico</option>
             <option value="IMPLEMENTATION">Despliegue L7</option>
             <option value="CERTIFIED">Auditado / Sellado</option>
           </select>
@@ -104,7 +104,7 @@ export default function ConsultantPortfolioAndGRC({
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {filteredTenants.length === 0 ? (
           <div className="col-span-full rounded-xl border border-zinc-800 bg-zinc-950/60 p-8 text-center text-sm text-zinc-400">
-            No se encontraron organizaciones que coincidan con el criterio de bÃºsqueda.
+            No se encontraron organizaciones que coincidan con el criterio de búsqueda.
           </div>
         ) : (
           filteredTenants.map((tenant, idx) => {

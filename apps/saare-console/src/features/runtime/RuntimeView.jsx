@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   sanitizeTenantCode,
   isValidTenantCode,
@@ -44,39 +44,39 @@ async function sha256Hex(input) {
 const ANALYSIS_CERT_PROCESSES = [
   {
     key: 'FORENSIC',
-    label: 'AuditorÃ­a Forense',
+    label: 'Auditoría Forense',
     directive:
-      'Ejecuta el protocolo S.A.A.R.E. en formato de AuditorÃ­a Forense sobre los logs del sistema. Incluye identificadores CRYPTO-ID y marcas de tiempo de los nodos.'
+      'Ejecuta el protocolo S.A.A.R.E. en formato de Auditoría Forense sobre los logs del sistema. Incluye identificadores CRYPTO-ID y marcas de tiempo de los nodos.'
   },
   {
     key: 'CORPORATE',
-    label: 'CertificaciÃ³n Corporativa',
+    label: 'Certificación Corporativa',
     directive:
-      'Genera un informe oficial de S.A.A.R.E. con formato de CertificaciÃ³n Corporativa. Incluye matriz de KPIs de resiliencia y el resumen ejecutivo orientado a negocio.'
+      'Genera un informe oficial de S.A.A.R.E. con formato de Certificación Corporativa. Incluye matriz de KPIs de resiliencia y el resumen ejecutivo orientado a negocio.'
   },
   {
     key: 'SECURITY',
     label: 'Blindaje Activo',
     directive:
-      'Activa el protocolo S.A.A.R.E. en Modo Seguridad. Despliega filtros perimetrales y de mitigaciÃ³n en tiempo real para contrarrestar vulnerabilidades lÃ³gicas.'
+      'Activa el protocolo S.A.A.R.E. en Modo Seguridad. Despliega filtros perimetrales y de mitigación en tiempo real para contrarrestar vulnerabilidades lógicas.'
   },
   {
     key: 'VERDICT',
     label: 'Veredicto de Integridad',
     directive:
-      'Ejecuta el Veredicto de Integridad del Protocolo S.A.A.R.E. sobre el siguiente flujo de datos. Clasifica cada componente como VALIDADO o RECHAZADO y proporciona la justificaciÃ³n forense de cada rechazo estructural.'
+      'Ejecuta el Veredicto de Integridad del Protocolo S.A.A.R.E. sobre el siguiente flujo de datos. Clasifica cada componente como VALIDADO o RECHAZADO y proporciona la justificación forense de cada rechazo estructural.'
   },
   {
     key: 'LEGAL',
-    label: 'AuditorÃ­a JurÃ­dica',
+    label: 'Auditoría Jurídica',
     directive:
-      'Ejecuta la AuditorÃ­a JurÃ­dica del Protocolo S.A.A.R.E. sobre el contexto legal/procesal provisto. Contrasta las variables frente a marcos normativos vigentes.'
+      'Ejecuta la Auditoría Jurídica del Protocolo S.A.A.R.E. sobre el contexto legal/procesal provisto. Contrasta las variables frente a marcos normativos vigentes.'
   },
   {
     key: 'IP',
-    label: 'AuditorÃ­a de Propiedad Intelectual',
+    label: 'Auditoría de Propiedad Intelectual',
     directive:
-      'Ejecuta la AuditorÃ­a de Propiedad Intelectual (IP) del Protocolo S.A.A.R.E. sobre el activo/cÃ³digo registrado. Verifica integridad y blindaje industrial.'
+      'Ejecuta la Auditoría de Propiedad Intelectual (IP) del Protocolo S.A.A.R.E. sobre el activo/código registrado. Verifica integridad y blindaje industrial.'
   }
 ];
 
@@ -124,14 +124,14 @@ export default function RuntimeView({
   const canAudit = hasAuditorOrSecOpsRank(userRole);
   const fetchClient = typeof saareFetch === 'function' ? saareFetch : defaultSaareFetch;
 
-  // BÃ³veda de sesiÃ³n volÃ¡til (RAM)
+  // Bóveda de sesión volátil (RAM)
   const [sessionId, setSessionId] = useState(() => generateSessionId());
   const [dryRunMode, setDryRunMode] = useState(true);
   const [vaultMap, setVaultMap] = useState(() => new Map());
   const [quarantineAlerts, setQuarantineAlerts] = useState(0);
   const [ramPurgeLog, setRamPurgeLog] = useState('');
 
-  // TokenizaciÃ³n, inspecciÃ³n de salida y rehidrataciÃ³n
+  // Tokenización, inspección de salida y rehidratación
   const [sensitiveInput, setSensitiveInput] = useState('');
   const [entityType, setEntityType] = useState('PII');
   const [lastTokenRef, setLastTokenRef] = useState('');
@@ -146,13 +146,13 @@ export default function RuntimeView({
   ]);
   const [newDomain, setNewDomain] = useState('');
 
-  // AuditorÃ­a de cÃ³digos SAARE cobrados y cadena de custodia
+  // Auditoría de códigos SAARE cobrados y cadena de custodia
   const [billedCodeInput, setBilledCodeInput] = useState('');
   const [expectedCustodyHash, setExpectedCustodyHash] = useState('');
   const [custodyCheckResult, setCustodyCheckResult] = useState(null);
   const [checkingCustody, setCheckingCustody] = useState(false);
 
-  // Procesos de anÃ¡lisis y certificaciÃ³n
+  // Procesos de análisis y certificación
   const [runningProcessKey, setRunningProcessKey] = useState('');
   const [reportModal, setReportModal] = useState(null);
   const [copiedReport, setCopiedReport] = useState(false);
@@ -179,7 +179,7 @@ export default function RuntimeView({
     const nextSession = generateSessionId();
     setSessionId(nextSession);
     setRamPurgeLog(
-      `Purga en RAM ejecutada (${purgedEntities} entidades eliminadas en memoria volÃ¡til). Nueva sesiÃ³n: ${nextSession}.`
+      `Purga en RAM ejecutada (${purgedEntities} entidades eliminadas en memoria volátil). Nueva sesión: ${nextSession}.`
     );
   }, [vaultMap.size]);
 
@@ -238,7 +238,7 @@ export default function RuntimeView({
         const computedDigest = await sha256Hex(`${activeTenant}::${cleanCode}`);
         let custodyStatus = 'CUSTODIA_VERIFICADA';
         let custodyDetail =
-          'CÃ³digo cobrado verificado bajo cadena de custodia Ã­ntegra y trazabilidad criptogrÃ¡fica.';
+          'Código cobrado verificado bajo cadena de custodia íntegra y trazabilidad criptográfica.';
 
         if (expectedCustodyHash.trim()) {
           const expectedClean = expectedCustodyHash.trim().toLowerCase();
@@ -248,13 +248,13 @@ export default function RuntimeView({
           if (!matchesExpected) {
             custodyStatus = 'ALTERADO_O_EXTRAVIADO';
             custodyDetail =
-              'Discrepancia en el sello de cadena de custodia: el cÃ³digo o firma no coincide con el registro esperado.';
+              'Discrepancia en el sello de cadena de custodia: el código o firma no coincide con el registro esperado.';
             setQuarantineAlerts((c) => c + 1);
           }
         } else if (cleanCode.length < 6) {
           custodyStatus = 'EXTRAVIADO_O_INCOMPLETO';
           custodyDetail =
-            'El cÃ³digo ingresado no cumple con la estructura mÃ­nima de trazabilidad para auditorÃ­a pericial.';
+            'El código ingresado no cumple con la estructura mínima de trazabilidad para auditoría pericial.';
         }
 
         try {
@@ -292,7 +292,7 @@ export default function RuntimeView({
 
       const promptBody = [
         proc.directive,
-        `Tenant: ${activeTenant}. SesiÃ³n RAM: ${sessionId}. Entidades en bÃ³veda: ${vaultMap.size}.`
+        `Tenant: ${activeTenant}. Sesión RAM: ${sessionId}. Entidades en bóveda: ${vaultMap.size}.`
       ].join('\n');
 
       try {
@@ -331,7 +331,7 @@ export default function RuntimeView({
           tenant: activeTenant,
           generatedAt: new Date().toLocaleString('es-ES'),
           elapsed: `${(performance.now() - t0).toFixed(1)} ms`,
-          content: `Error al generar informe: ${err?.message || 'Error de conexiÃ³n con el plano de control.'}`
+          content: `Error al generar informe: ${err?.message || 'Error de conexión con el plano de control.'}`
         });
       } finally {
         setRunningProcessKey('');
@@ -375,8 +375,8 @@ export default function RuntimeView({
               Gobernanza Determinista &amp; Matriz GRC
             </h2>
             <p style={{ margin: '4px 0 0 0', fontSize: '0.76rem', color: '#94a3b8' }}>
-              Tenant activo: <strong style={{ color: '#e2e8f0' }}>{activeTenant}</strong> Â· Capa de
-              seguridad determinista en memoria volÃ¡til
+              Tenant activo: <strong style={{ color: '#e2e8f0' }}>{activeTenant}</strong> · Capa de
+              seguridad determinista en memoria volátil
             </p>
           </div>
 
@@ -385,7 +385,7 @@ export default function RuntimeView({
               type="button"
               onClick={() => {
                 setTestPrompt?.(
-                  'Verificar polÃ­tica de retenciÃ³n y anonimizaciÃ³n para registro de cliente con identificador anonimizado.'
+                  'Verificar política de retención y anonimización para registro de cliente con identificador anonimizado.'
                 );
                 setAuditedEvidenceId?.(null);
               }}
@@ -455,7 +455,7 @@ export default function RuntimeView({
                   fontWeight: '800'
                 }}
               >
-                Limpiar selecciÃ³n
+                Limpiar selección
               </button>
             )}
           </div>
@@ -464,7 +464,7 @@ export default function RuntimeView({
             rows={3}
             value={testPrompt}
             onChange={(e) => setTestPrompt?.(e.target.value)}
-            placeholder="Escriba o seleccione un prompt para evaluar la sanitizaciÃ³n ex-ante..."
+            placeholder="Escriba o seleccione un prompt para evaluar la sanitización ex-ante..."
             style={{
               width: '100%',
               padding: '12px',
@@ -546,7 +546,7 @@ export default function RuntimeView({
         )}
       </div>
 
-      {/* BÃ“VEDA DE SESIÃ“N VOLÃTIL (RAM) ACTIVA â€” PURGA Y REHIDRATACIÃ“N DESTACADAS */}
+      {/* BÓVEDA DE SESIÓN VOLÁTIL (RAM) ACTIVA — PURGA Y REHIDRATACIÓN DESTACADAS */}
       <div
         style={{
           background: '#020617',
@@ -569,11 +569,11 @@ export default function RuntimeView({
         >
           <div>
             <h3 style={{ margin: 0, color: '#38bdf8', fontSize: '1rem', fontWeight: '900' }}>
-              BÃ“VEDA DE SESIÃ“N VOLÃTIL (RAM) ACTIVA
+              BÓVEDA DE SESIÓN VOLÁTIL (RAM) ACTIVA
             </h3>
             <p style={{ margin: '6px 0 0 0', fontSize: '0.78rem', color: '#cbd5e1' }}>
-              Session ID: <strong style={{ fontFamily: 'monospace' }}>{sessionId}</strong> Â· Entidades
-              Protegidas: <strong>{vaultMap.size}</strong> Â· Alertas Cuarentena:{' '}
+              Session ID: <strong style={{ fontFamily: 'monospace' }}>{sessionId}</strong> · Entidades
+              Protegidas: <strong>{vaultMap.size}</strong> · Alertas Cuarentena:{' '}
               <strong>{quarantineAlerts}</strong>
             </p>
           </div>
@@ -594,7 +594,7 @@ export default function RuntimeView({
                 checked={dryRunMode}
                 onChange={(e) => setDryRunMode(e.target.checked)}
               />
-              Modo Dry-Run / InspecciÃ³n previa
+              Modo Dry-Run / Inspección previa
             </label>
 
             <button
@@ -611,7 +611,7 @@ export default function RuntimeView({
                 cursor: 'pointer'
               }}
             >
-              Purgar SesiÃ³n en RAM
+              Purgar Sesión en RAM
             </button>
           </div>
         </div>
@@ -632,7 +632,7 @@ export default function RuntimeView({
           </div>
         )}
 
-        {/* TokenizaciÃ³n rÃ¡pida */}
+        {/* Tokenización rápida */}
         <div
           style={{
             display: 'grid',
@@ -645,7 +645,7 @@ export default function RuntimeView({
             type="text"
             value={sensitiveInput}
             onChange={(e) => setSensitiveInput(e.target.value)}
-            placeholder="Dato sensible a tokenizar en memoria volÃ¡til..."
+            placeholder="Dato sensible a tokenizar en memoria volátil..."
             style={{
               padding: '9px 12px',
               background: '#0b0f19',
@@ -690,7 +690,7 @@ export default function RuntimeView({
           </button>
         </div>
 
-        {/* RehidrataciÃ³n de Stream y Saneamiento de Salida */}
+        {/* Rehidratación de Stream y Saneamiento de Salida */}
         <div
           style={{
             display: 'grid',
@@ -715,7 +715,7 @@ export default function RuntimeView({
                 marginBottom: '8px'
               }}
             >
-              REHIDRATACIÃ“N DE STREAM / BÃ“VEDA RAM
+              REHIDRATACIÓN DE STREAM / BÓVEDA RAM
             </div>
             <textarea
               rows={2}
@@ -753,7 +753,7 @@ export default function RuntimeView({
             </button>
             {lastTokenRef && (
               <div style={{ marginTop: '8px', fontSize: '0.72rem', color: '#94a3b8' }}>
-                Ãšltimo token en RAM: <code style={{ color: '#38bdf8' }}>{lastTokenRef}</code>
+                Último token en RAM: <code style={{ color: '#38bdf8' }}>{lastTokenRef}</code>
               </div>
             )}
             {rehydratedOutput && (
@@ -789,7 +789,7 @@ export default function RuntimeView({
                 marginBottom: '8px'
               }}
             >
-              INSPECCIÃ“N DE TEXTO SALIENTE
+              INSPECCIÓN DE TEXTO SALIENTE
             </div>
             <textarea
               rows={2}
@@ -877,7 +877,7 @@ export default function RuntimeView({
                 cursor: 'pointer'
               }}
             >
-              AÃ±adir
+              Añadir
             </button>
           </form>
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
@@ -908,7 +908,7 @@ export default function RuntimeView({
                     fontWeight: '800'
                   }}
                 >
-                  Ã—
+                  ×
                 </button>
               </span>
             ))}
@@ -916,7 +916,7 @@ export default function RuntimeView({
         </div>
       </div>
 
-      {/* AUDITORÃA E INTEGRIDAD: VERIFICACIÃ“N DE CÃ“DIGOS COBRADOS Y CADENA DE CUSTODIA */}
+      {/* AUDITORÍA E INTEGRIDAD: VERIFICACIÓN DE CÓDIGOS COBRADOS Y CADENA DE CUSTODIA */}
       <div
         style={{
           background: '#020617',
@@ -926,12 +926,12 @@ export default function RuntimeView({
         }}
       >
         <h3 style={{ margin: '0 0 6px 0', color: '#34d399', fontSize: '1.05rem', fontWeight: '900' }}>
-          AUDITORÃA E INTEGRIDAD â€” CADENA DE CUSTODIA DE CÃ“DIGOS COBRADOS
+          AUDITORÍA E INTEGRIDAD — CADENA DE CUSTODIA DE CÓDIGOS COBRADOS
         </h3>
         <p style={{ margin: '0 0 14px 0', fontSize: '0.76rem', color: '#94a3b8' }}>
           {canAudit
-            ? 'Verifica si un cÃ³digo o asiento cobrado permanece bajo cadena de custodia Ã­ntegra o si ha sido modificado o extraviado.'
-            : 'Requiere perfil de auditorÃ­a o seguridad para ejecutar verificaciones periciales.'}
+            ? 'Verifica si un código o asiento cobrado permanece bajo cadena de custodia íntegra o si ha sido modificado o extraviado.'
+            : 'Requiere perfil de auditoría o seguridad para ejecutar verificaciones periciales.'}
         </p>
 
         <form
@@ -949,7 +949,7 @@ export default function RuntimeView({
               type="text"
               value={billedCodeInput}
               onChange={(e) => setBilledCodeInput(e.target.value)}
-              placeholder="CÃ³digo SAARE cobrado / asiento a auditar..."
+              placeholder="Código SAARE cobrado / asiento a auditar..."
               style={{
                 padding: '10px 12px',
                 background: '#0b0f19',
@@ -994,7 +994,7 @@ export default function RuntimeView({
           >
             {checkingCustody
               ? 'AUDITANDO CADENA DE CUSTODIA...'
-              : 'AUDITAR INTEGRIDAD Y CUSTODIA DEL CÃ“DIGO'}
+              : 'AUDITAR INTEGRIDAD Y CUSTODIA DEL CÓDIGO'}
           </button>
         </form>
 
@@ -1011,18 +1011,18 @@ export default function RuntimeView({
             }}
           >
             <div style={{ fontSize: '0.82rem', fontWeight: '800', color: '#f8fafc' }}>
-              Estado: {custodyCheckResult.status} Â· CÃ³digo: <code>{custodyCheckResult.code}</code>
+              Estado: {custodyCheckResult.status} · Código: <code>{custodyCheckResult.code}</code>
             </div>
             <p style={{ margin: '6px 0', fontSize: '0.76rem', color: '#cbd5e1' }}>
               {custodyCheckResult.detail}
             </p>
             <div style={{ fontSize: '0.7rem', color: '#94a3b8', fontFamily: 'monospace' }}>
-              SHA-256: {custodyCheckResult.digest} Â· Verificado: {custodyCheckResult.checkedAt}
+              SHA-256: {custodyCheckResult.digest} · Verificado: {custodyCheckResult.checkedAt}
             </div>
           </div>
         )}
 
-        {/* PROCESOS DE ANÃLISIS Y CERTIFICACIÃ“N */}
+        {/* PROCESOS DE ANÁLISIS Y CERTIFICACIÓN */}
         <div
           style={{
             borderTop: '1px solid #1e293b',
@@ -1030,10 +1030,10 @@ export default function RuntimeView({
           }}
         >
           <h4 style={{ margin: '0 0 4px 0', color: '#f8fafc', fontSize: '0.9rem', fontWeight: '900' }}>
-            PROCESOS DE ANÃLISIS Y CERTIFICACIÃ“N
+            PROCESOS DE ANÁLISIS Y CERTIFICACIÓN
           </h4>
           <p style={{ margin: '0 0 12px 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-            Selecciona una acciÃ³n para generar su informe en pantalla.
+            Selecciona una acción para generar su informe en pantalla.
           </p>
 
           <div
@@ -1108,7 +1108,7 @@ export default function RuntimeView({
               <div>
                 <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: '900' }}>{reportModal.title}</h3>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.72rem', color: '#94a3b8' }}>
-                  Tenant: {reportModal.tenant} Â· Emitido: {reportModal.generatedAt} Â· Tiempo:{' '}
+                  Tenant: {reportModal.tenant} · Emitido: {reportModal.generatedAt} · Tiempo:{' '}
                   {reportModal.elapsed}
                 </p>
               </div>
@@ -1123,7 +1123,7 @@ export default function RuntimeView({
                   cursor: 'pointer'
                 }}
               >
-                âœ•
+                ✕
               </button>
             </div>
 

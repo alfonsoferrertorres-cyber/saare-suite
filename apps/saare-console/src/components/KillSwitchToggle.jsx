@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { SAARE_CONFIG } from '../config/saareState';
 import { sanitizeTenantCode, isValidTenantCode } from '../services/api/apiService';
 
@@ -117,7 +117,7 @@ export const KillSwitchToggle = ({
       if (!activeTenant) {
         if (!cancelled) {
           setFeedback({
-            message: 'Selecciona un tenant vÃ¡lido para consultar el Kill-Switch.',
+            message: 'Selecciona un tenant válido para consultar el Kill-Switch.',
             isError: true
           });
           setLoading(false);
@@ -197,7 +197,7 @@ export const KillSwitchToggle = ({
       });
     } catch (err) {
       setFeedback({
-        message: err?.message || 'Error de conexiÃ³n con el Control Plane.',
+        message: err?.message || 'Error de conexión con el Control Plane.',
         isError: true
       });
     } finally {
@@ -301,8 +301,8 @@ export const KillSwitchToggle = ({
         >
           <p style={{ margin: '0 0 12px 0', fontSize: '13px', color: '#f8fafc' }}>
             {isLocked
-              ? 'Â¿Confirmas la reactivaciÃ³n del trÃ¡fico de inferencia y llamadas a proveedores LLM?'
-              : 'Â¿Confirmas el bloqueo inmediato de todo el trÃ¡fico en la Capa 7 para este tenant?'}
+              ? '¿Confirmas la reactivación del tráfico de inferencia y llamadas a proveedores LLM?'
+              : '¿Confirmas el bloqueo inmediato de todo el tráfico en la Capa 7 para este tenant?'}
           </p>
           <div style={{ display: 'flex', gap: '8px' }}>
             <button
@@ -319,7 +319,7 @@ export const KillSwitchToggle = ({
                 fontWeight: 'bold'
               }}
             >
-              SÃ­, confirmar
+              Sí, confirmar
             </button>
             <button
               type="button"
