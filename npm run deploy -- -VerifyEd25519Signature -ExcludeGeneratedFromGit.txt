@@ -1,6 +1,0 @@
-
-COMANDO DESPLIEGUE MAESTR
-
-
-
-npm run deploy -- -VerifyEd25519Signature -ExcludeGeneratedFromGit
