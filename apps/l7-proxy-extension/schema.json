@@ -35,7 +35,7 @@
     },
     "TrustAnchor": {
       "type": "string",
-      "title": "Ancla de Confianza / BÃ³veda"
+      "title": "Ancla de Confianza / Bóveda"
     },
     "FailClosed": {
       "type": "boolean",
@@ -45,7 +45,7 @@
     "EnableExAnteEnforcement": {
       "type": "boolean",
       "default": true,
-      "title": "Activar inspecciÃ³n ex-ante en RAM"
+      "title": "Activar inspección ex-ante en RAM"
     }
   }
 }

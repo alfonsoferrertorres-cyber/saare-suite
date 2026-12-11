@@ -1,6 +1,6 @@
 // S.A.A.R.E. Enterprise L7 Service Worker (SGP 1.0 Multi-Tenant Production + Semantic Detox + ISO 42001 Alarms + Multi-Profile + Node Link)
 
-const DEFAULT_GATEWAY = "https://api.saare.es/v1/chat/completions";
+const DEFAULT_GATEWAY = "https://api.saare.es/api/v1/chat/completions";
 const DEFAULT_TRUST_ANCHOR = "https://vault.saare.es";
 const DEFAULT_ENGINE = "v1.5-DETOX-RAM-ISO42001-RFC8785-MAHALANOBIS";
 const TENANT_STATE_MAP_KEY = "saareTenantLastDetoxMap";
@@ -339,23 +339,40 @@ function isAllowedExternalSender(sender) {
   }
 }
 
+async function notifyConsoleTabsConfigUpdated(safeConfig) {
+  if (!chrome.tabs?.query || !chrome.tabs?.sendMessage) return;
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab?.id || !tab?.url) continue;
+      if (!isAllowedExternalSender({ url: tab.url })) continue;
+      chrome.tabs
+        .sendMessage(tab.id, {
+          action: "NODE_CONFIG_UPDATED",
+          config: safeConfig
+        })
+        .catch(() => {});
+    }
+  } catch {}
+}
+
 if (chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === "managed" || areaName === "local") {
       resolveEffectiveConfig()
         .then((cfg) => {
+          const safeConfig = {
+            ...cfg,
+            apiKey: undefined
+          };
           chrome.runtime
             .sendMessage({
               action: "NODE_CONFIG_UPDATED",
               areaName,
-              config: {
-                ...cfg,
-                apiKey: undefined
-              }
+              config: safeConfig
             })
-            .catch(() => {
-              // Sin listeners activos en popup/vistas
-            });
+            .catch(() => {});
+          void notifyConsoleTabsConfigUpdated(safeConfig);
         })
         .catch(() => {});
     }

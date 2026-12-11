@@ -9,6 +9,83 @@
   const bypassedBodiesSet = new Set();
   const replayingElements = new WeakSet();
 
+  let activeNodeConfig = {
+    tenantId: '',
+    gatewayUrl: 'https://api.saare.es/api/v1/chat/completions',
+    browserProfile: 'Profile_Default_01',
+    clientProfile: 'Audit_Profile_L7',
+    apiKey: '',
+    userEmail: '',
+    failClosed: true
+  };
+
+  const sanitizeTenant = (id = '') =>
+    String(id || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 32);
+
+  const syncConfigFromStorageOrBackground = () => {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
+        chrome.storage.local.get(['saareL7NodeConfig', 'saareConfig'], (res) => {
+          const cfg = { ...(res?.saareConfig || {}), ...(res?.saareL7NodeConfig || {}) };
+          if (cfg && typeof cfg === 'object') {
+            activeNodeConfig = {
+              ...activeNodeConfig,
+              tenantId: sanitizeTenant(cfg.tenantId || activeNodeConfig.tenantId),
+              gatewayUrl: String(
+                cfg.gatewayUrl || cfg.apiUrl || activeNodeConfig.gatewayUrl
+              ).trim(),
+              browserProfile: String(
+                cfg.browserProfile || activeNodeConfig.browserProfile
+              ).trim(),
+              clientProfile: String(
+                cfg.clientProfile || activeNodeConfig.clientProfile
+              ).trim(),
+              apiKey: String(cfg.apiKey || activeNodeConfig.apiKey || '').trim(),
+              userEmail: String(cfg.userEmail || activeNodeConfig.userEmail || '').trim(),
+              failClosed:
+                cfg.failClosed !== undefined ? Boolean(cfg.failClosed) : activeNodeConfig.failClosed
+            };
+          }
+        });
+      }
+      chrome.runtime?.sendMessage?.({ action: 'GET_NODE_CONFIG' }, (resp) => {
+        if (!chrome.runtime?.lastError && resp?.success && resp.config) {
+          activeNodeConfig = {
+            ...activeNodeConfig,
+            tenantId: sanitizeTenant(resp.config.tenantId || activeNodeConfig.tenantId),
+            gatewayUrl: String(
+              resp.config.gateway || resp.config.gatewayUrl || activeNodeConfig.gatewayUrl
+            ).trim(),
+            browserProfile: String(
+              resp.config.browserProfile || activeNodeConfig.browserProfile
+            ).trim(),
+            clientProfile: String(
+              resp.config.clientProfile || activeNodeConfig.clientProfile
+            ).trim(),
+            userEmail: String(resp.config.userEmail || activeNodeConfig.userEmail || '').trim(),
+            failClosed:
+              resp.config.failClosed !== undefined
+                ? Boolean(resp.config.failClosed)
+                : activeNodeConfig.failClosed
+          };
+        }
+      });
+    } catch {}
+  };
+
+  syncConfigFromStorageOrBackground();
+  if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener(() => {
+      syncConfigFromStorageOrBackground();
+    });
+  }
+
   const normalizeText = (raw) => String(raw || '').replace(/\r\n/g, '\n');
 
   const computeSignature = (text) => {
@@ -47,7 +124,7 @@
   const triggerAlarmUi = (verdict, originalPrompt) => {
     if (typeof window.SAARE_L7_ALARM?.show === 'function') {
       try {
-        window.SAARE_L7_ALARM.show(verdict, { originalPrompt });
+        window.SAARE_L7_ALARM.show(verdict, { originalPrompt, tenantId: activeNodeConfig.tenantId });
       } catch {
         // No romper el flujo si falla el overlay
       }
@@ -157,11 +234,19 @@
             payload: clean,
             prompt: clean,
             userAction,
+            tenantId: activeNodeConfig.tenantId,
+            gatewayUrl: activeNodeConfig.gatewayUrl,
+            apiKey: activeNodeConfig.apiKey,
+            userEmail: activeNodeConfig.userEmail,
+            failClosed: activeNodeConfig.failClosed,
             origin: window.location.hostname
           },
           (response) => {
             if (chrome.runtime?.lastError || !response || !response.success) {
-              const failClosed = response?.failClosed !== false;
+              const failClosed =
+                response?.failClosed !== undefined
+                  ? Boolean(response.failClosed)
+                  : activeNodeConfig.failClosed !== false;
               resolve({
                 decision: failClosed ? 'DENY' : 'ALLOW',
                 verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
@@ -180,15 +265,16 @@
           }
         );
       } catch {
+        const failClosed = activeNodeConfig.failClosed !== false;
         resolve({
-          decision: 'DENY',
-          verdict: 'FAIL_CLOSED_BLOCKED',
+          decision: failClosed ? 'DENY' : 'ALLOW',
+          verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
           sanitizedPrompt: text,
           alarm: {
-            triggered: true,
-            severity: 'HIGH',
-            iso42001_controls: ['A.6.2', 'A.9.4'],
-            rulesTriggered: ['AIMS_FAIL_CLOSED_TRIGGERED']
+            triggered: failClosed,
+            severity: failClosed ? 'HIGH' : 'INFO',
+            iso42001_controls: failClosed ? ['A.6.2', 'A.9.4'] : [],
+            rulesTriggered: failClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
           }
         });
       }
@@ -330,11 +416,33 @@
     return { changed: false, original: '' };
   };
 
+  const applyNodeHeadersToInit = (init = {}) => {
+    const mergedHeaders = new Headers(init.headers || {});
+    if (activeNodeConfig.tenantId && !mergedHeaders.has('x-saare-tenant')) {
+      mergedHeaders.set('x-saare-tenant', activeNodeConfig.tenantId);
+    }
+    if (activeNodeConfig.browserProfile && !mergedHeaders.has('x-saare-browser-profile')) {
+      mergedHeaders.set('x-saare-browser-profile', activeNodeConfig.browserProfile);
+    }
+    if (activeNodeConfig.clientProfile && !mergedHeaders.has('x-saare-client-profile')) {
+      mergedHeaders.set('x-saare-client-profile', activeNodeConfig.clientProfile);
+    }
+    if (activeNodeConfig.apiKey && !mergedHeaders.has('Authorization')) {
+      mergedHeaders.set('Authorization', `Bearer ${activeNodeConfig.apiKey}`);
+    }
+    return { ...init, headers: mergedHeaders };
+  };
+
   const nativeFetch = window.fetch;
   if (typeof nativeFetch === 'function') {
     window.fetch = async (...args) => {
       try {
         const [input, init] = args;
+        const urlStr = typeof input === 'string' ? input : input?.url || '';
+        const isSaareTarget =
+          urlStr.includes('api.saare.es') ||
+          (activeNodeConfig.gatewayUrl && urlStr.startsWith(activeNodeConfig.gatewayUrl));
+
         const bodyStr = typeof init?.body === 'string' ? init.body : '';
         if (bodyStr && bodyStr.length < 262144 && !bypassedBodiesSet.has(bodyStr)) {
           const parsed = JSON.parse(bodyStr);
@@ -371,10 +479,14 @@
               const nextBody = JSON.stringify(parsed);
               rememberBodyBypass(nextBody);
               markInspected(verdict.sanitizedPrompt);
-              const nextInit = { ...(init || {}), body: nextBody };
+              const nextInit = applyNodeHeadersToInit({ ...(init || {}), body: nextBody });
               return nativeFetch(input, nextInit);
             }
           }
+        }
+
+        if (isSaareTarget && init) {
+          return nativeFetch(input, applyNodeHeadersToInit(init));
         }
       } catch {
         // Cuerpos no JSON pasan al flujo nativo

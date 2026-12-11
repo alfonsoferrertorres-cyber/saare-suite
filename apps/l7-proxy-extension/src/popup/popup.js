@@ -1,4 +1,3 @@
-// saare-l7-extension/popup.js
 document.addEventListener('DOMContentLoaded', () => {
   const form = document.getElementById('nodeConfigForm');
   const gatewayInput = document.getElementById('gatewayUrl');
@@ -27,7 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const normalizeUrl = (raw = '') => {
     const trimmed = String(raw || '').trim().replace(/\/+$/, '');
-    if (!trimmed) return 'https://api.saare.es/v1/chat/completions';
+    if (!trimmed) return 'https://api.saare.es/api/v1/chat/completions';
     return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   };
 
