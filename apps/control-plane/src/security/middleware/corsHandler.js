@@ -1,4 +1,4 @@
-// control-plane/src/middleware/corsHandler.js — Manejador de Cabeceras CORS Enterprise (SGP 1.0)
+﻿// control-plane/src/security/middleware/corsHandler.js â€” Manejador de Cabeceras CORS Enterprise (SGP 1.0)
 
 const ALLOWED_HEADERS = [
   "Content-Type",

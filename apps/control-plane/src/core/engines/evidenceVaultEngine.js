@@ -1,4 +1,4 @@
-// apps/control-plane/src/engines/evidenceVaultEngine.js — S.A.A.R.E. Evidence Vault Engine (SGP 1.0 + RFC 8785 JCS)
+﻿// apps/control-plane/src/core/engines/evidenceVaultEngine.js â€” S.A.A.R.E. Evidence Vault Engine (SGP 1.0 + RFC 8785 JCS)
 
 const DEFAULT_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
 
@@ -47,7 +47,7 @@ function resolveStrictTenant(rawPrimary, rawSecondary = "") {
   const resolved = cleanPrimary || cleanSecondary;
   if (!resolved) {
     const err = new Error(
-      "TENANT_REQUIRED: Se requiere un identificador de tenant válido."
+      "TENANT_REQUIRED: Se requiere un identificador de tenant vÃ¡lido."
     );
     err.code = "TENANT_REQUIRED";
     throw err;

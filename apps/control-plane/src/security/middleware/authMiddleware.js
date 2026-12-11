@@ -1,4 +1,4 @@
-// apps/control-plane/src/middleware/authMiddleware.js — Autenticación JWT HS256 y API Keys S.A.A.R.E.
+﻿// apps/control-plane/src/security/middleware/authMiddleware.js â€” AutenticaciÃ³n JWT HS256 y API Keys S.A.A.R.E.
 
 export function sanitizeEmail(email) {
   return typeof email === "string" ? email.trim().toLowerCase() : "";
@@ -43,7 +43,7 @@ function base64UrlDecode(str) {
   const pad = base64.length % 4;
   if (pad) {
     if (pad === 1) {
-      throw new Error("[AUTH_ERROR] Cadena Base64URL con longitud o formato inválido");
+      throw new Error("[AUTH_ERROR] Cadena Base64URL con longitud o formato invÃ¡lido");
     }
     base64 += "=".repeat(4 - pad);
   }
@@ -121,7 +121,7 @@ export class AuthMiddleware {
     const cleanToken = String(token).replace(/^Bearer\s+/i, "").trim();
 
     if (!cleanToken) {
-      throw new Error("[AUTH_ERROR] Token o API Key vacío");
+      throw new Error("[AUTH_ERROR] Token o API Key vacÃ­o");
     }
 
     const runtimeEnv = envOverride || this.env;
@@ -174,7 +174,7 @@ export class AuthMiddleware {
             resolvedStatus = row.status || resolvedStatus;
           }
         } catch {
-          // Si la tabla aún no existe, se mantiene la metadata resuelta en KV
+          // Si la tabla aÃºn no existe, se mantiene la metadata resuelta en KV
         }
       }
 
@@ -198,7 +198,7 @@ export class AuthMiddleware {
 
     const parts = cleanToken.split(".");
     if (parts.length !== 3) {
-      throw new Error("[AUTH_ERROR] Estructura JWT no válida");
+      throw new Error("[AUTH_ERROR] Estructura JWT no vÃ¡lida");
     }
 
     const [headerB64, payloadB64, signatureB64] = parts;
@@ -207,7 +207,7 @@ export class AuthMiddleware {
     try {
       header = JSON.parse(new TextDecoder().decode(base64UrlDecode(headerB64)));
     } catch {
-      throw new Error("[AUTH_ERROR] Cabecera JWT inválida");
+      throw new Error("[AUTH_ERROR] Cabecera JWT invÃ¡lida");
     }
 
     if (header?.alg !== "HS256") {
@@ -238,11 +238,11 @@ export class AuthMiddleware {
       );
       isValidSignature = subtleVerified && timingSafeEqualBytes(expectedSig, providedSig);
     } catch (err) {
-      throw new Error(`[AUTH_ERROR] Error al verificar la firma criptográfica: ${err.message}`);
+      throw new Error(`[AUTH_ERROR] Error al verificar la firma criptogrÃ¡fica: ${err.message}`);
     }
 
     if (!isValidSignature) {
-      throw new Error("[AUTH_ERROR] Firma JWT inválida o manipulada");
+      throw new Error("[AUTH_ERROR] Firma JWT invÃ¡lida o manipulada");
     }
 
     let payload;
@@ -254,16 +254,16 @@ export class AuthMiddleware {
     }
 
     if (!payload || typeof payload !== "object") {
-      throw new Error("[AUTH_ERROR] Payload JWT inválido");
+      throw new Error("[AUTH_ERROR] Payload JWT invÃ¡lido");
     }
 
     const nowSec = Date.now() / 1000;
     if (typeof payload.nbf === "number" && nowSec < payload.nbf - 5) {
-      throw new Error("[AUTH_ERROR] Token JWT aún no válido");
+      throw new Error("[AUTH_ERROR] Token JWT aÃºn no vÃ¡lido");
     }
 
     if (typeof payload.exp !== "number" || nowSec >= payload.exp + 5) {
-      throw new Error("[AUTH_ERROR] Token JWT expirado o sin expiración");
+      throw new Error("[AUTH_ERROR] Token JWT expirado o sin expiraciÃ³n");
     }
 
     if (payload.iss !== "saare-control-plane") {

@@ -1,29 +1,29 @@
-import { handleCors } from "./src/middleware/corsHandler.js";
-import { verifyKillswitch } from "./src/modules/killswitch.js";
-import { AuthMiddleware } from "./src/middleware/authMiddleware.js";
-import { ZeroTrustMiddleware } from "./src/middleware/zeroTrustMiddleware.js";
-import { assertTenantScope, normalizeTenantCode } from "./src/services/tenantIsolation.js";
-import { canonicalizeRfc8785 } from "./src/middleware/semanticDetoxEngine.js";
-import { computeSha256 } from "./src/services/keyManager.js";
-import { evaluateMahalanobisL7, MAHALANOBIS_K_MIN } from "./src/middleware/semanticDetoxEngine.js";
-import { semanticDetox } from "./src/middleware/semanticDetoxEngine.js";
-import { EvidenceVaultEngine } from "./src/engines/evidenceVaultEngine.js";
-import { ComplianceEngine, getLiveRegulatoryMatrix } from "./src/engines/complianceEngine.js";
-import { EnterpriseKeyManager } from "./src/services/keyManager.js";
-import { sealForensicBatch, verifyEvidenceInclusion } from "./src/routes/forensicsBatchRoutes.js";
-import { handleStripeWebhook } from "./src/services/stripeWebhook.js";
-import { getPlanEntitlements, PLAN_IDS, sanitizePlanId } from "./src/packages/entitlements.js";
-import { TenantManager } from "./src/services/tenantManager.js";
-import { TelemetryServer } from "./src/services/telemetryServer.js";
-import { DeploymentManager } from "./src/engines/stateMachine.js";
-import { runChatGovernancePipeline } from "./src/pipeline/chatGovernance.js";
-import { DistributedRateLimiter } from "./src/middleware/rateLimiter.js";
+﻿import { handleCors } from "./src/security/middleware/corsHandler.js";
+import { verifyKillswitch } from "./src/security/modules/killswitch.js";
+import { AuthMiddleware } from "./src/security/middleware/authMiddleware.js";
+import { ZeroTrustMiddleware } from "./src/security/middleware/zeroTrustMiddleware.js";
+import { assertTenantScope, normalizeTenantCode } from "./src/api/services/tenantIsolation.js";
+import { canonicalizeRfc8785 } from "./src/security/middleware/semanticDetoxEngine.js";
+import { computeSha256 } from "./src/api/services/keyManager.js";
+import { evaluateMahalanobisL7, MAHALANOBIS_K_MIN } from "./src/security/middleware/semanticDetoxEngine.js";
+import { semanticDetox } from "./src/security/middleware/semanticDetoxEngine.js";
+import { EvidenceVaultEngine } from "./src/core/engines/evidenceVaultEngine.js";
+import { ComplianceEngine, getLiveRegulatoryMatrix } from "./src/core/engines/complianceEngine.js";
+import { EnterpriseKeyManager } from "./src/api/services/keyManager.js";
+import { sealForensicBatch, verifyEvidenceInclusion } from "./src/api/routes/forensicsBatchRoutes.js";
+import { handleStripeWebhook } from "./src/api/services/stripeWebhook.js";
+import { getPlanEntitlements, PLAN_IDS, sanitizePlanId } from "./src/core/packages/entitlements.js";
+import { TenantManager } from "./src/api/services/tenantManager.js";
+import { TelemetryServer } from "./src/api/services/telemetryServer.js";
+import { DeploymentManager } from "./src/core/engines/stateMachine.js";
+import { runChatGovernancePipeline } from "./src/core/pipeline/chatGovernance.js";
+import { DistributedRateLimiter } from "./src/security/middleware/rateLimiter.js";
 
 const rateLimiter = new DistributedRateLimiter(60000, 100);
 
 const EMPIRICAL_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
 const EMPIRICAL_ROOT_HASH_PREFIX = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
-const DEFAULT_HOLDER_ORGANIZATION = "Gabinete Técnico Comercial MS3V";
+const DEFAULT_HOLDER_ORGANIZATION = "Gabinete TÃ©cnico Comercial MS3V";
 const GENESIS_TRACE_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
 
 const ADMIN_WRITE_ROLES = new Set(["CISO_ADMIN", "SUPER_ADMIN", "ADMIN", "OWNER"]);
@@ -94,7 +94,7 @@ const MANUAL_EJECUCION_MODERNO_V4 = Object.freeze({
   cryptoId: "A777059711F545FEADA3CA6CEA038B05",
   recordedTimestamp: "2026-07-05T03:31:09.931687",
   declaredStatus: "INTEGRIDAD VERIFICADA",
-  verificationNote: "Referencia documental incorporada; no sustituye hash criptográfico del payload ni benchmark reproducible."
+  verificationNote: "Referencia documental incorporada; no sustituye hash criptogrÃ¡fico del payload ni benchmark reproducible."
 });
 
 function resolveInternalCommandCode(rawCode = "") {
@@ -131,9 +131,9 @@ const SAARE_V8_SGP1_RULES = Object.freeze({
   specCanonical: "SAARE v8 (SGP 1.0)",
   expediente: EMPIRICAL_EXPEDIENTE_REF,
   dossierTradeSecretRef: "SEC-EMP-MONOPOLIO-2026-X9",
-  certifiedAsset: "Arquitectura de Ruteo de Tres Vías y Flujo Redireccionado con Desacople L7 X.509 (MS3VARCHITECTURE-V2 / SAARE-CORE-NET-UNIFICATION-2026)",
+  certifiedAsset: "Arquitectura de Ruteo de Tres VÃ­as y Flujo Redireccionado con Desacople L7 X.509 (MS3VARCHITECTURE-V2 / SAARE-CORE-NET-UNIFICATION-2026)",
   holderOrganization: DEFAULT_HOLDER_ORGANIZATION,
-  forensicDivision: "Gabinete Técnico MS3V • S.A.A.R.E. Forensic Division (Reg. Aud-9022-ES)",
+  forensicDivision: "Gabinete TÃ©cnico MS3V â€¢ S.A.A.R.E. Forensic Division (Reg. Aud-9022-ES)",
   protectionRegime: "SECRETO_EMPRESARIAL_EX_ANTE",
   legalFramework: [
     "Directiva (UE) 2016/943",
@@ -215,7 +215,7 @@ function getJwtSecret(env) {
   if (isNonProductionEnv(env)) {
     return "dev_only_local_jwt_secret_change_in_prod";
   }
-  throw new Error("JWT_SECRET no configurado en el entorno de producción.");
+  throw new Error("JWT_SECRET no configurado en el entorno de producciÃ³n.");
 }
 
 function resolveConfiguredDefaultTenant(env) {
@@ -281,18 +281,18 @@ function jsonResponse(payload, status = 200, corsHeaders = {}, extraHeaders = {}
   });
 }
 
-function unauthorizedResponse(corsHeaders, message = "Autenticación requerida.") {
+function unauthorizedResponse(corsHeaders, message = "AutenticaciÃ³n requerida.") {
   return jsonResponse({ error: "UNAUTHORIZED", message }, 401, corsHeaders);
 }
 
-function forbiddenRoleResponse(corsHeaders, message = "Permisos insuficientes para realizar esta operación.") {
+function forbiddenRoleResponse(corsHeaders, message = "Permisos insuficientes para realizar esta operaciÃ³n.") {
   return jsonResponse({ error: "FORBIDDEN", message }, 403, corsHeaders);
 }
 
 function tenantRequiredResponse(corsHeaders, message = null) {
   return jsonResponse({
     error: "TENANT_REQUIRED",
-    message: message || "Se requiere la cabecera 'x-saare-tenant' o un identificador de tenant válido.",
+    message: message || "Se requiere la cabecera 'x-saare-tenant' o un identificador de tenant vÃ¡lido.",
     success: false,
     decision: "DENY",
     verdict: "RECHAZADO"
@@ -521,7 +521,7 @@ function evaluateParentalPolicyAgainstPayload(policy, body = {}, request = null)
         sanitizedText = sanitizedText.replace(rx, "[BLOQUEADO_SAARE]");
       }
     } catch {
-      // Expresión regular inválida ignorada de forma segura
+      // ExpresiÃ³n regular invÃ¡lida ignorada de forma segura
     }
   }
 
@@ -631,7 +631,7 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
     return { code: "INICIAR_CUMPLIMIENTO_EXANTE_SAARE", type: "MODULE_5_BOOTSTRAP", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "MODULE_5_EX_ANTE_COMPLIANCE", norma: "EU AI Act Art. 27 / RGPD Art. 25 (k>=5)", witness: "[MS3V-COMPLIANCE-L7-OK]", vaultTarget: "D1_WORM", ...baseIdentity };
   }
   if (combined.includes("SAARE_CONTROL.PY --KILL") || combined.includes("KILL-SWITCH")) {
-    return { code: resolvedExplicit === "KILL-SWITCH" ? "KILL-SWITCH" : "SAARE_CONTROL.PY --KILL", type: "KILL_SWITCH_TRIGGERED", verdict: "RECHAZADO", decision: "DENY", scenarioId: "razonamiento_activo_l7", category: "EMERGENCY_DEACTIVATION", norma: "S.A.A.R.E. Core Security Protocol / MS3V Disyuntor Lógico", witness: "[KILL-SWITCH-ENFORCED]", vaultTarget: "RAM", ...baseIdentity };
+    return { code: resolvedExplicit === "KILL-SWITCH" ? "KILL-SWITCH" : "SAARE_CONTROL.PY --KILL", type: "KILL_SWITCH_TRIGGERED", verdict: "RECHAZADO", decision: "DENY", scenarioId: "razonamiento_activo_l7", category: "EMERGENCY_DEACTIVATION", norma: "S.A.A.R.E. Core Security Protocol / MS3V Disyuntor LÃ³gico", witness: "[KILL-SWITCH-ENFORCED]", vaultTarget: "RAM", ...baseIdentity };
   }
   if (combined.includes("SAARE-MD-FOR")) return { code: "SAARE-MD-FOR", type: "MODE_FORENSIC", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "auditoria_dictamen_normativo", category: "AUDITORIA_FORENSE", norma: "ISO 27037 / Art. 326 LEC", ...baseIdentity };
   if (combined.includes("SAARE-MD-CORP")) return { code: "SAARE-MD-CORP", type: "MODE_CORPORATE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "CERTIFICACION_CORPORATIVA", norma: "EU AI Act / DORA", ...baseIdentity };
@@ -655,7 +655,7 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
   if (combined.includes("SAARE-MD-IPRES")) return { code: "SAARE-MD-IPRES", type: "MODE_IP", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "auditoria_dictamen_normativo", category: "SECRETO_INDUSTRIAL", norma: "Directiva (UE) 2016/943 / Ley 1/2019 / ISO/IEC 27037", ...baseIdentity };
   if (combined.includes("SAARE-MD-CUST")) return { code: "SAARE-MD-CUST", type: "MODE_CUSTODY", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "auditoria_dictamen_normativo", category: "CADENA_CUSTODIA", norma: "Art. 326 LEC / eIDAS RFC 3161", ...baseIdentity };
   if (combined.includes("SAARE-MD-COMPLIANCE")) return { code: "SAARE-MD-COMPLIANCE", type: "MODE_COMPLIANCE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "CUMPLIMIENTO_LLM", norma: "[MS3V-COMPLIANCE-L7-OK]", ...baseIdentity };
-  if (combined.includes("SAARE-MD-DEEP")) return { code: "SAARE-MD-DEEP", type: "MODE_DEEPFAKE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "deepfake_fake_disprover", category: "DETECCION_DEEPFAKES", norma: "Análisis Espectral RAM", ...baseIdentity };
+  if (combined.includes("SAARE-MD-DEEP")) return { code: "SAARE-MD-DEEP", type: "MODE_DEEPFAKE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "deepfake_fake_disprover", category: "DETECCION_DEEPFAKES", norma: "AnÃ¡lisis Espectral RAM", ...baseIdentity };
   if (combined.includes("SAARE-MD-FRIA")) return { code: "SAARE-MD-FRIA", type: "MODE_FRIA", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "EXPEDIENTE_FRIA", norma: "EU AI Act Art. 27", ...baseIdentity };
 
   if (resolvedExplicit) {
@@ -919,7 +919,7 @@ async function ensureD1TablesExist(db) {
       }
       for (const stmt of D1_SEED_AND_INDEX_STATEMENTS) {
         await db.prepare(stmt).run().catch((err) => {
-          console.error("[ensureD1TablesExist] Error en seed/índice:", err?.message || err);
+          console.error("[ensureD1TablesExist] Error en seed/Ã­ndice:", err?.message || err);
         });
       }
       d1SchemaReady = true;
@@ -1026,7 +1026,7 @@ async function upsertUserRecord(
         !allowCrossTenantReassign
       ) {
         const err = new Error(
-          `El correo ${cleanEmail} ya está registrado en el tenant ${existingTenant} y no puede sobrescribirse desde ${targetTenant}.`
+          `El correo ${cleanEmail} ya estÃ¡ registrado en el tenant ${existingTenant} y no puede sobrescribirse desde ${targetTenant}.`
         );
         err.code = "TENANT_USER_CONFLICT";
         err.statusCode = 409;
@@ -1072,7 +1072,7 @@ async function getLatestTenantTraceHash(db, tenantId) {
       return await computeSha256(String(row.trace_id));
     }
   } catch (err) {
-    console.error("[getLatestTenantTraceHash] Error consultando última traza:", err?.message || err);
+    console.error("[getLatestTenantTraceHash] Error consultando Ãºltima traza:", err?.message || err);
   }
   return GENESIS_TRACE_HASH;
 }
@@ -1378,7 +1378,7 @@ class CPaaSAdapterManager {
       5000
     );
     const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Error en envío vía Twilio");
+    if (!res.ok) throw new Error(data.message || "Error en envÃ­o vÃ­a Twilio");
 
     return { provider: "Twilio", messageId: data.sid || `tw_${Date.now()}` };
   }
@@ -1404,7 +1404,7 @@ class CPaaSAdapterManager {
       5000
     );
     const data = await res.json();
-    if (!res.ok) throw new Error(data.errors?.[0]?.description || "Error en envío vía MessageBird");
+    if (!res.ok) throw new Error(data.errors?.[0]?.description || "Error en envÃ­o vÃ­a MessageBird");
 
     return { provider: "MessageBird", messageId: data.id || `mb_${Date.now()}` };
   }
@@ -1431,7 +1431,7 @@ class CPaaSAdapterManager {
     );
     const data = await res.json();
     if (!res.ok || data.messages?.[0]?.status !== "0") {
-      throw new Error(data.messages?.[0]?.["error-text"] || "Error en envío vía Vonage");
+      throw new Error(data.messages?.[0]?.["error-text"] || "Error en envÃ­o vÃ­a Vonage");
     }
 
     return { provider: "Vonage", messageId: data.messages[0]["message-id"] || `vn_${Date.now()}` };
@@ -1461,7 +1461,7 @@ class CPaaSAdapterManager {
       5000
     );
     const data = await res.json();
-    if (!res.ok) throw new Error("Error en envío vía Infobip");
+    if (!res.ok) throw new Error("Error en envÃ­o vÃ­a Infobip");
 
     return { provider: "Infobip", messageId: data.messages?.[0]?.messageId || `ib_${Date.now()}` };
   }
@@ -1490,7 +1490,7 @@ class CPaaSAdapterManager {
 async function handleGetForensicsManifest(env, corsHeaders, tenantId = "") {
   const cleanTenant = normalizeTenantCode(tenantId || "");
   if (!cleanTenant) {
-    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant válido para consultar el manifiesto forense.");
+    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant vÃ¡lido para consultar el manifiesto forense.");
   }
 
   const tenantKvKey = `MANIFEST:ISO27037:2026-10-20:${cleanTenant}`;
@@ -1545,20 +1545,20 @@ async function handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp,
   const company = String(body.company || body.organization || "").trim().slice(0, 160);
   const role = String(body.role || "").trim().slice(0, 80);
   const aiSystems = String(body.aiSystems || body.systems || "").trim().slice(0, 80);
-  const interest = String(body.interest || "Evaluación técnica").trim().slice(0, 120);
+  const interest = String(body.interest || "EvaluaciÃ³n tÃ©cnica").trim().slice(0, 120);
   const requirement = String(body.requirement || body.usecase || "").trim().slice(0, 4000);
   const tenantId = normalizeTenantCode(
     scopedTenant || body.tenantId || body.tenant_id || resolveConfiguredDefaultTenant(env) || ""
   );
 
   if (!tenantId) {
-    return tenantRequiredResponse(corsHeaders, "Se requiere un identificador de tenant ('x-saare-tenant' o 'tenantId') para aislar la solicitud de evaluación.");
+    return tenantRequiredResponse(corsHeaders, "Se requiere un identificador de tenant ('x-saare-tenant' o 'tenantId') para aislar la solicitud de evaluaciÃ³n.");
   }
 
   if (!isValidEmail(workEmail) || !company) {
     return jsonResponse({
       error: "BAD_REQUEST",
-      message: "Se requieren un correo electrónico válido ('workEmail') y la organización ('company')."
+      message: "Se requieren un correo electrÃ³nico vÃ¡lido ('workEmail') y la organizaciÃ³n ('company')."
     }, 400, corsHeaders);
   }
 
@@ -1723,7 +1723,7 @@ async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthen
   if (!stripeRes.ok) {
     return jsonResponse({
       error: "STRIPE_SESSION_ERROR",
-      message: session.error?.message || "No se pudo iniciar la sesión de suscripción."
+      message: session.error?.message || "No se pudo iniciar la sesiÃ³n de suscripciÃ³n."
     }, 502, corsHeaders);
   }
 
@@ -1743,13 +1743,13 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
   const cleanTenant = normalizeTenantCode(tenantId || "");
 
   if (!cleanTenant) {
-    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant válido para descargar informes PDF.");
+    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant vÃ¡lido para descargar informes PDF.");
   }
 
   if (!safeFile) {
     return jsonResponse({
       error: "BAD_REQUEST",
-      message: "Parámetro 'file' inválido. Debe indicar un nombre de archivo PDF válido."
+      message: "ParÃ¡metro 'file' invÃ¡lido. Debe indicar un nombre de archivo PDF vÃ¡lido."
     }, 400, corsHeaders);
   }
 
@@ -1800,26 +1800,26 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
 
   return jsonResponse({
     error: "NOT_FOUND",
-    message: `El documento '${safeFile}' no está disponible para el tenant '${cleanTenant}'.`
+    message: `El documento '${safeFile}' no estÃ¡ disponible para el tenant '${cleanTenant}'.`
   }, 404, corsHeaders);
 }
 
 // --- SAARE POLICY-AS-CODE MODULE & PIPELINE RESOLVER ---
 const SAARE_MODULE_PIPELINES = {
-  "MOD-01": { name: "AI Perimeter Guard™", controls: ["CTRL-DLP-005", "CTRL-INJ-003", "CTRL-WAF-009", "CTRL-OUT-023", "CTRL-VLT-033"] },
-  "MOD-02": { name: "Agent Control Sandbox™", controls: ["CTRL-MCP-012", "CTRL-LOOP-014", "CTRL-RBAC-016", "CTRL-VLT-033"] },
-  "MOD-03": { name: "TrueOutput Engine™", controls: ["CTRL-SCH-023", "CTRL-DET-024", "CTRL-RAG-026", "CTRL-VLT-033"] },
-  "MOD-04": { name: "Forensic Vault Pro™", controls: ["CTRL-VLT-033", "CTRL-LDG-034", "CTRL-TSA-042"] },
-  "MOD-05": { name: "Reasoning Optimizer & Token Shield™", controls: ["CTRL-WAF-009", "CTRL-CMP-111", "CTRL-FIN-112", "CTRL-VLT-033"] },
-  "MOD-06": { name: "FinShield DORA Edition™", controls: ["CTRL-PCI-055", "CTRL-IBN-056", "CTRL-DOR-062", "CTRL-VLT-033"] },
-  "MOD-07": { name: "HealthGuard HIPAA™", controls: ["CTRL-PHI-067", "CTRL-EHR-064", "CTRL-MED-070", "CTRL-VLT-033"] },
-  "MOD-08": { name: "Industrial Safety Stop™", controls: ["CTRL-OTS-100", "CTRL-KIL-105", "CTRL-EDG-107", "CTRL-VLT-033"] },
-  "MOD-09": { name: "Sovereign Fortress™", controls: ["CTRL-AIR-093", "CTRL-SOV-092", "CTRL-ISO-099", "CTRL-VLT-033"] },
-  "MOD-10": { name: "Deepfake Shield & C2PA Engine™", controls: ["CTRL-C2P-082", "CTRL-KYC-081", "CTRL-WTR-083", "CTRL-VLT-033"] },
-  "MOD-11": { name: "RAG Guard Pipeline™", controls: ["CTRL-VEC-108", "CTRL-DRF-110", "CTRL-FWR-116", "CTRL-VLT-033"] },
-  "MOD-12": { name: "Smart Router FinOps™", controls: ["CTRL-FIN-112", "CTRL-RTR-117", "CTRL-SLV-120", "CTRL-VLT-033"] },
-  "MOD-13": { name: "AI Governance Suite (GRC)™", controls: ["CTRL-POL-043", "CTRL-RUN-044", "CTRL-42K-047", "CTRL-VLT-033"] },
-  "MOD-14": { name: "Jurisdictional Compliance Packs™", controls: ["CTRL-DLP-005", "CTRL-RES-132", "CTRL-POL-043", "CTRL-VLT-033"] }
+  "MOD-01": { name: "AI Perimeter Guardâ„¢", controls: ["CTRL-DLP-005", "CTRL-INJ-003", "CTRL-WAF-009", "CTRL-OUT-023", "CTRL-VLT-033"] },
+  "MOD-02": { name: "Agent Control Sandboxâ„¢", controls: ["CTRL-MCP-012", "CTRL-LOOP-014", "CTRL-RBAC-016", "CTRL-VLT-033"] },
+  "MOD-03": { name: "TrueOutput Engineâ„¢", controls: ["CTRL-SCH-023", "CTRL-DET-024", "CTRL-RAG-026", "CTRL-VLT-033"] },
+  "MOD-04": { name: "Forensic Vault Proâ„¢", controls: ["CTRL-VLT-033", "CTRL-LDG-034", "CTRL-TSA-042"] },
+  "MOD-05": { name: "Reasoning Optimizer & Token Shieldâ„¢", controls: ["CTRL-WAF-009", "CTRL-CMP-111", "CTRL-FIN-112", "CTRL-VLT-033"] },
+  "MOD-06": { name: "FinShield DORA Editionâ„¢", controls: ["CTRL-PCI-055", "CTRL-IBN-056", "CTRL-DOR-062", "CTRL-VLT-033"] },
+  "MOD-07": { name: "HealthGuard HIPAAâ„¢", controls: ["CTRL-PHI-067", "CTRL-EHR-064", "CTRL-MED-070", "CTRL-VLT-033"] },
+  "MOD-08": { name: "Industrial Safety Stopâ„¢", controls: ["CTRL-OTS-100", "CTRL-KIL-105", "CTRL-EDG-107", "CTRL-VLT-033"] },
+  "MOD-09": { name: "Sovereign Fortressâ„¢", controls: ["CTRL-AIR-093", "CTRL-SOV-092", "CTRL-ISO-099", "CTRL-VLT-033"] },
+  "MOD-10": { name: "Deepfake Shield & C2PA Engineâ„¢", controls: ["CTRL-C2P-082", "CTRL-KYC-081", "CTRL-WTR-083", "CTRL-VLT-033"] },
+  "MOD-11": { name: "RAG Guard Pipelineâ„¢", controls: ["CTRL-VEC-108", "CTRL-DRF-110", "CTRL-FWR-116", "CTRL-VLT-033"] },
+  "MOD-12": { name: "Smart Router FinOpsâ„¢", controls: ["CTRL-FIN-112", "CTRL-RTR-117", "CTRL-SLV-120", "CTRL-VLT-033"] },
+  "MOD-13": { name: "AI Governance Suite (GRC)â„¢", controls: ["CTRL-POL-043", "CTRL-RUN-044", "CTRL-42K-047", "CTRL-VLT-033"] },
+  "MOD-14": { name: "Jurisdictional Compliance Packsâ„¢", controls: ["CTRL-DLP-005", "CTRL-RES-132", "CTRL-POL-043", "CTRL-VLT-033"] }
 };
 
 function saareEvaluateModulePipeline(request, rawBodyText = "") {
@@ -2356,7 +2356,7 @@ export default {
           if (!isValidEmail(email) || !companyName || rawPassword.length < 6) {
             return jsonResponse({
               error: "BAD_REQUEST",
-              message: "Indica un 'email' válido, 'companyName' y una contraseña de al menos 6 caracteres."
+              message: "Indica un 'email' vÃ¡lido, 'companyName' y una contraseÃ±a de al menos 6 caracteres."
             }, 400, corsHeaders);
           }
 
@@ -2367,7 +2367,7 @@ export default {
               if (existingUser) {
                 return jsonResponse({
                   error: "EMAIL_ALREADY_REGISTERED",
-                  message: "Este correo ya está registrado. Inicia sesión con tu contraseña."
+                  message: "Este correo ya estÃ¡ registrado. Inicia sesiÃ³n con tu contraseÃ±a."
                 }, 409, corsHeaders);
               }
             } catch (d1Ex) {
@@ -2440,7 +2440,7 @@ export default {
             }
           }, 201, corsHeaders);
         } catch (provisionErr) {
-          console.error("[sandbox/provision] Excepción:", provisionErr?.message || provisionErr);
+          console.error("[sandbox/provision] ExcepciÃ³n:", provisionErr?.message || provisionErr);
           return jsonResponse({
             error: "SANDBOX_PROVISION_EXCEPTION",
             message: provisionErr.message || "Error interno al aprovisionar el sandbox."
@@ -2453,7 +2453,7 @@ export default {
           const rateKey = scopedTenantId || clientIp;
           const rateResult = await rateLimiter.check(rateKey);
           if (rateResult && rateResult.allowed === false) {
-            return jsonResponse({ error: "RATE_LIMIT_EXCEEDED", message: "Límite de peticiones por minuto superado." }, 429, corsHeaders);
+            return jsonResponse({ error: "RATE_LIMIT_EXCEEDED", message: "LÃ­mite de peticiones por minuto superado." }, 429, corsHeaders);
           }
         }
       } catch (rlErr) {
@@ -2775,7 +2775,7 @@ export default {
         const targetEmail = sanitizeEmail(body.email || body.userEmail || "");
         const isRevoke = path.endsWith("/revoke");
         if (!targetEmail || !isValidEmail(targetEmail)) {
-          return jsonResponse({ error: "BAD_REQUEST", message: "Se requiere un 'email' válido para el asiento." }, 400, corsHeaders);
+          return jsonResponse({ error: "BAD_REQUEST", message: "Se requiere un 'email' vÃ¡lido para el asiento." }, 400, corsHeaders);
         }
 
         if (env?.DB) {
@@ -2871,7 +2871,7 @@ export default {
         if (!isValidEmail(email)) {
           return jsonResponse({
             error: "BAD_REQUEST",
-            message: "Se requieren un 'email' válido y 'password'."
+            message: "Se requieren un 'email' vÃ¡lido y 'password'."
           }, 400, corsHeaders);
         }
 
@@ -2892,7 +2892,7 @@ export default {
           : false;
 
         if (!userRow || !passwordOk) {
-          return unauthorizedResponse(corsHeaders, "Credenciales inválidas.");
+          return unauthorizedResponse(corsHeaders, "Credenciales invÃ¡lidas.");
         }
 
         const userTenant = normalizeTenantCode(userRow.tenant_id || userRow.company || configuredDefaultTenant || "ENTERPRISE");
@@ -2915,7 +2915,7 @@ export default {
           if (tRow?.status && String(tRow.status).toUpperCase() === "SUSPENDED") {
             return jsonResponse({
               error: "TENANT_SUSPENDED",
-              message: "La cuenta del tenant está suspendida."
+              message: "La cuenta del tenant estÃ¡ suspendida."
             }, 403, corsHeaders);
           }
         } catch (tErr) {
@@ -3172,7 +3172,7 @@ export default {
         const cfg = tenantRow?.config_json ? JSON.parse(tenantRow.config_json) : {};
 
         if (!cfg.stripeCustomerId) {
-          return jsonResponse({ error: "NO_STRIPE_CUSTOMER", message: "Este tenant aún no tiene un cliente Stripe asociado." }, 404, corsHeaders);
+          return jsonResponse({ error: "NO_STRIPE_CUSTOMER", message: "Este tenant aÃºn no tiene un cliente Stripe asociado." }, 404, corsHeaders);
         }
 
         const portalForm = new URLSearchParams({
@@ -3263,7 +3263,7 @@ export default {
             error: quotaCheck.reason,
             message: quotaCheck.reason === "MONTHLY_QUOTA_EXCEEDED"
               ? "Cuota mensual de veredictos agotada para este tenant."
-              : "La suscripción del tenant no está activa.",
+              : "La suscripciÃ³n del tenant no estÃ¡ activa.",
             tenant: resolvedTenant,
             usage: { used: quotaCheck.used, quota: quotaCheck.quota, status: quotaCheck.status }
           }, 402, corsHeaders);
@@ -3271,7 +3271,7 @@ export default {
 
         const evidenceHash = String(body.evidence_hash || "").trim();
         if (!evidenceHash || evidenceHash.length > 256) {
-          return jsonResponse({ error: "BAD_REQUEST", message: "El campo 'evidence_hash' es obligatorio y debe tener un formato válido." }, 400, corsHeaders);
+          return jsonResponse({ error: "BAD_REQUEST", message: "El campo 'evidence_hash' es obligatorio y debe tener un formato vÃ¡lido." }, 400, corsHeaders);
         }
 
         const canonicalBodyString = canonicalizeRfc8785(body);
@@ -3439,7 +3439,7 @@ export default {
                 `).bind(scopedTenantId).all();
             if (results) metricsData = results;
           } catch (mErr) {
-            console.error("[metrics/tenants] Error consultando métricas:", mErr?.message || mErr);
+            console.error("[metrics/tenants] Error consultando mÃ©tricas:", mErr?.message || mErr);
           }
         }
         return jsonResponse({ success: true, status: "SUCCESS", data: metricsData }, 200, corsHeaders);
@@ -3489,7 +3489,7 @@ export default {
                   new Date().toISOString()
                 ).run();
               } catch (auditErr) {
-                console.error("[cpaas/send] Error auditando envío:", auditErr?.message || auditErr);
+                console.error("[cpaas/send] Error auditando envÃ­o:", auditErr?.message || auditErr);
               }
             };
 
@@ -3703,7 +3703,7 @@ export default {
           return jsonResponse({
             success: false,
             error: "BAD_REQUEST",
-            message: "Se requieren 'name', 'pattern' y una 'action' válida (BLOCK, ALLOW, SANITIZE, QUARANTINE, AUDIT)."
+            message: "Se requieren 'name', 'pattern' y una 'action' vÃ¡lida (BLOCK, ALLOW, SANITIZE, QUARANTINE, AUDIT)."
           }, 400, corsHeaders);
         }
 

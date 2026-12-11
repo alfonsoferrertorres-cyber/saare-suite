@@ -1,7 +1,7 @@
-// packages/merkle-eidas/forensicBatchService.js — Orquestador Merkle + eIDAS + Custodia 2-de-3 + RFC 8785 JCS + HITL Multitenant
+﻿// packages/merkle-eidas/forensicBatchService.js â€” Orquestador Merkle + eIDAS + Custodia 2-de-3 + RFC 8785 JCS + HITL Multitenant
 import { buildMerkleBatch, verifyMerkleProof } from "./merkleTree.js";
 import { timestampMerkleRoot } from "./eidasTimestamping.js";
-import { encryptWith2of3Key, decryptWith2of3Key } from "../shamir-custody/shamir2of3.js";
+import { encryptWith2of3Key, decryptWith2of3Key } from "../../core/shamir-custody/shamir2of3.js";
 
 const DEFAULT_EXPEDIENTE_REF = "MS3V-SGP1.0-MASTER-2026";
 const DEFAULT_RESPONSIBILITY_CHAIN = [
@@ -53,7 +53,7 @@ export async function sealForensicBatch(
 ) {
   const cleanTenant = normalizeTenantStrict(tenantId);
   if (!cleanTenant) {
-    throw new Error("TENANT_REQUIRED: Se requiere un tenantId válido para sellar un lote forense.");
+    throw new Error("TENANT_REQUIRED: Se requiere un tenantId vÃ¡lido para sellar un lote forense.");
   }
 
   const resolvedExpediente = resolveExpedienteId(expedienteId, env);
@@ -67,7 +67,7 @@ export async function sealForensicBatch(
 
     if (normalizedEvTenant && normalizedEvTenant !== cleanTenant) {
       const err = new Error(
-        `TENANT_MISMATCH: La evidencia en posición ${index} pertenece a ${normalizedEvTenant}, no a ${cleanTenant}.`
+        `TENANT_MISMATCH: La evidencia en posiciÃ³n ${index} pertenece a ${normalizedEvTenant}, no a ${cleanTenant}.`
       );
       err.code = "TENANT_MISMATCH";
       throw err;
@@ -177,7 +177,7 @@ export async function verifyEvidenceInclusion(
 ) {
   const cleanTenant = tenantId ? normalizeTenantStrict(tenantId) : null;
   if (tenantId && !cleanTenant) {
-    throw new Error("TENANT_INVALID: El tenantId proporcionado no es válido.");
+    throw new Error("TENANT_INVALID: El tenantId proporcionado no es vÃ¡lido.");
   }
 
   const valid = await verifyMerkleProof(leafHash, proof, merkleRoot);
@@ -193,7 +193,7 @@ export async function verifyEvidenceInclusion(
 
 export async function unlockBatchManifest2of3(custody2of3, providedShares = [], expectedTenantId = null) {
   if (!custody2of3?.ivHex || !custody2of3?.ciphertextHex) {
-    throw new Error("El paquete de custodia 2-de-3 está incompleto");
+    throw new Error("El paquete de custodia 2-de-3 estÃ¡ incompleto");
   }
 
   const requiredShares = custody2of3?.threshold ?? 2;
@@ -203,7 +203,7 @@ export async function unlockBatchManifest2of3(custody2of3, providedShares = [], 
 
   const cleanExpected = expectedTenantId ? normalizeTenantStrict(expectedTenantId) : "";
   if (expectedTenantId && !cleanExpected) {
-    throw new Error("TENANT_INVALID: El expectedTenantId proporcionado no es válido.");
+    throw new Error("TENANT_INVALID: El expectedTenantId proporcionado no es vÃ¡lido.");
   }
 
   const custodyTenant = custody2of3?.tenantId ? normalizeTenantStrict(custody2of3.tenantId) : "";

@@ -1,4 +1,4 @@
-// apps/control-plane/src/packages/entitlements.js
+﻿// apps/control-plane/src/core/packages/entitlements.js
 
 export const PLAN_IDS = {
   SANDBOX_FREE: "SANDBOX_FREE",

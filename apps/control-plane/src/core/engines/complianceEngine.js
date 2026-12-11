@@ -1,4 +1,4 @@
-// control-plane/src/engines/complianceEngine.js — Motor de Mapeo Regulatorio S.A.A.R.E. (SGP 1.0)
+﻿// control-plane/src/core/engines/complianceEngine.js â€” Motor de Mapeo Regulatorio S.A.A.R.E. (SGP 1.0)
 
 const REGULATORY_FRAMEWORKS = {
   EU_AI_ACT: {
@@ -6,11 +6,11 @@ const REGULATORY_FRAMEWORKS = {
     name: "EU AI Act (Reglamento UE 2024/1689)",
     status: "ENFORCED_AUG_2026",
     requirements: {
-      RISK_MANAGEMENT: "Art. 9 — Sistema de gestión de riesgos en tiempo de ejecución",
-      LOGGING: "Art. 12 — Registro automático de eventos durante el ciclo de vida",
-      HUMAN_OVERSIGHT: "Art. 14 — Capacidad de supervisión e intervención humana",
-      ACCURACY_SECURITY: "Art. 15 — Solidez técnica, precisión y ciberseguridad L7",
-      TRANSPARENCY: "Art. 50 — Obligaciones de transparencia e información de IA"
+      RISK_MANAGEMENT: "Art. 9 â€” Sistema de gestiÃ³n de riesgos en tiempo de ejecuciÃ³n",
+      LOGGING: "Art. 12 â€” Registro automÃ¡tico de eventos durante el ciclo de vida",
+      HUMAN_OVERSIGHT: "Art. 14 â€” Capacidad de supervisiÃ³n e intervenciÃ³n humana",
+      ACCURACY_SECURITY: "Art. 15 â€” Solidez tÃ©cnica, precisiÃ³n y ciberseguridad L7",
+      TRANSPARENCY: "Art. 50 â€” Obligaciones de transparencia e informaciÃ³n de IA"
     }
   },
   DORA: {
@@ -18,9 +18,9 @@ const REGULATORY_FRAMEWORKS = {
     name: "DORA (Reglamento UE 2022/2554)",
     status: "ENFORCED_JAN_2025",
     requirements: {
-      ICT_RISK_MANAGEMENT: "Cap. II Art. 9 — Gestión, protección y prevención del riesgo TIC",
-      INCIDENT_MONITORING: "Cap. III Art. 17 — Detección y notificación de incidentes de seguridad",
-      OPERATIONAL_RESILIENCE: "Cap. IV Art. 24 — Pruebas de resiliencia operacional digital"
+      ICT_RISK_MANAGEMENT: "Cap. II Art. 9 â€” GestiÃ³n, protecciÃ³n y prevenciÃ³n del riesgo TIC",
+      INCIDENT_MONITORING: "Cap. III Art. 17 â€” DetecciÃ³n y notificaciÃ³n de incidentes de seguridad",
+      OPERATIONAL_RESILIENCE: "Cap. IV Art. 24 â€” Pruebas de resiliencia operacional digital"
     }
   },
   ISO_42001: {
@@ -28,17 +28,17 @@ const REGULATORY_FRAMEWORKS = {
     name: "ISO/IEC 42001:2023 (AIMS)",
     status: "ACTIVE_STANDARD",
     requirements: {
-      POLICY_CONTROL: "Control A.6 — Políticas para la gestión de inteligencia artificial",
-      IMPACT_ASSESSMENT: "Control A.8 — Evaluación continua del impacto del sistema de IA"
+      POLICY_CONTROL: "Control A.6 â€” PolÃ­ticas para la gestiÃ³n de inteligencia artificial",
+      IMPACT_ASSESSMENT: "Control A.8 â€” EvaluaciÃ³n continua del impacto del sistema de IA"
     }
   },
   ISO_27037: {
     id: "ISO_IEC_27037_2012",
-    name: "ISO/IEC 27037:2012 (Preservación Digital)",
+    name: "ISO/IEC 27037:2012 (PreservaciÃ³n Digital)",
     status: "ACTIVE_STANDARD",
     requirements: {
       EVIDENCE_PRESERVATION:
-        "Directrices para la identificación, recolección y preservación de evidencia digital"
+        "Directrices para la identificaciÃ³n, recolecciÃ³n y preservaciÃ³n de evidencia digital"
     }
   },
   GDPR: {
@@ -46,9 +46,9 @@ const REGULATORY_FRAMEWORKS = {
     name: "RGPD (Reglamento UE 2016/679)",
     status: "ACTIVE_LAW",
     requirements: {
-      DATA_MINIMIZATION: "Art. 5.1.c — Minimización de datos (Sanitización previa en RAM)",
-      INTEGRITY_CONFIDENTIALITY: "Art. 5.1.f — Integridad, confidencialidad y Zero-Disk",
-      SECURITY_PROCESSING: "Art. 32 — Seguridad técnica del tratamiento de datos"
+      DATA_MINIMIZATION: "Art. 5.1.c â€” MinimizaciÃ³n de datos (SanitizaciÃ³n previa en RAM)",
+      INTEGRITY_CONFIDENTIALITY: "Art. 5.1.f â€” Integridad, confidencialidad y Zero-Disk",
+      SECURITY_PROCESSING: "Art. 32 â€” Seguridad tÃ©cnica del tratamiento de datos"
     }
   }
 };
@@ -66,7 +66,7 @@ const SCENARIO_REGISTRY = {
   },
   deepfake_fake_disprover: {
     id: "deepfake_fake_disprover",
-    title: "Verificación de Integridad y Contradicción",
+    title: "VerificaciÃ³n de Integridad y ContradicciÃ³n",
     policyId: "POL-VERD-SGP10"
   },
   banca_dora_pci: {
@@ -76,12 +76,12 @@ const SCENARIO_REGISTRY = {
   },
   sanidad_historia_clinica: {
     id: "sanidad_historia_clinica",
-    title: "Protección de Datos Clínicos y Salud",
+    title: "ProtecciÃ³n de Datos ClÃ­nicos y Salud",
     policyId: "POL-RGPD-SALUD"
   },
   auditoria_dictamen_normativo: {
     id: "auditoria_dictamen_normativo",
-    title: "Auditoría Forense y Dictamen Normativo",
+    title: "AuditorÃ­a Forense y Dictamen Normativo",
     policyId: "POL-FOR-ISO27037"
   }
 };
@@ -121,7 +121,7 @@ function resolveScenarioMeta(scenarioId) {
   }
   return {
     id: key || "RULE_7DIM_PERIMETER",
-    title: "Inspección Perimetral SGP 1.0 L7",
+    title: "InspecciÃ³n Perimetral SGP 1.0 L7",
     policyId: "POL-SGP10-BASE"
   };
 }
@@ -149,8 +149,8 @@ export class ComplianceEngine {
         requirementKey: reqKey,
         description: frameworkMeta.requirements[reqKey] || reqKey,
         controlApplied: isDeny
-          ? "Intercepción Ex-Ante L7 en RAM (Bloqueo Preventivo Fail-Closed)"
-          : "Inspección Determinista Conforme (Tráfico Permitido)",
+          ? "IntercepciÃ³n Ex-Ante L7 en RAM (Bloqueo Preventivo Fail-Closed)"
+          : "InspecciÃ³n Determinista Conforme (TrÃ¡fico Permitido)",
         evidenceGenerated:
           "Paquete .saare-proof con Firma Ed25519, Merkle Root y Sello Temporal RFC 3161"
       }));
@@ -172,8 +172,8 @@ export class ComplianceEngine {
       reason:
         reason ||
         (isDeny
-          ? "Activación de control ex-ante por riesgo detectado"
-          : "Evaluación de políticas satisfactoria"),
+          ? "ActivaciÃ³n de control ex-ante por riesgo detectado"
+          : "EvaluaciÃ³n de polÃ­ticas satisfactoria"),
       compliance_impact: {
         mappedFrameworks,
         audit_trail_status: "CRYPTOGRAPHICALLY_VERIFIED_IN_VAULT",

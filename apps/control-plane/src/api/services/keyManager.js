@@ -1,4 +1,4 @@
-// control-plane/src/services/keyManager.js — Firma y Verificación Criptográfica Web Crypto Ed25519 (Multitenant)
+﻿// control-plane/src/api/services/keyManager.js â€” Firma y VerificaciÃ³n CriptogrÃ¡fica Web Crypto Ed25519 (Multitenant)
 export const CANONICAL_HASH = "SHA-256";
 export const CANONICAL_SIG = "Ed25519";
 
@@ -98,7 +98,7 @@ export class EnterpriseKeyManager {
         .join("");
     } catch (error) {
       console.warn(
-        "[EnterpriseKeyManager] Excepción al firmar con Ed25519, aplicando sello de contingencia:",
+        "[EnterpriseKeyManager] ExcepciÃ³n al firmar con Ed25519, aplicando sello de contingencia:",
         error.message
       );
       const fallbackHash = await computeSha256(dataToSign);
@@ -183,7 +183,7 @@ export class EnterpriseKeyManager {
           return bytes.buffer;
         }
       } catch {
-        // Continuar con tratamiento PEM estándar
+        // Continuar con tratamiento PEM estÃ¡ndar
       }
     }
 

@@ -1,5 +1,5 @@
-import { computeSha256 } from "./keyManager.js";
-import { sanitizePlanId, getPlanEntitlements } from "../packages/entitlements.js";
+﻿import { computeSha256 } from "./keyManager.js";
+import { sanitizePlanId, getPlanEntitlements } from "../../core/packages/entitlements.js";
 
 function normalizeTenantId(rawId) {
   if (!rawId || typeof rawId !== "string") return "";
@@ -207,7 +207,7 @@ export async function provisionTenantFromBilling({
   const maxSeats = entitlements.maxSeats;
   const cleanTenant = normalizeTenantId(tenantId);
   if (!cleanTenant) {
-    throw new Error("[StripeWebhook] tenantId inválido para aprovisionamiento.");
+    throw new Error("[StripeWebhook] tenantId invÃ¡lido para aprovisionamiento.");
   }
   const cleanEmail = String(adminEmail || "").trim().toLowerCase();
 

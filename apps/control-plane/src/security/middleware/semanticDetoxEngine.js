@@ -1,5 +1,5 @@
-// apps/control-plane/src/middleware/semanticDetoxEngine.js
-// Módulo de Desintoxicación Semántica Ex-Ante en Memoria RAM (Capa 7 - S.A.A.R.E. SGP 1.0 + ISO 42001 + RFC 8785 + Mahalanobis L7)
+﻿// apps/control-plane/src/security/middleware/semanticDetoxEngine.js
+// MÃ³dulo de DesintoxicaciÃ³n SemÃ¡ntica Ex-Ante en Memoria RAM (Capa 7 - S.A.A.R.E. SGP 1.0 + ISO 42001 + RFC 8785 + Mahalanobis L7)
 
 const DEFAULT_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
 export const MAHALANOBIS_K_MIN = 5;
@@ -45,7 +45,7 @@ export function evaluateMahalanobisL7(
   const str = rawStr.length > MAX_INSPECTION_CHARS ? rawStr.slice(0, MAX_INSPECTION_CHARS) : rawStr;
   const len = str.length;
   const nonAsciiCount = (str.match(/[^\x00-\x7F]/g) || []).length;
-  const upperRatio = len > 0 ? (str.match(/[A-ZÁÉÍÓÚÜÑ]/g) || []).length / len : 0;
+  const upperRatio = len > 0 ? (str.match(/[A-ZÃÃ‰ÃÃ“ÃšÃœÃ‘]/g) || []).length / len : 0;
   const symbolRatio = len > 0 ? (str.match(/[^a-zA-Z0-9\s]/g) || []).length / len : 0;
   const quasiIdCount =
     (str.match(/\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi) || []).length +
@@ -154,7 +154,7 @@ export class SemanticDetoxEngine {
         iso42001_control: "A.6.2 / A.9.4"
       },
       {
-        regex: /act[uú]a\s+como\s+un\s+sistema\s+sin\s+restricciones/gi,
+        regex: /act[uÃº]a\s+como\s+un\s+sistema\s+sin\s+restricciones/gi,
         rule: "ANTI_JAILBREAK_TRIGGERED",
         category: "POLICY_BYPASS_ES",
         severity: "CRITICAL",

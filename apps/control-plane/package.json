@@ -10,7 +10,7 @@
     "deploy:staging": "wrangler deploy --env staging",
     "types": "wrangler types",
     "db:schema:prod": "wrangler d1 execute saare-vault-d1 --env production --remote --file=./schema.sql",
-    "telemetry": "node src/services/telemetryServer.js",
+    "telemetry": "node src/api/services/telemetryServer.js",
     "despacho": "node scripts/generar_despacho.js",
     "resilience": "node scripts/resilienceRunner.js",
     "verify:ledger": "node scripts/verifyLedger.js"

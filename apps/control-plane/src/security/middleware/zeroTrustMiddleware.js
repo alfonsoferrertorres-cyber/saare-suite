@@ -1,5 +1,5 @@
-// control-plane/src/middleware/zeroTrustMiddleware.js — Adaptador Cloudflare Access + Motor Determinista MS3V (BLOCK-LOGIC)
-import { engineBlockLogic } from "../packages/ms3v-core.js";
+﻿// control-plane/src/security/middleware/zeroTrustMiddleware.js â€” Adaptador Cloudflare Access + Motor Determinista MS3V (BLOCK-LOGIC)
+import { engineBlockLogic } from "../../core/packages/ms3v-core.js";
 
 const JWKS_MODULE_CACHE = new Map();
 
@@ -51,13 +51,13 @@ export class ZeroTrustMiddleware {
 
     const res = await this._fetchWithTimeout(this.certsUrl, 4000);
     if (!res.ok) {
-      throw new Error(`No se pudieron obtener las claves públicas JWKS de ${this.certsUrl} (HTTP ${res.status})`);
+      throw new Error(`No se pudieron obtener las claves pÃºblicas JWKS de ${this.certsUrl} (HTTP ${res.status})`);
     }
 
     const jwks = await res.json();
     const keys = Array.isArray(jwks?.keys) ? jwks.keys : [];
     if (keys.length === 0) {
-      throw new Error(`JWKS vacío recibido desde ${this.certsUrl}`);
+      throw new Error(`JWKS vacÃ­o recibido desde ${this.certsUrl}`);
     }
 
     JWKS_MODULE_CACHE.set(this.certsUrl, {
@@ -75,7 +75,7 @@ export class ZeroTrustMiddleware {
   base64UrlToUint8Array(str) {
     let base64 = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
     if (base64.length % 4 === 1) {
-      throw new Error("Longitud Base64URL inválida");
+      throw new Error("Longitud Base64URL invÃ¡lida");
     }
     while (base64.length % 4 !== 0) {
       base64 += "=";
@@ -113,14 +113,14 @@ export class ZeroTrustMiddleware {
       return {
         userEmail: null,
         isZeroTrustVerified: false,
-        error: "CF_TEAM_DOMAIN no configurado; verificación Zero Trust deshabilitada en modo Fail-Closed"
+        error: "CF_TEAM_DOMAIN no configurado; verificaciÃ³n Zero Trust deshabilitada en modo Fail-Closed"
       };
     }
 
     try {
       const parts = cfToken.split(".");
       if (parts.length !== 3) {
-        return { userEmail: null, isZeroTrustVerified: false, error: "Formato JWT inválido" };
+        return { userEmail: null, isZeroTrustVerified: false, error: "Formato JWT invÃ¡lido" };
       }
 
       const [rawHeader, rawPayload, rawSignature] = parts;
@@ -133,7 +133,7 @@ export class ZeroTrustMiddleware {
       }
 
       if (header.typ && String(header.typ).toUpperCase() !== "JWT") {
-        return { userEmail: null, isZeroTrustVerified: false, error: `Tipo de token inválido: ${header.typ}` };
+        return { userEmail: null, isZeroTrustVerified: false, error: `Tipo de token invÃ¡lido: ${header.typ}` };
       }
 
       const now = Math.floor(Date.now() / 1000);
@@ -142,7 +142,7 @@ export class ZeroTrustMiddleware {
       }
 
       if (typeof payload.nbf === "number" && now < payload.nbf) {
-        return { userEmail: null, isZeroTrustVerified: false, error: "Token aún no es válido" };
+        return { userEmail: null, isZeroTrustVerified: false, error: "Token aÃºn no es vÃ¡lido" };
       }
 
       if (this.audienceTags.length > 0) {
@@ -170,7 +170,7 @@ export class ZeroTrustMiddleware {
       const matchingJwk = publicKeys.find((key) => key.kid && key.kid === header.kid);
 
       if (!matchingJwk) {
-        return { userEmail: null, isZeroTrustVerified: false, error: "Clave pública (kid) no encontrada en JWKS de Cloudflare" };
+        return { userEmail: null, isZeroTrustVerified: false, error: "Clave pÃºblica (kid) no encontrada en JWKS de Cloudflare" };
       }
 
       const cryptoKey = await this.importRsaKey(matchingJwk);
@@ -186,13 +186,13 @@ export class ZeroTrustMiddleware {
       );
 
       if (!isValidSignature) {
-        return { userEmail: null, isZeroTrustVerified: false, error: "Firma criptográfica RS256 inválida" };
+        return { userEmail: null, isZeroTrustVerified: false, error: "Firma criptogrÃ¡fica RS256 invÃ¡lida" };
       }
 
       const userEmail = payload.email || payload.common_name || payload.sub || null;
 
       if (!userEmail) {
-        return { userEmail: null, isZeroTrustVerified: false, error: "Token válido pero carece de identificador de usuario (email/sub)" };
+        return { userEmail: null, isZeroTrustVerified: false, error: "Token vÃ¡lido pero carece de identificador de usuario (email/sub)" };
       }
 
       return {
@@ -208,7 +208,7 @@ export class ZeroTrustMiddleware {
 
   async processBlockLogic(rawInstruction, customApprovedParams = null) {
     if (!rawInstruction || (typeof rawInstruction !== "string" && typeof rawInstruction !== "object")) {
-      return { STATUS: "ABORT_SEQUENCE", REASON: "Instrucción de entrada vacía o no válida" };
+      return { STATUS: "ABORT_SEQUENCE", REASON: "InstrucciÃ³n de entrada vacÃ­a o no vÃ¡lida" };
     }
 
     const validParams = Array.isArray(customApprovedParams)

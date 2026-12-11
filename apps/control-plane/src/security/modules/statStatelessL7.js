@@ -1,5 +1,5 @@
-// apps/control-plane/src/modules/statStatelessL7.js
-// Componente: STAT_STATELESS_L7 | Validación Estructural AST en RAM (SGP 1.0)
+﻿// apps/control-plane/src/security/modules/statStatelessL7.js
+// Componente: STAT_STATELESS_L7 | ValidaciÃ³n Estructural AST en RAM (SGP 1.0)
 
 const ALLOWED_TOOL_GRAMMAR = /^[a-zA-Z0-9_.:-]{1,64}$/;
 

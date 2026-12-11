@@ -1,4 +1,4 @@
-// control-plane/src/services/proofBundle.js — Módulo Generador de Evidencias Criptográficas SGP 1.0
+﻿// control-plane/src/api/services/proofBundle.js â€” MÃ³dulo Generador de Evidencias CriptogrÃ¡ficas SGP 1.0
 import { EnterpriseKeyManager, computeSha256 } from "./keyManager.js";
 import { TimestampingEngine } from "./timestampingEngine.js";
 
@@ -42,7 +42,7 @@ function resolveStrictTenant(rawEvidence = {}) {
   const resolved = cleanPrimary || cleanSecondary;
   if (!resolved) {
     const err = new Error(
-      "TENANT_REQUIRED: Se requiere un tenant válido para generar el proof bundle."
+      "TENANT_REQUIRED: Se requiere un tenant vÃ¡lido para generar el proof bundle."
     );
     err.code = "TENANT_REQUIRED";
     throw err;
@@ -55,7 +55,7 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId) {
   const cleanTenant = normalizeTenantCode(tenantId || "");
   if (!cleanTenant) {
     const err = new Error(
-      "TENANT_REQUIRED: Se requiere un tenantId válido para metadatos de gobernanza."
+      "TENANT_REQUIRED: Se requiere un tenantId vÃ¡lido para metadatos de gobernanza."
     );
     err.code = "TENANT_REQUIRED";
     throw err;
@@ -161,7 +161,7 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId) {
         : LEGAL_PRECEDENTS_REFERENCE,
     governancePrinciple:
       incomingGov.governancePrinciple ||
-      "La IA genera propuestas y no es sujeto responsable por sí sola; la verificación en fuente oficial, vigencia/jurisdicción y firma final corresponden al responsable humano o entidad del tenant."
+      "La IA genera propuestas y no es sujeto responsable por sÃ­ sola; la verificaciÃ³n en fuente oficial, vigencia/jurisdicciÃ³n y firma final corresponden al responsable humano o entidad del tenant."
   };
 }
 
@@ -188,7 +188,7 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
 
   let grantCategory = "KIT_DIGITAL_CYBERSECURITY";
   let eligibleItem = "Agente Perimetral L7 Ex-Ante (RAM Zero-Disk)";
-  const dnshImpact = "Reducción de consumo GPU por sanitización previa en RAM";
+  const dnshImpact = "ReducciÃ³n de consumo GPU por sanitizaciÃ³n previa en RAM";
 
   if (
     category.includes("PII") ||
@@ -197,17 +197,17 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
     category.includes("RGPD")
   ) {
     grantCategory = "KIT_CONSULTING_GAP_ANALYSIS";
-    eligibleItem = "Evaluación de Impacto en Derechos Fundamentales (FRIA - EU AI Act)";
+    eligibleItem = "EvaluaciÃ³n de Impacto en Derechos Fundamentales (FRIA - EU AI Act)";
   } else if (
     category.includes("FINANCIAL") ||
     category.includes("DORA") ||
     category.includes("BANCA")
   ) {
     grantCategory = "IMPULSO_ECOSISTEMAS_IA";
-    eligibleItem = "Módulo de Resiliencia Operativa Digital DORA (Reglamento UE 2022/2554)";
+    eligibleItem = "MÃ³dulo de Resiliencia Operativa Digital DORA (Reglamento UE 2022/2554)";
   } else if (category.includes("ISO") || safeEvidence.merkleRoot) {
     grantCategory = "INCIBE_CDTI_CYBERSECURITY";
-    eligibleItem = "Evidencia Forense Criptográfica ISO/IEC 27037";
+    eligibleItem = "Evidencia Forense CriptogrÃ¡fica ISO/IEC 27037";
   }
 
   let payloadString = "";

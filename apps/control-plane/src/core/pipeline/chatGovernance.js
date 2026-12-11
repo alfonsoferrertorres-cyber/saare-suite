@@ -1,13 +1,13 @@
-// control-plane/src/pipeline/chatGovernance.js — Pipeline de Gobernanza L7 Ex-Ante S.A.A.R.E.
+﻿// control-plane/src/core/pipeline/chatGovernance.js â€” Pipeline de Gobernanza L7 Ex-Ante S.A.A.R.E.
 import {
   canonicalizeRfc8785,
   evaluateMahalanobisL7,
   semanticDetox
-} from "../middleware/semanticDetoxEngine.js";
-import { assertTenantScope, normalizeTenantCode } from "../services/tenantIsolation.js";
-import { generateProofBundle } from "../services/proofBundle.js";
-import { computeSha256 } from "../services/keyManager.js";
-import { EvidenceVaultEngine } from "../engines/evidenceVaultEngine.js";
+} from "../../security/middleware/semanticDetoxEngine.js";
+import { assertTenantScope, normalizeTenantCode } from "../../api/services/tenantIsolation.js";
+import { generateProofBundle } from "../../api/services/proofBundle.js";
+import { computeSha256 } from "../../api/services/keyManager.js";
+import { EvidenceVaultEngine } from "../../core/engines/evidenceVaultEngine.js";
 
 const MAX_CHAT_BODY_BYTES = 1024 * 1024; // 1 MB
 const GENESIS_TRACE_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -27,7 +27,7 @@ function defaultTenantRequired(corsHeaders) {
   return defaultRespond(
     {
       error: "TENANT_REQUIRED",
-      message: "Se requiere un identificador de tenant válido.",
+      message: "Se requiere un identificador de tenant vÃ¡lido.",
       success: false,
       decision: "DENY",
       verdict: "RECHAZADO"
@@ -177,7 +177,7 @@ async function runSemanticDetoxSafe(rawPrompt, rulesEnabled, activeTenant, env) 
       };
     }
   } catch (detoxErr) {
-    console.error("[runChatGovernancePipeline] Error en motor de desintoxicación:", detoxErr?.message || detoxErr);
+    console.error("[runChatGovernancePipeline] Error en motor de desintoxicaciÃ³n:", detoxErr?.message || detoxErr);
     return {
       sanitizedText: rawPrompt,
       rulesTriggered: ["DETOX_ENGINE_ERROR_FAIL_CLOSED"],
@@ -234,7 +234,7 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
       return respond(
         {
           error: parsedBody.error,
-          message: "Cuerpo de petición JSON inválido o demasiado grande."
+          message: "Cuerpo de peticiÃ³n JSON invÃ¡lido o demasiado grande."
         },
         parsedBody.status,
         corsHeaders
@@ -283,7 +283,7 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
         return respond(
           {
             error: quotaCheck.reason || "QUOTA_EXCEEDED",
-            message: "La cuota o el estado de suscripción no permite procesar la petición.",
+            message: "La cuota o el estado de suscripciÃ³n no permite procesar la peticiÃ³n.",
             tenant: activeTenant
           },
           402,

@@ -21,6 +21,12 @@ CREATE TABLE IF NOT EXISTS tenants (
 
 CREATE INDEX IF NOT EXISTS idx_tenants_status ON tenants(status);
 
+INSERT OR IGNORE INTO tenants (tenant_id, id, name, plan_id, plan, status, quota)
+VALUES
+  ('ENTERPRISE', 'ENTERPRISE', 'Enterprise Tenant', 'enterprise', 'enterprise', 'active', 1000000),
+  ('PRO', 'PRO', 'Pro Tenant', 'pro', 'pro', 'active', 100000),
+  ('STARTER', 'STARTER', 'Starter Tenant', 'starter', 'starter', 'active', 10000);
+
 -- 2. Usuarios (soporta email, tenant_id, password_hash, role, company, is_verified)
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -180,3 +186,5 @@ CREATE TABLE IF NOT EXISTS stripe_processed_events (
   tenant_id TEXT,
   processed_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE INDEX IF NOT EXISTS idx_stripe_events_tenant_id ON stripe_processed_events(tenant_id);
