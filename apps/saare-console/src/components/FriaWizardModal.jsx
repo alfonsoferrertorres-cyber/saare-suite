@@ -1,11 +1,13 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { api } from '../services/api/legacyApi';
 import pdfGeneratorService, { generatePdfFromElement } from '../services/pdfGeneratorService';
 
-export default function FriaWizardModal({ onClose, onGenerate, friaData }) {
+export default function FriaWizardModal({ isOpen = false, onClose, onGenerate, friaData }) {
   const currentUser = api?.getCurrentUser?.() || {};
   const userEmail = currentUser.email || '';
   const tenantDomain = currentUser.tenantId || friaData?.tenantId || 'NO_DEFINIDO';
+
+  if (!isOpen) return null;
 
   const [downloading, setDownloading] = useState(false);
   const [useCaseName, setUseCaseName] = useState('');
