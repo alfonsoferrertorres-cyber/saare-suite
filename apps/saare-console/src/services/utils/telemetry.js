@@ -1,4 +1,4 @@
-// saare-console/src/utils/telemetry.js
+﻿// saare-console/src/utils/telemetry.js
 
 export const TELEMETRY_DECISIONS = Object.freeze({
   ALLOW: 'ALLOW',
@@ -50,7 +50,7 @@ export function parseTelemetryTrace(rawTrace) {
       response = decodeURIComponent(response);
     }
   } catch {
-    // Conservar cadenas originales si falla la decodificación URI
+    // Conservar cadenas originales si falla la decodificaci├│n URI
   }
 
   const timestamp = rawTrace.timestamp || rawTrace.created_at || new Date().toISOString();

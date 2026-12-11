@@ -1,7 +1,7 @@
-// saare-console/src/components/SoaIso42001CompilerButton.jsx
+﻿// saare-console/src/components/SoaIso42001CompilerButton.jsx
 import React, { useState, useEffect, useCallback } from 'react';
 import { SAARE_CONFIG } from '../config/saareState';
-import { sanitizeTenantCode, isValidTenantCode } from '../services/apiService';
+import { sanitizeTenantCode, isValidTenantCode } from '../services/api/apiService';
 
 const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
 
@@ -62,7 +62,7 @@ export default function SoaIso42001CompilerButton({
   const [errorMsg, setErrorMsg] = useState('');
   const [scopeInput, setScopeInput] = useState('Sistema de IA Corporativo y Agentes L7');
   const [exclusionsInput, setExclusionsInput] = useState(
-    'Sistemas de propósito general sin despliegue en producción bajo este tenant'
+    'Sistemas de propÃ³sito general sin despliegue en producciÃ³n bajo este tenant'
   );
   const [ownerInput, setOwnerInput] = useState('Responsable de Gobernanza IA / CISO');
 
@@ -134,11 +134,11 @@ export default function SoaIso42001CompilerButton({
   const handleCompileSoa = async (e) => {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (!cleanTenant) {
-      setErrorMsg('Configura un Tenant ID válido antes de compilar la Declaración de Aplicabilidad.');
+      setErrorMsg('Configura un Tenant ID vÃ¡lido antes de compilar la DeclaraciÃ³n de Aplicabilidad.');
       return;
     }
     if (!effectiveToken) {
-      setErrorMsg('Inicia sesión o introduce un Token Bearer para compilar el SoA en el backend.');
+      setErrorMsg('Inicia sesiÃ³n o introduce un Token Bearer para compilar el SoA en el backend.');
       return;
     }
 
@@ -227,7 +227,7 @@ export default function SoaIso42001CompilerButton({
             <div className="flex items-center justify-between border-b border-[#C8CCD1] pb-3">
               <div>
                 <h2 className="text-sm font-black uppercase tracking-wider text-[#1A1D20]">
-                  Statement of Applicability · ISO/IEC 42001
+                  Statement of Applicability Â· ISO/IEC 42001
                 </h2>
                 <p className="text-[11px] font-mono text-[#4A5258]">
                   Tenant: <strong>{cleanTenant || 'SIN ASIGNAR'}</strong>
@@ -275,7 +275,7 @@ export default function SoaIso42001CompilerButton({
 
               <div>
                 <label className="mb-1 block font-mono font-bold uppercase text-[11px] text-[#4A5258]">
-                  Responsable de la Declaración
+                  Responsable de la DeclaraciÃ³n
                 </label>
                 <input
                   type="text"
@@ -308,7 +308,7 @@ export default function SoaIso42001CompilerButton({
             {soaData && (
               <div className="rounded-lg border border-[#C8CCD1] bg-[#E4E2DC] p-3 text-xs space-y-2">
                 <div className="flex items-center justify-between font-mono text-[11px]">
-                  <span className="font-bold uppercase text-[#1A1D20]">Última compilación</span>
+                  <span className="font-bold uppercase text-[#1A1D20]">Ãšltima compilaciÃ³n</span>
                   <span className="text-[#4A5258]">
                     {String(soaData.compiledAt || soaData.updatedAt || new Date().toISOString())}
                   </span>

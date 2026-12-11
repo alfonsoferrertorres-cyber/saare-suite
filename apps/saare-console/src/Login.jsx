@@ -1,10 +1,10 @@
-// saare-console/src/Login.jsx — Acceso y aprovisionamiento de sesión multitenant
+﻿// saare-console/src/Login.jsx â€” Acceso y aprovisionamiento de sesiÃ³n multitenant
 import React, { useState, useEffect, useCallback } from 'react';
 import apiService, {
   api,
   sanitizeTenantCode,
   isValidTenantCode
-} from './services/apiService';
+} from './services/api/apiService';
 import { SAARE_CONFIG } from './config/saareState';
 
 const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
@@ -13,7 +13,7 @@ const DEFAULT_CONTROL_PLANE_URL = 'https://api.saare.es';
 const DEPLOY_PROFILES = [
   {
     id: 'EXTENSION_L7',
-    label: 'Extensión Navegador L7',
+    label: 'ExtensiÃ³n Navegador L7',
     badge: 'l7-proxy-extension',
     endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'Chrome_Perfil_Cliente_01',
@@ -440,7 +440,7 @@ export default function Login({
         `Datos de [${cleanTenant}] preparados y sincronizados. Abre el popup o consola y pulsa "Sincronizar".`
       );
     } catch (err) {
-      setErrorMsg(err?.message || 'No se pudo completar la vinculación del nodo.');
+      setErrorMsg(err?.message || 'No se pudo completar la vinculaciÃ³n del nodo.');
     } finally {
       setLinkingNode(false);
     }
@@ -449,7 +449,7 @@ export default function Login({
   const handleActivationSubmit = async (e) => {
     e.preventDefault();
     if (!acceptedTerms) {
-      setErrorMsg('Debe aceptar los términos operativos del tenant para continuar.');
+      setErrorMsg('Debe aceptar los tÃ©rminos operativos del tenant para continuar.');
       return;
     }
 
@@ -458,17 +458,17 @@ export default function Login({
     const cleanKey = String(apiKey || '').trim();
 
     if (!cleanEmail || !password) {
-      setErrorMsg('Introduzca su correo corporativo y contraseña.');
+      setErrorMsg('Introduzca su correo corporativo y contraseÃ±a.');
       return;
     }
 
     if (authMode === 'SANDBOX') {
       if (!cleanTenant) {
-        setErrorMsg('Indique un identificador de tenant válido (mínimo 2 caracteres, sin @).');
+        setErrorMsg('Indique un identificador de tenant vÃ¡lido (mÃ­nimo 2 caracteres, sin @).');
         return;
       }
       if (password.trim().length < 6) {
-        setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
+        setErrorMsg('La contraseÃ±a debe tener al menos 6 caracteres.');
         return;
       }
     }
@@ -539,7 +539,7 @@ export default function Login({
       const authResponse = await api.login(cleanEmail, password, cleanTenant);
       const token = authResponse?.token || getDualStorage('saare_token') || cleanKey || '';
       if (!token) {
-        throw new Error('La respuesta de autenticación no incluyó un token válido.');
+        throw new Error('La respuesta de autenticaciÃ³n no incluyÃ³ un token vÃ¡lido.');
       }
 
       const verifiedEmail = authResponse?.user?.email || cleanEmail;
@@ -578,8 +578,8 @@ export default function Login({
         err?.status === 401 ||
         rawMessage.includes('401') ||
         rawMessage.toLowerCase().includes('unauthorized')
-          ? 'Credenciales inválidas o sesión no autorizada para el tenant indicado (HTTP 401).'
-          : rawMessage || 'Error en el proceso de autenticación.';
+          ? 'Credenciales invÃ¡lidas o sesiÃ³n no autorizada para el tenant indicado (HTTP 401).'
+          : rawMessage || 'Error en el proceso de autenticaciÃ³n.';
       setErrorMsg(friendlyMessage);
       setLoading(false);
     }
@@ -593,7 +593,7 @@ export default function Login({
             S.A.A.R.E. CONSOLE GRC &amp; COMPLIANCE
           </span>
           <h1 className="text-sm font-bold text-[#0f172a] tracking-wide uppercase">
-            Sistema de Alineamiento, Auditoría y Resiliencia Estructural
+            Sistema de Alineamiento, AuditorÃ­a y Resiliencia Estructural
           </h1>
         </div>
 
@@ -634,12 +634,12 @@ export default function Login({
           <h2 className="text-sm font-bold uppercase text-[#0f172a] tracking-wide">
             {authMode === 'SANDBOX'
               ? 'Alta de Entorno Sandbox Multitenant'
-              : 'Acceso a Nodo Multitenant y Bóveda D1'}
+              : 'Acceso a Nodo Multitenant y BÃ³veda D1'}
           </h2>
           <p className="text-xs text-[#475569] leading-relaxed max-w-lg mx-auto">
             {authMode === 'SANDBOX'
-              ? 'Crea un entorno aislado para probar políticas DLP, SoA/FRIA y sellado forense.'
-              : 'Inicia sesión con aislamiento estricto por cliente/tenant y vincula tu despliegue L7.'}
+              ? 'Crea un entorno aislado para probar polÃ­ticas DLP, SoA/FRIA y sellado forense.'
+              : 'Inicia sesiÃ³n con aislamiento estricto por cliente/tenant y vincula tu despliegue L7.'}
           </p>
         </div>
 
@@ -689,14 +689,14 @@ export default function Login({
 
             <div>
               <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
-                Contraseña:
+                ContraseÃ±a:
               </label>
               <input
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
+                placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
                 className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
               />
             </div>
@@ -747,7 +747,7 @@ export default function Login({
           <div className="p-4 bg-[#f8fafc] border border-[#e2e8f0] rounded-xl space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-mono font-bold text-[#0f172a] uppercase">
-                Vinculación y artefactos de despliegue L7
+                VinculaciÃ³n y artefactos de despliegue L7
               </span>
               <span className="text-[11px] font-mono text-[#0f766e] font-semibold">
                 {activeDeploySpec.badge}
@@ -841,8 +841,8 @@ export default function Login({
               className="mt-0.5"
             />
             <span>
-              Acepto los términos operativos multitenant, aislamiento de datos y custodia de
-              evidencias en bóveda.
+              Acepto los tÃ©rminos operativos multitenant, aislamiento de datos y custodia de
+              evidencias en bÃ³veda.
             </span>
           </label>
 
@@ -868,7 +868,7 @@ export default function Login({
                   : 'Autenticando...'
                 : authMode === 'SANDBOX'
                   ? 'Crear y entrar a Sandbox'
-                  : 'Iniciar sesión en consola'}
+                  : 'Iniciar sesiÃ³n en consola'}
             </button>
           </div>
         </form>

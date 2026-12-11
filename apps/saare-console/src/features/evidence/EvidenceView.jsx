@@ -1,12 +1,12 @@
-import React, { useState, useMemo, useCallback } from 'react';
+﻿import React, { useState, useMemo, useCallback } from 'react';
 import { StatusPill } from '../../components/SharedUI';
-import { useExtensionBridge } from '../../components/hooks/useExtensionBridge';
-import { apiService, sanitizeTenantCode, isValidTenantCode } from '../../services/apiService';
+import { useExtensionBridge } from '../../hooks/useExtensionBridge';
+import { apiService, sanitizeTenantCode, isValidTenantCode } from '../../services/api/apiService';
 import { ProofEngine } from '../../services/proofEngine';
-import { API_ENDPOINTS } from '../../modules/registry';
+import { API_ENDPOINTS } from '../../features/modules/registry';
 
 function formatSafeDate(rawTs) {
-  if (!rawTs) return '—';
+  if (!rawTs) return 'â€”';
   const parsed = new Date(rawTs);
   return Number.isNaN(parsed.getTime()) ? String(rawTs) : parsed.toLocaleString();
 }
@@ -159,7 +159,7 @@ export default function EvidenceView({
     if (sealing) return;
     if (!normalizedTenant) {
       setIsErrorFeedback(true);
-      setFeedback('Selecciona un Tenant ID válido antes de sellar un lote de evidencias.');
+      setFeedback('Selecciona un Tenant ID vÃ¡lido antes de sellar un lote de evidencias.');
       return;
     }
 
@@ -181,7 +181,7 @@ export default function EvidenceView({
           throw new Error(res.error || 'No se pudo completar el sellado del lote.');
         }
       }
-      setFeedback('Lote de evidencias sellado criptográficamente.');
+      setFeedback('Lote de evidencias sellado criptogrÃ¡ficamente.');
     } catch (err) {
       setIsErrorFeedback(true);
       setFeedback(err?.message || 'Error al sellar el lote de evidencias.');
@@ -239,7 +239,7 @@ export default function EvidenceView({
           <p className="text-sm text-zinc-400">
             Trazas inmutables de{' '}
             <span className="font-mono text-zinc-200">{normalizedTenant || 'SIN_TENANT'}</span> (
-            {filteredTraces.length} registros) · Volcado:{' '}
+            {filteredTraces.length} registros) Â· Volcado:{' '}
             <span className="font-mono text-zinc-300">
               {exportScheduleMode === 'MANUAL' ? 'Bajo demanda (Manual)' : 'Programado'}
             </span>
@@ -248,7 +248,7 @@ export default function EvidenceView({
 
         <div className="flex flex-wrap gap-2">
           <label htmlFor="evidence-filter-select" className="sr-only">
-            Filtrar trazas por decisión
+            Filtrar trazas por decisiÃ³n
           </label>
           <select
             id="evidence-filter-select"
@@ -302,7 +302,7 @@ export default function EvidenceView({
               onClick={onOpenReportModal}
               className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
             >
-              Informe Exportación
+              Informe ExportaciÃ³n
             </button>
           )}
 
@@ -345,7 +345,7 @@ export default function EvidenceView({
               <th className="px-4 py-3">Timestamp</th>
               <th className="px-4 py-3">Destino / Modelo</th>
               <th className="px-4 py-3">Hash SHA-256</th>
-              <th className="px-4 py-3">Decisión</th>
+              <th className="px-4 py-3">DecisiÃ³n</th>
               {hasRowActions && <th className="px-4 py-3 text-right">Acciones</th>}
             </tr>
           </thead>
@@ -380,7 +380,7 @@ export default function EvidenceView({
                     </td>
                     <td className="px-4 py-3 text-xs text-zinc-200">{targetVal}</td>
                     <td className="px-4 py-3 font-mono text-xs text-zinc-400">
-                      {hashVal ? `${String(hashVal).slice(0, 16)}…` : 'Pendiente de hash'}
+                      {hashVal ? `${String(hashVal).slice(0, 16)}â€¦` : 'Pendiente de hash'}
                     </td>
                     <td className="px-4 py-3">
                       <StatusPill status={statusVal} />

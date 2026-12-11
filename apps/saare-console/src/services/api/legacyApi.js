@@ -1,6 +1,6 @@
-﻿import { SAARE_CONFIG } from '../config/saareState';
-import { saareFetch as clientFetch } from '../api/client';
-import { apiService as serviceApi, saareFetch as serviceFetch } from '../services/apiService';
+﻿import { SAARE_CONFIG } from '../../config/saareState';
+import { saareFetch as clientFetch } from '../../services/api/client';
+import { apiService as serviceApi, saareFetch as serviceFetch } from '../../services/api/apiService';
 
 export const API_BASE_URL =
   SAARE_CONFIG?.CONTROL_PLANE_URL ||

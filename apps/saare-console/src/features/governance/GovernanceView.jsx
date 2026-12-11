@@ -1,49 +1,49 @@
-import React, { useState, useMemo, useCallback } from 'react';
+﻿import React, { useState, useMemo, useCallback } from 'react';
 import { GRC_MASTER_MATRIX, evaluateControlReadiness } from '../../config/grcMasterMatrix';
 import { StatusPill, ProgressBar } from '../../components/SharedUI';
 import {
   sanitizeTenantCode,
   saareFetch as defaultSaareFetch
-} from '../../services/apiService';
-import { API_ENDPOINTS } from '../../modules/registry';
+} from '../../services/api/apiService';
+import { API_ENDPOINTS } from '../../features/modules/registry';
 import ParentalGovernanceTab from './ParentalGovernanceTab';
 
 const INTERACTIVE_PROCESSES = {
   FORENSIC: {
     key: 'FORENSIC',
-    processName: 'Auditoría Forense',
+    processName: 'AuditorÃ­a Forense',
     _directive:
-      'Ejecuta el protocolo S.A.A.R.E. en formato de Auditoría Forense sobre los logs del sistema. Incluye identificadores CRYPTO-ID y marcas de tiempo de los nodos.'
+      'Ejecuta el protocolo S.A.A.R.E. en formato de AuditorÃ­a Forense sobre los logs del sistema. Incluye identificadores CRYPTO-ID y marcas de tiempo de los nodos.'
   },
   CORPORATE: {
     key: 'CORPORATE',
-    processName: 'Certificación Corporativa',
+    processName: 'CertificaciÃ³n Corporativa',
     _directive:
-      'Genera un informe oficial de S.A.A.R.E. con formato de Certificación Corporativa. Incluye matriz de KPIs de resiliencia y el resumen ejecutivo orientado a negocio.'
+      'Genera un informe oficial de S.A.A.R.E. con formato de CertificaciÃ³n Corporativa. Incluye matriz de KPIs de resiliencia y el resumen ejecutivo orientado a negocio.'
   },
   SECURITY: {
     key: 'SECURITY',
     processName: 'Blindaje Activo',
     _directive:
-      'Activa el protocolo S.A.A.R.E. en Modo Seguridad. Despliega filtros perimetrales y de mitigación en tiempo real para contrarrestar vulnerabilidades lógicas.'
+      'Activa el protocolo S.A.A.R.E. en Modo Seguridad. Despliega filtros perimetrales y de mitigaciÃ³n en tiempo real para contrarrestar vulnerabilidades lÃ³gicas.'
   },
   VERDICT: {
     key: 'VERDICT',
     processName: 'Veredicto de Integridad',
     _directive:
-      'Ejecuta el Veredicto de Integridad del Protocolo S.A.A.R.E. sobre el siguiente flujo de datos. Clasifica cada componente como VALIDADO o RECHAZADO y proporciona la justificación forense de cada rechazo estructural.'
+      'Ejecuta el Veredicto de Integridad del Protocolo S.A.A.R.E. sobre el siguiente flujo de datos. Clasifica cada componente como VALIDADO o RECHAZADO y proporciona la justificaciÃ³n forense de cada rechazo estructural.'
   },
   LEGAL: {
     key: 'LEGAL',
-    processName: 'Auditoría Jurídica',
+    processName: 'AuditorÃ­a JurÃ­dica',
     _directive:
-      'Ejecuta la Auditoría Jurídica del Protocolo S.A.A.R.E. sobre el contexto legal/procesal provisto. Contrasta las variables frente a marcos normativos vigentes.'
+      'Ejecuta la AuditorÃ­a JurÃ­dica del Protocolo S.A.A.R.E. sobre el contexto legal/procesal provisto. Contrasta las variables frente a marcos normativos vigentes.'
   },
   IP: {
     key: 'IP',
-    processName: 'Auditoría de Propiedad Intelectual',
+    processName: 'AuditorÃ­a de Propiedad Intelectual',
     _directive:
-      'Ejecuta la Auditoría de Propiedad Intelectual (IP) del Protocolo S.A.A.R.E. sobre el activo/código [Identificador]. Compara las firmas lógicas contra bases de patentes y registros de marcas para emitir la tasa de similitud y blindaje industrial.'
+      'Ejecuta la AuditorÃ­a de Propiedad Intelectual (IP) del Protocolo S.A.A.R.E. sobre el activo/cÃ³digo [Identificador]. Compara las firmas lÃ³gicas contra bases de patentes y registros de marcas para emitir la tasa de similitud y blindaje industrial.'
   }
 };
 
@@ -173,7 +173,7 @@ export default function GovernanceView({
         readinessState,
         status: isVerified ? 'COMPLIANT' : 'PARTIAL',
         evidenceNote: Array.isArray(ctrl.requiredEvidence)
-          ? ctrl.requiredEvidence.join(' · ')
+          ? ctrl.requiredEvidence.join(' Â· ')
           : '',
       };
     });
@@ -206,7 +206,7 @@ export default function GovernanceView({
       const cleanTenant = normalizeTenantCode(tenantId);
       if (!cleanTenant) {
         if (typeof onTriggerGovernance === 'function') {
-          onTriggerGovernance('Indica un Tenant ID válido antes de ejecutar el proceso.');
+          onTriggerGovernance('Indica un Tenant ID vÃ¡lido antes de ejecutar el proceso.');
         }
         return;
       }
@@ -217,7 +217,7 @@ export default function GovernanceView({
 
       const promptPayload = [
         proc._directive,
-        `Tenant: ${cleanTenant}. Políticas activas: ${safePolicies.filter(isPolicyEnabled).length}/${safePolicies.length}. Reglas activas: ${safeRules.length}.`
+        `Tenant: ${cleanTenant}. PolÃ­ticas activas: ${safePolicies.filter(isPolicyEnabled).length}/${safePolicies.length}. Reglas activas: ${safeRules.length}.`
       ].join('\n');
 
       try {
@@ -294,8 +294,8 @@ export default function GovernanceView({
             Gobernanza Determinista &amp; Matriz GRC
           </h2>
           <p className="text-sm text-zinc-400">
-            Tenant activo: <span className="font-mono text-zinc-200">{normalizedTenantId}</span> ·
-            Trust Anchor: <span className="font-mono text-zinc-300">{API_ENDPOINTS?.vaultAnchor || '—'}</span>
+            Tenant activo: <span className="font-mono text-zinc-200">{normalizedTenantId}</span> Â·
+            Trust Anchor: <span className="font-mono text-zinc-300">{API_ENDPOINTS?.vaultAnchor || 'â€”'}</span>
           </p>
         </div>
 
@@ -324,7 +324,7 @@ export default function GovernanceView({
                 : 'border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
             }`}
           >
-            Políticas L7 ({safePolicies.length})
+            PolÃ­ticas L7 ({safePolicies.length})
           </button>
           <button
             type="button"
@@ -356,7 +356,7 @@ export default function GovernanceView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-              Acciones de Auditoría y Certificación
+              Acciones de AuditorÃ­a y CertificaciÃ³n
             </h3>
             <p className="text-xs text-zinc-400">
               Ejecuta un proceso en un clic para obtener su informe en pantalla.
@@ -389,7 +389,7 @@ export default function GovernanceView({
           <div className="grid gap-4 md:grid-cols-3">
             <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
               <div className="text-xs uppercase tracking-wider text-zinc-400">
-                Índice de Preparación GRC
+                Ãndice de PreparaciÃ³n GRC
               </div>
               <div className="mt-2 flex items-baseline justify-between">
                 <span className="text-2xl font-bold text-white">
@@ -413,7 +413,7 @@ export default function GovernanceView({
               </div>
               <div className="mt-2 text-2xl font-bold text-white">{safeRules.length}</div>
               <p className="mt-1 text-xs text-zinc-400">
-                Ejecución determinista en memoria RAM previa al prompt
+                EjecuciÃ³n determinista en memoria RAM previa al prompt
               </p>
             </div>
 
@@ -496,7 +496,7 @@ export default function GovernanceView({
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-zinc-400">
-              Activa o desactiva políticas de bloqueo, anonimización PII y sellado forense.
+              Activa o desactiva polÃ­ticas de bloqueo, anonimizaciÃ³n PII y sellado forense.
             </p>
             {typeof onOpenRuleModal === 'function' && (
               <button
@@ -512,7 +512,7 @@ export default function GovernanceView({
           <div className="grid gap-3 md:grid-cols-2">
             {safePolicies.length === 0 ? (
               <div className="col-span-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-6 text-center text-sm text-zinc-400">
-                No hay políticas cargadas para este tenant.
+                No hay polÃ­ticas cargadas para este tenant.
               </div>
             ) : (
               safePolicies.map((pol, idx) => {
@@ -531,7 +531,7 @@ export default function GovernanceView({
                     </div>
                     <button
                       type="button"
-                      aria-label={`Alternar política ${pol.name || keyId}`}
+                      aria-label={`Alternar polÃ­tica ${pol.name || keyId}`}
                       onClick={() => typeof onTogglePolicy === 'function' && onTogglePolicy(pol.id)}
                       className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
                         enabled
@@ -598,8 +598,8 @@ export default function GovernanceView({
               <div>
                 <h3 className="text-base font-bold text-white">{reportModal.processName}</h3>
                 <p className="text-xs text-zinc-400">
-                  Tenant: <span className="font-mono text-zinc-200">{reportModal.tenantId}</span> ·
-                  Emitido: {reportModal.generatedAt} · Tiempo: {reportModal.latency}
+                  Tenant: <span className="font-mono text-zinc-200">{reportModal.tenantId}</span> Â·
+                  Emitido: {reportModal.generatedAt} Â· Tiempo: {reportModal.latency}
                 </p>
               </div>
               <button
@@ -607,7 +607,7 @@ export default function GovernanceView({
                 onClick={() => setReportModal(null)}
                 className="rounded px-2 py-1 text-sm font-bold text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer"
               >
-                ✕
+                âœ•
               </button>
             </div>
 

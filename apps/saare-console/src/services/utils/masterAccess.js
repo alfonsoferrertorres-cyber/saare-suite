@@ -1,4 +1,4 @@
-export const MASTER_FREE_KEY = 'saare2026';
+﻿export const MASTER_FREE_KEY = 'saare2026';
 
 export function normalizeFreeTenantId(rawTenant = '', fallbackEmail = '') {
   const source = String(rawTenant || '').trim() || String(fallbackEmail || '').split('@')[1] || 'FREE_TENANT';

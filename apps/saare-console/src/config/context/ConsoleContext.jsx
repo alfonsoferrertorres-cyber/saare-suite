@@ -1,4 +1,4 @@
-// saare-console/src/context/ConsoleContext.jsx — Contexto global endurecido de S.A.A.R.E. Console
+﻿// saare-console/src/context/ConsoleContext.jsx ÔÇö Contexto global endurecido de S.A.A.R.E. Console
 import React, {
   createContext,
   useContext,
@@ -17,8 +17,8 @@ import {
   normalizeNodeStatus,
   EXECUTION_STATUS,
   ROLES
-} from '../domain/contracts';
-import { apiService } from '../services/apiService';
+} from '../types/contracts';
+import { apiService } from '../../services/api/apiService';
 
 const ConsoleContext = createContext(null);
 
@@ -438,7 +438,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
             action: 'INSPECT_PROMPT_EX_ANTE',
             status: verdict.decision === 'DENY' ? EXECUTION_STATUS.FAILED : EXECUTION_STATUS.VERIFIED,
             traceId: toSafeText(verdict.evidence_id || verdict.trace_id || ''),
-            summary: `Evaluación L7 (${verdict.verdict || verdict.decision || 'OK'}) en ${
+            summary: `Evaluaci├│n L7 (${verdict.verdict || verdict.decision || 'OK'}) en ${
               detail.tenantId || activeTenantRef.current || 'TENANT'
             }.`
           });
@@ -467,7 +467,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
   }, [pushActivity]);
 
   const clearSession = useCallback(
-    (reason = 'Sesión cerrada.') => {
+    (reason = 'Sesi├│n cerrada.') => {
       nodeRequestSeqRef.current += 1;
       writeStoredValue([LOGGED_OUT_FLAG_KEY], '1');
       writeStoredValue(TOKEN_STORAGE_KEYS, '');
@@ -498,7 +498,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
         module: 'SESSION',
         action: 'CLEAR_SESSION',
         status: EXECUTION_STATUS.VERIFIED,
-        summary: toSafeText(reason, 'Sesión cerrada.')
+        summary: toSafeText(reason, 'Sesi├│n cerrada.')
       });
     },
     [pushActivity]
@@ -545,7 +545,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
         module: 'SESSION',
         action: 'ACTIVATE_SESSION',
         status: EXECUTION_STATUS.VERIFIED,
-        summary: `Sesión activa para [${cleanTenant || 'SIN_TENANT'}] (${normRole}).`
+        summary: `Sesi├│n activa para [${cleanTenant || 'SIN_TENANT'}] (${normRole}).`
       });
     },
     [pushActivity]
@@ -707,7 +707,7 @@ export function ConsoleProvider({ children, initialTenant = '', initialRole = ''
           module: 'SESSION',
           action: 'UNAUTHORIZED_401',
           status: EXECUTION_STATUS.FAILED,
-          summary: 'Sesión no autorizada o expirada al consultar el estado del nodo (HTTP 401).'
+          summary: 'Sesi├│n no autorizada o expirada al consultar el estado del nodo (HTTP 401).'
         });
       }
       const normalized = normalizeNodeStatus(rawStatus, reqTenant);

@@ -1,6 +1,6 @@
-// saare-console/src/components/ForgotPasswordModal.jsx
+﻿// saare-console/src/components/ForgotPasswordModal.jsx
 import React, { useState, useEffect, useRef } from 'react';
-import { API_BASE_URL } from '../utils/api';
+import { API_BASE_URL } from '../services/api/legacyApi';
 
 export default function ForgotPasswordModal({ onClose }) {
   const [step, setStep] = useState(1);
@@ -32,19 +32,19 @@ export default function ForgotPasswordModal({ onClose }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMsg({
-          text: data?.error || data?.message || 'No se pudo solicitar el código de recuperación.',
+          text: data?.error || data?.message || 'No se pudo solicitar el cÃ³digo de recuperaciÃ³n.',
           isError: true
         });
         return;
       }
       setMsg({
-        text: data?.message || 'Código de verificación enviado si el correo está registrado.',
+        text: data?.message || 'CÃ³digo de verificaciÃ³n enviado si el correo estÃ¡ registrado.',
         isError: false
       });
       setStep(2);
     } catch {
       setMsg({
-        text: 'Error de conexión con el servidor de autenticación.',
+        text: 'Error de conexiÃ³n con el servidor de autenticaciÃ³n.',
         isError: true
       });
     } finally {
@@ -71,7 +71,7 @@ export default function ForgotPasswordModal({ onClose }) {
 
       if (res.ok) {
         setMsg({
-          text: 'Contraseña restablecida con éxito. Ya puedes iniciar sesión.',
+          text: 'ContraseÃ±a restablecida con Ã©xito. Ya puedes iniciar sesiÃ³n.',
           isError: false
         });
         closeTimerRef.current = setTimeout(() => {
@@ -79,13 +79,13 @@ export default function ForgotPasswordModal({ onClose }) {
         }, 1800);
       } else {
         setMsg({
-          text: data?.error || data?.message || 'Error al verificar código.',
+          text: data?.error || data?.message || 'Error al verificar cÃ³digo.',
           isError: true
         });
       }
     } catch {
       setMsg({
-        text: 'Error en la verificación de credenciales.',
+        text: 'Error en la verificaciÃ³n de credenciales.',
         isError: true
       });
     } finally {
@@ -120,7 +120,7 @@ export default function ForgotPasswordModal({ onClose }) {
         }}
       >
         <h2 style={{ margin: '0 0 10px 0', fontSize: '1.1rem', color: '#38bdf8', fontWeight: '900' }}>
-          Recuperación de Credenciales S.A.A.R.E.
+          RecuperaciÃ³n de Credenciales S.A.A.R.E.
         </h2>
 
         {msg.text && (
@@ -143,7 +143,7 @@ export default function ForgotPasswordModal({ onClose }) {
         {step === 1 ? (
           <form onSubmit={handleRequestOtp} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <p style={{ fontSize: '0.8rem', color: '#94a3b8', margin: 0 }}>
-              Introduce tu correo corporativo. Se enviará un código de verificación de 6 dígitos válido durante 15 minutos.
+              Introduce tu correo corporativo. Se enviarÃ¡ un cÃ³digo de verificaciÃ³n de 6 dÃ­gitos vÃ¡lido durante 15 minutos.
             </p>
             <input
               type="email"
@@ -176,14 +176,14 @@ export default function ForgotPasswordModal({ onClose }) {
                 cursor: 'pointer'
               }}
             >
-              {loading ? 'ENVIANDO CÓDIGO...' : 'Enviar Código de Verificación'}
+              {loading ? 'ENVIANDO CÃ“DIGO...' : 'Enviar CÃ³digo de VerificaciÃ³n'}
             </button>
           </form>
         ) : (
           <form onSubmit={handleResetPassword} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.7rem', color: '#94a3b8', fontWeight: '800', marginBottom: '4px' }}>
-                CÓDIGO DE VERIFICACIÓN (OTP)
+                CÃ“DIGO DE VERIFICACIÃ“N (OTP)
               </label>
               <input
                 type="text"
@@ -209,13 +209,13 @@ export default function ForgotPasswordModal({ onClose }) {
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '0.7rem', color: '#94a3b8', fontWeight: '800', marginBottom: '4px' }}>
-                NUEVA CONTRASEÑA
+                NUEVA CONTRASEÃ‘A
               </label>
               <input
                 type="password"
                 required
                 minLength={8}
-                placeholder="Mínimo 8 caracteres"
+                placeholder="MÃ­nimo 8 caracteres"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 style={{
@@ -244,7 +244,7 @@ export default function ForgotPasswordModal({ onClose }) {
                 cursor: 'pointer'
               }}
             >
-              {loading ? 'ACTUALIZANDO...' : 'Restablecer Contraseña'}
+              {loading ? 'ACTUALIZANDO...' : 'Restablecer ContraseÃ±a'}
             </button>
           </form>
         )}

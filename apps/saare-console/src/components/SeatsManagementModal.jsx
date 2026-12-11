@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { saareFetch, apiService } from '../services/apiService';
-import { useConsole } from '../context/ConsoleContext';
+﻿import React, { useState, useEffect, useCallback } from 'react';
+import { saareFetch, apiService } from '../services/api/apiService';
+import { useConsole } from '../config/context/ConsoleContext';
 
 const ROLE_CONFIG = {
   CISO_ADMIN: {
@@ -170,13 +170,13 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
     const cleanName = newName.trim() || cleanEmail.split('@')[0];
 
     if (!activeTenant) {
-      setMsg({ text: 'Inicia sesión con un correo válido antes de asignar asientos.', type: 'error' });
+      setMsg({ text: 'Inicia sesiÃ³n con un correo vÃ¡lido antes de asignar asientos.', type: 'error' });
       return;
     }
     if (!cleanEmail) return;
     if (seatsData.usedSeats >= seatsData.maxSeats) {
       setMsg({
-        text: 'Se ha alcanzado el límite de asientos activos para este tenant.',
+        text: 'Se ha alcanzado el lÃ­mite de asientos activos para este tenant.',
         type: 'error'
       });
       return;
@@ -296,14 +296,14 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                 letterSpacing: '0.5px'
               }}
             >
-              GESTIÓN DE ASIENTOS Y ROLES RBAC
+              GESTIÃ“N DE ASIENTOS Y ROLES RBAC
             </h2>
             <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
               Tenant activo:{' '}
               <strong style={{ color: activeTenant ? '#34d399' : '#f87171' }}>
                 {activeTenant || 'No definido'}
               </strong>
-              {activeEmail ? ` · Titular: ${activeEmail}` : ''}
+              {activeEmail ? ` Â· Titular: ${activeEmail}` : ''}
             </p>
           </div>
           <button
@@ -319,7 +319,7 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
               fontWeight: 'bold'
             }}
           >
-            ✕
+            âœ•
           </button>
         </div>
 
@@ -346,7 +346,7 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                   textTransform: 'uppercase'
                 }}
               >
-                Ocupación de Asientos:
+                OcupaciÃ³n de Asientos:
               </span>
               <div style={{ fontSize: '1.2rem', fontWeight: '900', color: '#f8fafc', marginTop: '2px' }}>
                 {seatsData.usedSeats} / {seatsData.maxSeats}{' '}
@@ -459,7 +459,7 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                 </label>
                 <input
                   type="text"
-                  placeholder="Ej. Ana López (Auditoría)"
+                  placeholder="Ej. Ana LÃ³pez (AuditorÃ­a)"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   style={{
@@ -505,16 +505,16 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                 }}
               >
                 <option value="BOARD_EXECUTIVE_LEVEL_1">
-                  BOARD EXECUTIVE (Nivel 1) — Métricas y Vistas de Dirección
+                  BOARD EXECUTIVE (Nivel 1) â€” MÃ©tricas y Vistas de DirecciÃ³n
                 </option>
                 <option value="DPO_GRC_LEVEL_2">
-                  DPO GRC (Nivel 2) — Informes Legal, FRIA y Dossiers de Subvención
+                  DPO GRC (Nivel 2) â€” Informes Legal, FRIA y Dossiers de SubvenciÃ³n
                 </option>
                 <option value="CISO_SECOPS_LEVEL_3">
-                  CISO SECOPS (Nivel 3) — Reglas Custom, Webhooks y Resilience Lab
+                  CISO SECOPS (Nivel 3) â€” Reglas Custom, Webhooks y Resilience Lab
                 </option>
                 <option value="CISO_ADMIN">
-                  CISO ADMIN (Nivel 4) — Control Total del Tenant
+                  CISO ADMIN (Nivel 4) â€” Control Total del Tenant
                 </option>
               </select>
             </div>
@@ -538,8 +538,8 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
               {saving
                 ? 'ASIGNANDO ASIENTO...'
                 : isSeatLimitReached
-                ? 'Límite de Asientos Alcanzado'
-                : 'Confirmar Asignación de Asiento ↗'}
+                ? 'LÃ­mite de Asientos Alcanzado'
+                : 'Confirmar AsignaciÃ³n de Asiento â†—'}
             </button>
           </form>
 
@@ -590,11 +590,11 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
                         </td>
                         <td style={{ padding: '10px 12px' }}>{getRoleBadge(u.role)}</td>
                         <td style={{ padding: '10px 12px', color: '#94a3b8' }}>
-                          {u.created_at || '—'}
+                          {u.created_at || 'â€”'}
                         </td>
                         <td style={{ padding: '10px 12px', textAlign: 'right' }}>
                           <span style={{ color: '#10b981', fontWeight: '800', fontSize: '0.7rem' }}>
-                            ● {u.status || 'ACTIVO'}
+                            â— {u.status || 'ACTIVO'}
                           </span>
                         </td>
                       </tr>

@@ -1,5 +1,5 @@
-// saare-console/src/services/apiService.js — Cliente API multitenant endurecido para S.A.A.R.E. Control Plane
-import { SAARE_CONFIG } from '../config/saareState';
+﻿// saare-console/src/services/apiService.js ÔÇö Cliente API multitenant endurecido para S.A.A.R.E. Control Plane
+import { SAARE_CONFIG } from '../../config/saareState';
 import {
   EXECUTION_STATUS,
   normalizeNodeStatus,
@@ -7,7 +7,7 @@ import {
   normalizeVerdictResponse,
   normalizeBatchSealResponse,
   normalizeSignatureVerifyResponse
-} from '../domain/contracts';
+} from '../../config/types/contracts';
 
 const DEFAULT_LOCAL_SIDECAR_URL = 'http://127.0.0.1:8080/api/v1/validate';
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -437,7 +437,7 @@ export const apiService = {
         status: res?.status || 0,
         ...(isAuthenticated
           ? {}
-          : { error: data?.message || data?.error || 'Token no verificado o sesión no autenticada.' })
+          : { error: data?.message || data?.error || 'Token no verificado o sesi├│n no autenticada.' })
       };
     } catch (e) {
       return {
@@ -478,7 +478,7 @@ export const apiService = {
       ? sanitizeTenantCode(tenantId || tenant)
       : '';
     if (!targetTenant) {
-      throw new Error('Se requiere un Tenant ID válido para generar un token.');
+      throw new Error('Se requiere un Tenant ID v├ílido para generar un token.');
     }
     const res = await saareFetch('/auth/tokens', {
       method: 'POST',
@@ -515,7 +515,7 @@ export const apiService = {
       ? sanitizeTenantCode(overrideTenant || tenant)
       : '';
     if (!targetTenant) {
-      throw new Error('Se requiere un Tenant ID válido para revocar el token.');
+      throw new Error('Se requiere un Tenant ID v├ílido para revocar el token.');
     }
     const res = await saareFetch(
       `/auth/tokens/${encodeURIComponent(cleanId)}?tenant=${encodeURIComponent(targetTenant)}`,
@@ -539,7 +539,7 @@ export const apiService = {
       ? sanitizeTenantCode(tenantId || tenant)
       : '';
     if (!targetTenant) {
-      throw new Error('Se requiere un Tenant ID válido para rotar el token.');
+      throw new Error('Se requiere un Tenant ID v├ílido para rotar el token.');
     }
     const res = await saareFetch('/auth/tokens/rotate', {
       method: 'POST',
@@ -598,7 +598,7 @@ export const apiService = {
       : '';
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (!targetTenant || !cleanEmail) {
-      throw new Error('Se requiere un Tenant ID válido y el correo del operador.');
+      throw new Error('Se requiere un Tenant ID v├ílido y el correo del operador.');
     }
     const res = await saareFetch('/executive/seats/assign', {
       method: 'POST',
@@ -629,7 +629,7 @@ export const apiService = {
     const cleanEmail = String(email || '').trim().toLowerCase();
 
     if (!targetTenant || !cleanEmail) {
-      throw new Error('Se requiere un Tenant ID válido y el correo electrónico del asiento a revocar.');
+      throw new Error('Se requiere un Tenant ID v├ílido y el correo electr├│nico del asiento a revocar.');
     }
 
     const res = await saareFetch('/executive/seats/revoke', {
@@ -799,7 +799,7 @@ export const apiService = {
         5000
       );
       if (!probe.ok) {
-        throw new Error(`El agente local respondió con estado HTTP ${probe.status}.`);
+        throw new Error(`El agente local respondi├│ con estado HTTP ${probe.status}.`);
       }
       writeStorage(LOGGED_OUT_FLAG_KEY, '');
       writeStorage(ROUTE_MODE_KEY, 'LOCAL_SIDECAR');
@@ -952,7 +952,7 @@ export const apiService = {
           });
       }
     } catch (e) {
-      console.warn('[SAARE API] Error al recuperar trazas de telemetría:', e);
+      console.warn('[SAARE API] Error al recuperar trazas de telemetr├¡a:', e);
     }
     return [];
   },
@@ -1035,7 +1035,7 @@ export const apiService = {
             decision: 'DENY',
             verdict: 'TENANT_REQUIRED',
             error: 'TENANT_REQUIRED',
-            message: 'Se requiere un identificador de tenant válido para interceptar prompts.'
+            message: 'Se requiere un identificador de tenant v├ílido para interceptar prompts.'
           },
           { simulation: isSimulation, tenantId: '' }
         ),
@@ -1176,7 +1176,7 @@ export const apiService = {
         data.message ||
         data.error ||
         (isAuthError
-          ? 'HTTP 401: Sesión no autorizada o token inválido.'
+          ? 'HTTP 401: Sesi├│n no autorizada o token inv├ílido.'
           : `HTTP ${res?.status}: Acceso bloqueado.`);
 
       const result = enrichVerdictWithAlarm(
@@ -1201,8 +1201,8 @@ export const apiService = {
           {
             decision: 'DENY',
             verdict: 'FAIL_CLOSED',
-            error: e?.message || 'Error en intercepción de prompt.',
-            message: e?.message || 'Error en intercepción de prompt.'
+            error: e?.message || 'Error en intercepci├│n de prompt.',
+            message: e?.message || 'Error en intercepci├│n de prompt.'
           },
           { simulation: isSimulation, tenantId: resolvedTenant }
         ),
@@ -1222,14 +1222,14 @@ export const apiService = {
 
     if (!cleanHash) {
       return normalizeSignatureVerifyResponse(
-        { verified: false, error: 'Hash vacío o no especificado.' },
+        { verified: false, error: 'Hash vac├¡o o no especificado.' },
         ''
       );
     }
 
     if (!targetTenant) {
       return normalizeSignatureVerifyResponse(
-        { verified: false, error: 'Se requiere un Tenant ID válido para verificar la firma.' },
+        { verified: false, error: 'Se requiere un Tenant ID v├ílido para verificar la firma.' },
         cleanHash
       );
     }
@@ -1276,7 +1276,7 @@ export const apiService = {
       return normalizeBatchSealResponse(
         {
           tsaStatus: EXECUTION_STATUS.FAILED,
-          error: 'Se requiere un Tenant ID válido para sellar el lote Merkle.'
+          error: 'Se requiere un Tenant ID v├ílido para sellar el lote Merkle.'
         },
         ''
       );
@@ -1324,7 +1324,7 @@ export const apiService = {
       return {
         ok: false,
         status: EXECUTION_STATUS.FAILED,
-        error: 'Se requiere un Tenant ID válido para sincronizar la bóveda.'
+        error: 'Se requiere un Tenant ID v├ílido para sincronizar la b├│veda.'
       };
     }
 
@@ -1361,7 +1361,7 @@ export const apiService = {
         ok: false,
         tenant: activeTenant,
         status: EXECUTION_STATUS.FAILED,
-        error: e?.message || 'Error sincronizando bóveda.'
+        error: e?.message || 'Error sincronizando b├│veda.'
       };
     }
   }

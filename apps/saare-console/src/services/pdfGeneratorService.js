@@ -1,11 +1,11 @@
-// saare-console/src/services/pdfGeneratorService.js — Servicio de Generación de Informes PDF S.A.A.R.E.
+﻿// saare-console/src/services/pdfGeneratorService.js â€” Servicio de GeneraciÃ³n de Informes PDF S.A.A.R.E.
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
-import { sanitizeTenantCode, isValidTenantCode } from './apiService';
+import { sanitizeTenantCode, isValidTenantCode } from './api/apiService';
 
 export const generatePdfFromElement = async (elementId, options = {}) => {
   if (typeof document === 'undefined' || !elementId) {
-    console.error('[PDF_GENERATOR] Entorno DOM no disponible o elementId inválido.');
+    console.error('[PDF_GENERATOR] Entorno DOM no disponible o elementId invÃ¡lido.');
     return false;
   }
 
@@ -55,7 +55,7 @@ export const generatePdfFromElement = async (elementId, options = {}) => {
     });
 
     if (!canvas.width || !canvas.height) {
-      throw new Error('Dimensiones de canvas vacías al capturar el elemento.');
+      throw new Error('Dimensiones de canvas vacÃ­as al capturar el elemento.');
     }
 
     const imgData =
@@ -92,7 +92,7 @@ export const generatePdfFromElement = async (elementId, options = {}) => {
       }
       return false;
     } catch (e) {
-      console.error('[PDF_GENERATOR] Fallback de impresión no disponible:', e);
+      console.error('[PDF_GENERATOR] Fallback de impresiÃ³n no disponible:', e);
       return false;
     }
   }
