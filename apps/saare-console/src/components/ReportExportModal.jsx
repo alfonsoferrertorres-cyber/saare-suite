@@ -47,7 +47,7 @@ const isAllowedEvidence = (item) =>
     item?.verdict === 'PERMITIDO' ||
     String(item?.verdict || '').includes('ALLOW'));
 
-export function ReportExportModal({ onClose, tenantId, evidences = [] }) {
+export function ReportExportModal({ isOpen = false, onClose, tenantId, evidences = [] }) {
   const [exportFormat, setExportFormat] = useState('JSON');
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -55,6 +55,8 @@ export function ReportExportModal({ onClose, tenantId, evidences = [] }) {
 
   const safeEvidences = Array.isArray(evidences) ? evidences : [];
   const safeTenantName = String(tenantId || '').trim() || 'NO_DEFINIDO';
+
+  if (!isOpen) return null;
 
   const buildEnrichedEvidences = async () => {
     const enriched = await Promise.all(
