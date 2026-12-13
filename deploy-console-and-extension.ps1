@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 
 $repoRoot = "C:\Users\alfon\Desktop\CLOUD_ISV_DESARROLLO_AGOSTO"
 $extDir   = "$repoRoot\apps\l7-proxy-extension"
@@ -8,10 +8,11 @@ $stageDir = "$env:TEMP\saare_l7_proxy_extension_stage"
 Write-Host "==> 1/4 Verificando archivos requeridos de la extension L7 agnostica..." -ForegroundColor Cyan
 $requiredFiles = @(
   "manifest.json",
-  "contentScript.js",
   "schema.json",
   "src\background\background.js",
+  "src\content\contentScript.js",
   "src\content\universalLlmInterceptor.js",
+  "src\content\alarmOverlay.js",
   "src\popup\popup.html",
   "src\popup\popup.js",
   "assets\icon.png"

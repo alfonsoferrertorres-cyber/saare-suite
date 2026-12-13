@@ -464,7 +464,7 @@ x-saare-provider: <PROVEEDOR>`}
             <div className="text-center max-w-3xl mx-auto mb-16">
               <span className="text-xs font-bold uppercase tracking-widest text-[#38BDDB]">06. LICENCIAMIENTO</span>
               <h2 className="text-3xl font-black text-white sm:text-4xl mt-3">Empieza con el alcance que necesitas. Escala cuando tu operación lo requiera.</h2>
-              <p className="text-slate-400 mt-3 text-sm">Precios en euros, IVA no incluido. Acceso inicial de 2 asientos (hasta 1.000 veredictos/mes) sin tarjeta.</p>
+              <p className="text-slate-400 mt-3 text-sm">Precios en euros, IVA no incluido. Alta con validación por correo (TTL 15 min), emisión de tenant_id y clave sk-saare-..., 2 asientos iniciales (hasta 1.000 veredictos/mes) sin tarjeta.</p>
             </div>
 
             <PricingSection onSelectPlan={handleAction} />

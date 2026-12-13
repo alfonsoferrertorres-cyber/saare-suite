@@ -1,29 +1,68 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import ForgotPasswordModal from './components/ForgotPasswordModal';
+import apiService, {
+  api,
+  sanitizeTenantCode,
+  isValidTenantCode
+} from './services/api/apiService';
 import { SAARE_CONFIG } from './config/saareState';
-import { API_HOST } from './api/api';
 
-const ROLE_OPTIONS = [
-  { value: 'CISO_ADMIN', label: 'CISO ADMIN (L4)' },
-  { value: 'CISO_SECOPS_LEVEL_3', label: 'SECOPS (L3)' },
-  { value: 'DPO_GRC_LEVEL_2', label: 'DPO GRC (L2)' },
-  { value: 'BOARD_EXECUTIVE_LEVEL_1', label: 'EXECUTIVE (L1)' },
-  { value: 'OPERATIONAL_AGENT_USER', label: 'AGENT (L0)' }
-];
+const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
+const DEFAULT_CONTROL_PLANE_URL = 'https://api.saare.es';
 
-const PLAN_OPTIONS = [
-  { value: 'SANDBOX_FREE', label: 'Acceso Inicial (2 Asientos · 1.000 veredictos/mes)' },
-  { value: 'STARTER_199', label: 'Starter (199 €/mes)' },
-  { value: 'PROFESSIONAL_649', label: 'Professional (649 €/mes)' },
-  { value: 'ENTERPRISE_1990', label: 'Enterprise (1.990 €/mes)' }
+const DEPLOY_PROFILES = [
+  {
+    id: 'EXTENSION_L7',
+    label: 'Extensión Navegador L7',
+    badge: 'l7-proxy-extension',
+    endpointPath: '/api/v1/chat/completions',
+    defaultBrowserProfile: 'Chrome_Perfil_Cliente_01',
+    defaultClientProfile: 'Perfil_Auditoria_L7',
+    artifactEndpoint: '/api/v1/deploy/extension-zip',
+    artifactNamePrefix: 'saare_l7_proxy_extension',
+    failClosedDefault: true
+  },
+  {
+    id: 'SIDECAR_L7',
+    label: 'Sidecar Nativo L7',
+    badge: 'saare-native-sidecar',
+    endpointPath: '/api/v1/chat/completions',
+    defaultBrowserProfile: 'Sidecar_Node_01',
+    defaultClientProfile: 'Perfil_Runtime_L7',
+    artifactEndpoint: '/api/v1/deploy/sidecar-zip',
+    artifactNamePrefix: 'saare_native_sidecar',
+    failClosedDefault: true
+  },
+  {
+    id: 'GPO_ENTERPRISE',
+    label: 'Directiva GPO (.reg)',
+    badge: 'HKLM\\SOFTWARE\\Policies',
+    endpointPath: '/api/v1/chat/completions',
+    defaultBrowserProfile: 'Enterprise_Fleet_GPO',
+    defaultClientProfile: 'Perfil_Cumplimiento_GPO',
+    artifactEndpoint: '/api/v1/deploy/gpo-policy',
+    artifactNamePrefix: 'SAARE_L7_POLICY',
+    failClosedDefault: true
+  },
+  {
+    id: 'K8S_MANIFEST',
+    label: 'Manifiesto K8s (YAML)',
+    badge: 'saare-system / ConfigMap',
+    endpointPath: '/api/v1/chat/completions',
+    defaultBrowserProfile: 'K8s_Ingress_Gateway',
+    defaultClientProfile: 'Perfil_Cluster_L7',
+    artifactEndpoint: '',
+    artifactNamePrefix: '01-ip-manifest',
+    failClosedDefault: true
+  }
 ];
 
 const setDualStorage = (key, value) => {
-  if (!key) return;
+  if (!key || typeof window === 'undefined') return;
   try {
-    if (value !== undefined && value !== null && String(value) !== '') {
-      const clean = String(value).trim();
-      window.localStorage?.setItem(key, clean);
-      window.sessionStorage?.setItem(key, clean);
+    if (value) {
+      window.localStorage?.setItem(key, value);
+      window.sessionStorage?.setItem(key, value);
     } else {
       window.localStorage?.removeItem(key);
       window.sessionStorage?.removeItem(key);
@@ -34,455 +73,611 @@ const setDualStorage = (key, value) => {
 };
 
 const getDualStorage = (key) => {
-  if (!key) return '';
+  if (!key || typeof window === 'undefined') return '';
   try {
+    const loggedOut =
+      window.sessionStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1' ||
+      window.localStorage?.getItem(LOGGED_OUT_FLAG_KEY) === '1';
+    if (loggedOut) return '';
     return window.sessionStorage?.getItem(key) || window.localStorage?.getItem(key) || '';
   } catch {
     return '';
   }
 };
 
-const normalizeTenant = (value = '') =>
-  String(value || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_|_$/g, '')
-    .slice(0, 32);
-
-const normalizePlan = (plan) => {
-  const raw = String(plan || '').trim().toUpperCase();
-  if (!raw || raw === 'DISCOVER_FREE' || raw === 'SANDBOX') return 'SANDBOX_FREE';
-  if (raw === 'TRIAL_COMPLIANCE_7D' || raw === 'COMPLIANCE_249' || raw === 'STARTER') {
-    return 'STARTER_199';
-  }
-  if (raw === 'TRIAL_PRO_7D' || raw === 'PROFESSIONAL' || raw === 'PRO') {
-    return 'PROFESSIONAL_649';
-  }
-  if (raw === 'ENTERPRISE_1500' || raw === 'ENTERPRISE') {
-    return 'ENTERPRISE_1990';
-  }
-  return PLAN_OPTIONS.some((p) => p.value === raw) ? raw : 'SANDBOX_FREE';
-};
-
-const getCleanBaseUrl = () => {
-  const raw = String(SAARE_CONFIG?.API_BASE_URL || API_HOST || 'https://api.saare.es')
-    .trim()
-    .replace(/\/+$/, '');
-  return raw.replace(/\/api\/v1$/i, '').replace(/\/api$/i, '').replace(/\/v1$/i, '');
-};
-
-const isSafeCheckoutUrl = (url = '') => {
+const parseJsonSafely = async (response) => {
+  const rawText = await response.text();
+  if (!rawText) return {};
   try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:';
+    return JSON.parse(rawText);
   } catch {
-    return false;
+    return { message: rawText };
   }
 };
 
-export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, onBack }) {
-  const normalizedInitialPlan = normalizePlan(initialPlan);
-  const [authMode, setAuthMode] = useState(
-    normalizedInitialPlan === 'SANDBOX_FREE' ? 'REGISTER' : 'LOGIN'
-  );
+const normalizeTenant = (value = '') =>
+  typeof sanitizeTenantCode === 'function'
+    ? sanitizeTenantCode(value)
+    : String(value || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '_')
+        .slice(0, 32);
+
+function resolveControlPlaneRoot() {
+  const envUrl =
+    typeof import.meta !== 'undefined'
+      ? import.meta.env?.VITE_CONTROL_PLANE_URL ||
+        import.meta.env?.VITE_SAARE_API_BASE_URL ||
+        import.meta.env?.VITE_API_BASE_URL ||
+        import.meta.env?.VITE_API_URL
+      : '';
+  return String(
+    SAARE_CONFIG?.CONTROL_PLANE_URL ||
+      envUrl ||
+      SAARE_CONFIG?.API_BASE_URL ||
+      DEFAULT_CONTROL_PLANE_URL
+  )
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v1$/i, '')
+    .replace(/\/api$/i, '')
+    .replace(/\/v1$/i, '');
+}
+
+const triggerTextDownload = (content, filename, mimeType = 'text/plain;charset=utf-8') => {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+};
+
+const triggerFileUrlDownload = (href, filename) => {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !href) return;
+  const link = document.createElement('a');
+  link.href = href;
+  if (filename) link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
+
+export default function Login({
+  onLoginSuccess,
+  onBack,
+  selectedPlan = '',
+  availableTenants = [],
+  onSelectTenant
+}) {
+  const [authMode, setAuthMode] = useState('LOGIN');
   const [email, setEmail] = useState(() => getDualStorage('saare_user_email') || '');
   const [password, setPassword] = useState('');
-  const [company, setCompany] = useState(
+  const [fullName, setFullName] = useState('');
+  const [tenant, setTenant] = useState(
     () => getDualStorage('saare_tenant_domain') || getDualStorage('saare_tenant') || ''
   );
   const [role, setRole] = useState(() => getDualStorage('saare_user_role') || 'CISO_ADMIN');
-  const [planType, setPlanType] = useState(() => normalizedInitialPlan);
-  const [otp, setOtp] = useState('');
+  const [apiKey, setApiKey] = useState(() => getDualStorage('saare_api_key') || '');
+  const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
 
-  const clearMessages = () => {
-    setErrorMsg('');
-    setSuccessMsg('');
+  const [deployType, setDeployType] = useState('EXTENSION_L7');
+  const [gatewayEndpoint, setGatewayEndpoint] = useState(
+    () => `${resolveControlPlaneRoot()}/api/v1/chat/completions`
+  );
+  const [browserProfile, setBrowserProfile] = useState('Chrome_Perfil_Cliente_01');
+  const [clientProfile, setClientProfile] = useState('Perfil_Auditoria_L7');
+  const [failClosed, setFailClosed] = useState(true);
+  const [linkingNode, setLinkingNode] = useState(false);
+
+  const activeDeploySpec =
+    DEPLOY_PROFILES.find((item) => item.id === deployType) || DEPLOY_PROFILES[0];
+
+  const clientSuggestions = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(availableTenants)
+          ? availableTenants.map((t) => (typeof t === 'string' ? t : t?.id || ''))
+          : []),
+        getDualStorage('saare_tenant_domain'),
+        getDualStorage('saare_tenant')
+      ]
+        .map((val) => normalizeTenant(val))
+        .filter((val) => isValidTenantCode(val))
+    )
+  );
+
+  useEffect(() => {
+    setBrowserProfile(activeDeploySpec.defaultBrowserProfile);
+    setClientProfile(activeDeploySpec.defaultClientProfile);
+    setFailClosed(activeDeploySpec.failClosedDefault);
+  }, [activeDeploySpec]);
+
+  const handleTenantInputChange = (nextValue) => {
+    setTenant(nextValue);
+    const cleaned = normalizeTenant(nextValue);
+    if (isValidTenantCode(cleaned) && typeof onSelectTenant === 'function') {
+      onSelectTenant(cleaned);
+    }
   };
 
-  const launchBillingCheckoutIfNeeded = async ({
-    selectedPlan,
-    token,
-    tenantName,
-    cleanEmail,
-    companyName
-  }) => {
-    const cleanPlan = normalizePlan(selectedPlan);
-    if (cleanPlan === 'SANDBOX_FREE') return false;
+  const persistSession = useCallback(
+    ({
+      token,
+      userEmail,
+      userRole,
+      tenantDomain,
+      planId,
+      licenseKey,
+      nodeConfig
+    }) => {
+      const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
+      const cleanTenant = isValidTenantCode(tenantDomain) ? normalizeTenant(tenantDomain) : '';
+      const cleanEmail = String(userEmail || '').trim().toLowerCase();
+      const cleanRole = String(userRole || '').trim();
+      const cleanKey = String(licenseKey || '').trim();
 
-    try {
-      const baseUrl = getCleanBaseUrl();
-      const headers = {
-        'Content-Type': 'application/json; charset=utf-8',
-        Accept: 'application/json',
-        ...(tenantName ? { 'x-saare-tenant': tenantName } : {})
-      };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
+      setDualStorage(LOGGED_OUT_FLAG_KEY, '');
+
+      if (cleanToken) {
+        setDualStorage('saare_token', cleanToken);
+        setDualStorage('saare_auth_token', cleanToken);
+        if (typeof api?.setToken === 'function') {
+          api.setToken(cleanToken, { tenantId: cleanTenant });
+        }
+        if (typeof apiService?.setToken === 'function') {
+          apiService.setToken(cleanToken, { tenantId: cleanTenant });
+        }
       }
 
-      const res = await fetch(`${baseUrl}/api/v1/billing/checkout`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
+      if (cleanEmail) setDualStorage('saare_user_email', cleanEmail);
+      if (cleanRole) setDualStorage('saare_user_role', cleanRole);
+
+      if (cleanTenant) {
+        setDualStorage('saare_tenant_domain', cleanTenant);
+        setDualStorage('saare_tenant', cleanTenant);
+        if (typeof api?.setTenant === 'function') {
+          api.setTenant(cleanTenant);
+        }
+        if (typeof apiService?.setTenant === 'function') {
+          apiService.setTenant(cleanTenant);
+        }
+      }
+
+      if (planId) setDualStorage('saare_plan_id', String(planId).trim());
+      if (cleanKey) setDualStorage('saare_api_key', cleanKey);
+      if (nodeConfig) {
+        setDualStorage('saare_node_config', JSON.stringify(nodeConfig));
+        setDualStorage('saare_linked_node_payload', JSON.stringify(nodeConfig));
+      }
+      setDualStorage('saare_consent_accepted', 'true');
+
+      if (typeof apiService?.setSession === 'function') {
+        apiService.setSession({
+          token: cleanToken || cleanKey || undefined,
+          tenant: cleanTenant || undefined,
           email: cleanEmail || undefined,
-          companyName: companyName || tenantName || undefined,
-          tenantId: tenantName || undefined,
-          planId: cleanPlan
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      const checkoutUrl = data?.checkoutUrl || data?.url || '';
-      if (res.ok && isSafeCheckoutUrl(checkoutUrl)) {
-        window.location.href = checkoutUrl;
-        return true;
+          role: cleanRole || undefined
+        });
       }
-    } catch {
-      // Si el checkout no está disponible, se continúa hacia la consola con el plan seleccionado
+    },
+    []
+  );
+
+  const buildNodePayload = useCallback(
+    (cleanTenant, cleanEmail, cleanKey) => {
+      const rawEndpoint =
+        String(gatewayEndpoint || '').trim() ||
+        `${resolveControlPlaneRoot()}${activeDeploySpec.endpointPath}`;
+      const normalizedEndpoint = (
+        rawEndpoint.startsWith('http://') || rawEndpoint.startsWith('https://')
+          ? rawEndpoint
+          : `https://${rawEndpoint}`
+      ).replace(/\/+$/, '');
+
+      return {
+        deployType,
+        deployLabel: activeDeploySpec.label,
+        apiUrl: normalizedEndpoint,
+        gatewayUrl: normalizedEndpoint,
+        tenantId: cleanTenant,
+        browserProfile:
+          String(browserProfile || '').trim() || activeDeploySpec.defaultBrowserProfile,
+        clientProfile:
+          String(clientProfile || '').trim() || activeDeploySpec.defaultClientProfile,
+        apiKey: cleanKey,
+        userEmail: cleanEmail || '',
+        failClosed: Boolean(failClosed),
+        linkedAt: new Date().toISOString(),
+        synced: true
+      };
+    },
+    [gatewayEndpoint, activeDeploySpec, deployType, browserProfile, clientProfile, failClosed]
+  );
+
+  const handleLinkNode = async () => {
+    const cleanTenant = isValidTenantCode(tenant) ? normalizeTenant(tenant) : '';
+    const cleanEmail = String(email || getDualStorage('saare_user_email') || '')
+      .trim()
+      .toLowerCase();
+    const cleanKey = String(apiKey || getDualStorage('saare_api_key') || '').trim();
+    const existingToken = String(
+      getDualStorage('saare_token') || getDualStorage('saare_auth_token') || ''
+    )
+      .replace(/^Bearer\s+/i, '')
+      .trim();
+
+    if (!cleanTenant) {
+      setErrorMsg('Indique el Cliente / Tenant ID antes de vincular el nodo.');
+      return;
     }
-    return false;
-  };
 
-  const saveSessionAndProceed = async (
-    user,
-    token,
-    { skipPaidCheckout = false } = {}
-  ) => {
-    const assignedRole = String(user?.role || role || 'CISO_ADMIN').trim();
-    const cleanToken = String(token || user?.apiKey || '').replace(/^Bearer\s+/i, '').trim();
-    const tenantName = normalizeTenant(
-      user?.tenantId || user?.tenantName || user?.company || company || 'TENANT_01'
-    );
-    const cleanEmail = String(user?.email || email || '').trim().toLowerCase();
-    const assignedPlan = normalizePlan(user?.plan || planType || 'SANDBOX_FREE');
+    setLinkingNode(true);
+    setErrorMsg('');
+    setStatusMsg('');
 
-    if (cleanToken) {
-      setDualStorage('saare_token', cleanToken);
-      setDualStorage('saare_auth_token', cleanToken);
-    }
-    setDualStorage('saare_user_email', cleanEmail);
-    setDualStorage('saare_user_role', assignedRole);
-    setDualStorage('saare_tenant_domain', tenantName);
-    setDualStorage('saare_tenant', tenantName);
-    setDualStorage('saare_plan_id', assignedPlan);
-    setDualStorage('saare_user_plan', assignedPlan);
-    setDualStorage('saare_consent_accepted', 'true');
-    setDualStorage('saare_explicit_logout', '');
-
-    const sessionUser = {
-      email: cleanEmail,
-      name: user?.name || tenantName,
-      tenantName,
-      tenantId: tenantName,
-      role: assignedRole,
-      plan: assignedPlan,
-      apiKey: user?.apiKey || cleanToken,
-      token: cleanToken,
-      verified: true
-    };
+    const nodeConfig = buildNodePayload(cleanTenant, cleanEmail, cleanKey);
+    const baseUrl = resolveControlPlaneRoot();
 
     try {
-      window.localStorage?.setItem('saare_session_user', JSON.stringify(sessionUser));
-      window.sessionStorage?.setItem('saare_session_user', JSON.stringify(sessionUser));
-    } catch {
-      // Ignorar restricciones de almacenamiento
+      persistSession({
+        token: existingToken,
+        userEmail: cleanEmail,
+        userRole: role || 'CISO_ADMIN',
+        tenantDomain: cleanTenant,
+        planId: selectedPlan,
+        licenseKey: cleanKey,
+        nodeConfig
+      });
+
+      if (typeof window !== 'undefined' && window.chrome?.storage?.local?.set) {
+        await new Promise((resolve) => {
+          try {
+            window.chrome.storage.local.set(
+              { saareConfig: nodeConfig, saareL7NodeConfig: nodeConfig },
+              () => resolve()
+            );
+          } catch {
+            resolve();
+          }
+        });
+      }
+
+      if (typeof window !== 'undefined') {
+        const bridgeMsg = {
+          source: 'SAARE_CONSOLE_WEB',
+          type: 'SAARE_INJECT_L7_NODE_CONFIG',
+          payload: nodeConfig,
+          ...nodeConfig
+        };
+        try {
+          window.postMessage(bridgeMsg, window.location.origin);
+        } catch {}
+        try {
+          window.dispatchEvent(new CustomEvent('saare:console:bridge', { detail: bridgeMsg }));
+        } catch {}
+      }
+
+      if (deployType === 'EXTENSION_L7' || deployType === 'SIDECAR_L7') {
+        const artifactUrl = `${baseUrl}${activeDeploySpec.artifactEndpoint}?tenant=${encodeURIComponent(cleanTenant)}`;
+        triggerFileUrlDownload(
+          artifactUrl,
+          `${activeDeploySpec.artifactNamePrefix}_${cleanTenant}.zip`
+        );
+      } else if (deployType === 'GPO_ENTERPRISE') {
+        let regContent = '';
+        try {
+          const res = await fetch(
+            `${baseUrl}/api/v1/deploy/gpo-policy?tenant=${encodeURIComponent(cleanTenant)}`,
+            {
+              headers:
+                existingToken || cleanKey
+                  ? { Authorization: `Bearer ${existingToken || cleanKey}` }
+                  : {}
+            }
+          );
+          if (res.ok) {
+            regContent = await res.text();
+          }
+        } catch {
+          // Generar plantilla local segura sin credenciales embebidas
+        }
+
+        if (!regContent) {
+          const extId = String(SAARE_CONFIG?.EXTENSION_ID || 'SAARE_EXTENSION').trim();
+          const trustAnchor = String(SAARE_CONFIG?.TRUST_ANCHOR || '').trim();
+          regContent =
+            [
+              'Windows Registry Editor Version 5.00',
+              '',
+              `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\${extId}\\policy]`,
+              `"TenantId"="${cleanTenant}"`,
+              '"LicenseKey"=""',
+              `"ProxyGateway"="${nodeConfig.apiUrl}"`,
+              `"BrowserProfile"="${nodeConfig.browserProfile}"`,
+              `"ClientProfile"="${nodeConfig.clientProfile}"`,
+              `"TrustAnchor"="${trustAnchor}"`,
+              `"FailClosed"=dword:${failClosed ? '00000001' : '00000000'}`,
+              '"EnableExAnteEnforcement"=dword:00000001'
+            ].join('\r\n') + '\r\n';
+        }
+
+        triggerTextDownload(
+          regContent,
+          `${activeDeploySpec.artifactNamePrefix}_${cleanTenant}.reg`,
+          'text/plain;charset=utf-8'
+        );
+      } else if (deployType === 'K8S_MANIFEST') {
+        const yamlContent =
+          [
+            'apiVersion: v1',
+            'kind: ConfigMap',
+            'metadata:',
+            '  name: saare-ip-manifest',
+            '  namespace: saare-system',
+            'data:',
+            `  TENANT_ID: "${cleanTenant}"`,
+            `  GATEWAY_URL: "${nodeConfig.apiUrl}"`,
+            `  CLIENT_PROFILE: "${nodeConfig.clientProfile}"`,
+            `  FAIL_CLOSED: "${failClosed ? 'true' : 'false'}"`
+          ].join('\n') + '\n';
+
+        triggerTextDownload(
+          yamlContent,
+          `${activeDeploySpec.artifactNamePrefix}-${cleanTenant.toLowerCase()}.yaml`,
+          'text/yaml;charset=utf-8'
+        );
+      }
+
+      setStatusMsg(
+        `Datos de [${cleanTenant}] preparados y sincronizados. Abre el popup o consola y pulsa "Sincronizar".`
+      );
+    } catch (err) {
+      setErrorMsg(err?.message || 'No se pudo completar la vinculación del nodo.');
+    } finally {
+      setLinkingNode(false);
+    }
+  };
+
+  const handleActivationSubmit = async (e) => {
+    e.preventDefault();
+    if (!acceptedTerms) {
+      setErrorMsg('Debe aceptar los términos operativos del tenant para continuar.');
+      return;
     }
 
-    if (!skipPaidCheckout && assignedPlan !== 'SANDBOX_FREE') {
-      const redirectedToCheckout = await launchBillingCheckoutIfNeeded({
-        selectedPlan: assignedPlan,
-        token: cleanToken,
-        tenantName,
-        cleanEmail,
-        companyName: user?.company || company || tenantName
-      });
-      if (redirectedToCheckout) {
-        setLoading(false);
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanTenant = isValidTenantCode(tenant) ? normalizeTenant(tenant) : '';
+    const cleanKey = String(apiKey || '').trim();
+
+    if (!cleanEmail || !password) {
+      setErrorMsg('Introduzca su correo corporativo y contraseña.');
+      return;
+    }
+
+    if (authMode === 'SANDBOX') {
+      if (!cleanTenant) {
+        setErrorMsg('Indique un identificador de tenant válido (mínimo 2 caracteres, sin @).');
+        return;
+      }
+      if (password.trim().length < 6) {
+        setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
         return;
       }
     }
 
-    setLoading(false);
-    if (typeof onLoginSuccess === 'function') {
-      onLoginSuccess(sessionUser);
-    } else {
-      const consoleUrl = (import.meta.env.VITE_CONSOLE_URL || 'https://console.saare.es').replace(
-        /\/$/,
-        ''
-      );
-      const params = new URLSearchParams({
-        tenant: tenantName,
-        role: assignedRole,
-        plan: assignedPlan
-      });
-      window.location.href = `${consoleUrl}/?${params.toString()}`;
-    }
-  };
-
-  const handleLoginSubmit = async (e) => {
-    e.preventDefault();
     setLoading(true);
-    clearMessages();
+    setErrorMsg('');
+    setStatusMsg('');
 
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanPassword = password.trim();
-    const targetTenant = normalizeTenant(
-      company || getDualStorage('saare_tenant_domain') || 'TENANT_01'
-    );
-    const selectedPlanClean = normalizePlan(planType);
+    const baseUrl = resolveControlPlaneRoot();
 
     try {
-      const baseUrl = getCleanBaseUrl();
-      const res = await fetch(`${baseUrl}/api/v1/auth/login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          Accept: 'application/json',
-          ...(targetTenant ? { 'x-saare-tenant': targetTenant } : {})
-        },
-        body: JSON.stringify({
-          email: cleanEmail,
-          password: cleanPassword,
-          ...(targetTenant ? { tenantId: targetTenant, tenant: targetTenant } : {})
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-
-      if (res.ok && (data.success || data.token)) {
-        const u = data.user || {};
-        await saveSessionAndProceed(
-          {
-            email: u.email || cleanEmail,
-            name: u.name || 'Operador',
-            tenantId: u.tenantId || u.tenantName || targetTenant,
-            tenantName: u.tenantId || u.tenantName || targetTenant,
-            role: u.role || role || 'CISO_ADMIN',
-            plan: u.plan || u.planId || selectedPlanClean,
-            apiKey: u.apiKey || data.token
+      if (authMode === 'SANDBOX') {
+        const res = await fetch(`${baseUrl}/api/v1/sandbox/provision`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-saare-tenant': cleanTenant
           },
-          data.token || u.apiKey,
-          { skipPaidCheckout: Boolean(u.plan || u.planId) }
-        );
-      } else {
-        setErrorMsg(
-          data.message || data.error || 'Credenciales inválidas o sesión no autorizada.'
-        );
-        setLoading(false);
-      }
-    } catch {
-      setErrorMsg('No se pudo conectar con el servicio de autenticación.');
-      setLoading(false);
-    }
-  };
-
-  const handleRegisterSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    clearMessages();
-
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanPassword = password.trim();
-    const tenantName = normalizeTenant(company || cleanEmail.split('@')[0] || 'TENANT_01');
-    const selectedPlanClean = normalizePlan(planType);
-
-    if (!cleanPassword || cleanPassword.length < 6) {
-      setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const baseUrl = getCleanBaseUrl();
-      const res = await fetch(`${baseUrl}/api/v1/sandbox/provision`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          Accept: 'application/json'
-        },
-        body: JSON.stringify({
-          email: cleanEmail,
-          companyName: tenantName,
-          tenantId: tenantName,
-          planId: selectedPlanClean,
-          name: cleanEmail.split('@')[0],
-          password: cleanPassword
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-
-      if (res.ok && data.success) {
-        const provisionedTenant = normalizeTenant(data.user?.tenantId || tenantName);
-        await saveSessionAndProceed(
-          {
+          body: JSON.stringify({
             email: cleanEmail,
-            name: data.user?.name || provisionedTenant,
-            tenantId: provisionedTenant,
+            companyName: cleanTenant,
+            tenantId: cleanTenant,
+            name: fullName.trim() || cleanEmail.split('@')[0],
+            password: password.trim(),
+            role: 'CISO_ADMIN'
+          })
+        });
+
+        const data = await parseJsonSafely(res);
+        if (!res.ok || data.success === false || !data.token) {
+          throw new Error(
+            data.message || data.error || `Error ${res.status} al aprovisionar el entorno.`
+          );
+        }
+
+        const provisionedTenant = isValidTenantCode(data.user?.tenantId)
+          ? normalizeTenant(data.user.tenantId)
+          : cleanTenant;
+        const provisionedRole = data.user?.role || 'CISO_ADMIN';
+        const resolvedKey = data.user?.apiKey || cleanKey;
+
+        persistSession({
+          token: data.token,
+          userEmail: cleanEmail,
+          userRole: provisionedRole,
+          tenantDomain: provisionedTenant,
+          planId: data.user?.planId || selectedPlan,
+          licenseKey: resolvedKey,
+          nodeConfig: buildNodePayload(provisionedTenant, cleanEmail, resolvedKey)
+        });
+
+        setLoading(false);
+        if (typeof onLoginSuccess === 'function') {
+          onLoginSuccess({
+            token: data.token,
+            email: cleanEmail,
+            role: provisionedRole,
             tenantName: provisionedTenant,
-            role: data.user?.role || role || 'CISO_ADMIN',
-            plan: selectedPlanClean,
-            apiKey: data.user?.apiKey || data.token
-          },
-          data.token
-        );
-      } else {
-        setErrorMsg(data.message || data.error || 'No se pudo completar el alta.');
-        setLoading(false);
+            tenantId: provisionedTenant,
+            apiKey: resolvedKey,
+            plan: data.user?.planId || selectedPlan,
+            maxSeats: data.maxSeats
+          });
+        }
+        return;
       }
-    } catch {
-      setErrorMsg('Error de red al procesar el registro.');
-      setLoading(false);
-    }
-  };
 
-  const handleRecoverSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    clearMessages();
+      const authResponse = await api.login(cleanEmail, password, cleanTenant);
+      const token = authResponse?.token || getDualStorage('saare_token') || cleanKey || '';
+      if (!token) {
+        throw new Error('La respuesta de autenticación no incluyó un token válido.');
+      }
 
-    try {
-      const baseUrl = getCleanBaseUrl();
-      const res = await fetch(`${baseUrl}/api/v1/auth/reset-password-request`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          Accept: 'application/json'
-        },
-        body: JSON.stringify({ email: email.trim().toLowerCase() })
+      const verifiedEmail = authResponse?.user?.email || cleanEmail;
+      const verifiedTenant = isValidTenantCode(authResponse?.user?.tenantId)
+        ? normalizeTenant(authResponse.user.tenantId)
+        : cleanTenant;
+      const verifiedRole = authResponse?.user?.role || role;
+      const verifiedPlan = authResponse?.user?.planId || selectedPlan;
+      const resolvedKey = authResponse?.user?.apiKey || cleanKey;
+
+      persistSession({
+        token,
+        userEmail: verifiedEmail,
+        userRole: verifiedRole,
+        tenantDomain: verifiedTenant,
+        planId: verifiedPlan,
+        licenseKey: resolvedKey,
+        nodeConfig: buildNodePayload(verifiedTenant, verifiedEmail, resolvedKey)
       });
-      const data = await res.json().catch(() => ({}));
 
-      if (res.ok && data.success) {
-        setSuccessMsg(data.message || 'Instrucciones enviadas a tu correo.');
-        setAuthMode('VERIFY');
-      } else {
-        setErrorMsg(data.message || data.error || 'No se pudo procesar la solicitud.');
-      }
-    } catch {
-      setErrorMsg('Error de conexión al solicitar la recuperación.');
-    } finally {
       setLoading(false);
-    }
-  };
-
-  const handleVerifyOtpSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    clearMessages();
-
-    try {
-      const baseUrl = getCleanBaseUrl();
-      const res = await fetch(`${baseUrl}/api/v1/auth/verify-otp`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          Accept: 'application/json'
-        },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), otp: otp.trim() })
-      });
-      const data = await res.json().catch(() => ({}));
-
-      if (res.ok && (data.success || data.token)) {
-        await saveSessionAndProceed(
-          data.user || {
-            email: email.trim().toLowerCase(),
-            name: 'Operador',
-            tenantId: normalizeTenant(company || 'TENANT_01'),
-            role: role || 'CISO_ADMIN',
-            plan: normalizePlan(planType)
-          },
-          data.token
-        );
-      } else {
-        setErrorMsg(data.message || data.error || 'Código inválido o expirado.');
-        setLoading(false);
+      if (typeof onLoginSuccess === 'function') {
+        onLoginSuccess({
+          token,
+          email: verifiedEmail,
+          role: verifiedRole,
+          tenantName: verifiedTenant,
+          tenantId: verifiedTenant,
+          apiKey: resolvedKey,
+          plan: verifiedPlan
+        });
       }
-    } catch {
-      setErrorMsg('Error al validar el código.');
+    } catch (err) {
+      const rawMessage = String(err?.message || '');
+      const friendlyMessage =
+        err?.status === 401 ||
+        rawMessage.includes('401') ||
+        rawMessage.toLowerCase().includes('unauthorized')
+          ? 'Credenciales inválidas o sesión no autorizada para el tenant indicado (HTTP 401).'
+          : rawMessage || 'Error en el proceso de autenticación.';
+      setErrorMsg(friendlyMessage);
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased flex flex-col justify-center items-center p-4 relative selection:bg-cyan-500 selection:text-slate-950">
-      {typeof onBack === 'function' && (
-        <button
-          type="button"
-          onClick={onBack}
-          className="absolute top-6 left-6 text-xs font-semibold text-slate-400 hover:text-cyan-400 transition-colors flex items-center gap-1.5 bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-800 cursor-pointer"
-        >
-          <span>←</span> Volver al Inicio
-        </button>
-      )}
-
-      <div className="w-full max-w-md bg-slate-900/90 border border-slate-800 rounded-2xl p-8 shadow-2xl shadow-cyan-950/20 backdrop-blur-md relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-cyan-500/10 blur-3xl rounded-full pointer-events-none"></div>
-
-        <div className="text-center mb-6">
-          <div className="w-12 h-12 bg-cyan-500/10 border border-cyan-500/30 rounded-xl flex items-center justify-center mx-auto mb-3 text-cyan-400 text-xl font-bold shadow-lg shadow-cyan-500/20">
-            🛡️
-          </div>
-          <h2 className="text-lg font-black tracking-wider text-white uppercase">
-            S.A.A.R.E. ACCESS GATE
-          </h2>
-          <p className="text-xs text-slate-400 font-medium mt-1">
-            Acceso y Autorización de Entorno Multitenant
-          </p>
+    <div className="min-h-screen bg-[#f1f5f9] flex items-center justify-center p-4 font-sans text-[#0f172a]">
+      <div className="bg-white border border-[#e2e8f0] rounded-xl max-w-2xl w-full p-7 shadow-sm space-y-5">
+        <div className="p-4 bg-[#f8fafc] border border-[#e2e8f0] rounded-xl text-center">
+          <span className="inline-block px-2.5 py-0.5 mb-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ccfbf1] text-[#0f766e] border border-[#99f6e4]">
+            S.A.A.R.E. CONSOLE GRC &amp; COMPLIANCE
+          </span>
+          <h1 className="text-sm font-bold text-[#0f172a] tracking-wide uppercase">
+            Sistema de Alineamiento, Auditoría y Resiliencia Estructural
+          </h1>
         </div>
 
-        <div className="flex border-b border-slate-800 mb-6">
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#f1f5f9] border border-[#e2e8f0] rounded-lg">
           <button
             type="button"
             onClick={() => {
               setAuthMode('LOGIN');
-              clearMessages();
+              setErrorMsg('');
+              setStatusMsg('');
             }}
-            className={`flex-1 py-2 text-xs font-bold transition-all border-b-2 cursor-pointer ${
+            className={`py-2 px-3 rounded-md text-xs font-mono font-bold uppercase transition cursor-pointer ${
               authMode === 'LOGIN'
-                ? 'border-cyan-400 text-cyan-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'bg-[#334155] text-white shadow-xs'
+                : 'text-[#475569] hover:text-[#0f172a]'
             }`}
           >
-            Iniciar Sesión
+            Acceso Operador
           </button>
           <button
             type="button"
             onClick={() => {
-              setAuthMode('REGISTER');
-              clearMessages();
+              setAuthMode('SANDBOX');
+              setErrorMsg('');
+              setStatusMsg('');
             }}
-            className={`flex-1 py-2 text-xs font-bold transition-all border-b-2 cursor-pointer ${
-              authMode === 'REGISTER'
-                ? 'border-emerald-400 text-emerald-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+            className={`py-2 px-3 rounded-md text-xs font-mono font-bold uppercase transition cursor-pointer ${
+              authMode === 'SANDBOX'
+                ? 'bg-[#334155] text-white shadow-xs'
+                : 'text-[#475569] hover:text-[#0f172a]'
             }`}
           >
-            Activar Acceso (2 Asientos)
+            Alta Sandbox
           </button>
         </div>
 
+        <div className="text-center space-y-1">
+          <h2 className="text-sm font-bold uppercase text-[#0f172a] tracking-wide">
+            {authMode === 'SANDBOX'
+              ? 'Alta de Entorno Sandbox Multitenant'
+              : 'Acceso a Nodo Multitenant y Bóveda D1'}
+          </h2>
+          <p className="text-xs text-[#475569] leading-relaxed max-w-lg mx-auto">
+            {authMode === 'SANDBOX'
+              ? 'Crea un entorno aislado para probar políticas DLP, SoA/FRIA y sellado forense.'
+              : 'Inicia sesión con aislamiento estricto por cliente/tenant y vincula tu despliegue L7.'}
+          </p>
+        </div>
+
         {errorMsg && (
-          <div className="bg-red-950/60 border border-red-800/80 text-red-400 p-3 rounded-xl text-xs font-medium mb-4 flex items-center gap-2">
-            <span>⚠️</span>
-            <span>{errorMsg}</span>
+          <div className="p-3 bg-[#fef2f2] border border-[#fecaca] text-[#b91c1c] text-xs rounded-lg text-center font-mono">
+            {errorMsg}
           </div>
         )}
 
-        {successMsg && (
-          <div className="bg-emerald-950/60 border border-emerald-800/80 text-emerald-400 p-3 rounded-xl text-xs font-medium mb-4 flex items-center gap-2">
-            <span>✅</span>
-            <span>{successMsg}</span>
+        {statusMsg && (
+          <div className="p-3 bg-[#f0fdfa] border border-[#99f6e4] text-[#0f766e] text-xs rounded-lg text-center font-mono font-semibold">
+            {statusMsg}
           </div>
         )}
 
-        {authMode === 'LOGIN' && (
-          <form onSubmit={handleLoginSubmit} className="space-y-4">
+        <form onSubmit={handleActivationSubmit} className="space-y-4">
+          {authMode === 'SANDBOX' && (
             <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                Correo Corporativo
+              <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                Nombre del responsable:
+              </label>
+              <input
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Nombre y apellidos"
+                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                Correo corporativo:
               </label>
               <input
                 type="email"
@@ -490,273 +685,208 @@ export default function Login({ initialPlan = 'SANDBOX_FREE', onLoginSuccess, on
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="operador@organizacion.es"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
+                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
               />
             </div>
 
             <div>
-              <div className="flex justify-between items-center mb-1">
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  Contraseña
-                </label>
+              <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                Contraseña:
+              </label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••••••"
+                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
+              />
+              <div className="mt-1.5 flex justify-end">
                 <button
                   type="button"
-                  onClick={() => {
-                    setAuthMode('RECOVER');
-                    clearMessages();
-                  }}
-                  className="text-[10px] font-semibold text-cyan-400 hover:underline cursor-pointer"
+                  onClick={() => setShowForgotModal(true)}
+                  className="text-[11px] font-mono font-bold text-[#0284c7] hover:underline cursor-pointer"
                 >
-                  ¿Olvidó su clave?
+                  Recuperar contraseña
                 </button>
               </div>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
-              />
             </div>
+          </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  Tenant / Organización
-                </label>
-                <input
-                  type="text"
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value)}
-                  placeholder="TENANT_01"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  Rango / Rol
-                </label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500 transition-colors"
-                >
-                  {ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                Plan de Referencia
-              </label>
-              <select
-                value={planType}
-                onChange={(e) => setPlanType(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 transition-colors"
-              >
-                {PLAN_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs rounded-xl transition-all shadow-lg shadow-cyan-500/20 mt-2 cursor-pointer"
-            >
-              {loading ? 'Verificando...' : 'Acceder ↗'}
-            </button>
-          </form>
-        )}
-
-        {authMode === 'REGISTER' && (
-          <form onSubmit={handleRegisterSubmit} className="space-y-4">
-            <div className="bg-emerald-950/40 border border-emerald-500/40 p-2.5 rounded-xl text-[11px] text-emerald-400 font-bold text-center">
-              Alta Inmediata · 2 Asientos · Sin Tarjeta en Plan Inicial
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                Correo Corporativo
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  Organización / Tenant
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value)}
-                  placeholder="TENANT_01"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  Rango / Rol
-                </label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-emerald-500 transition-colors"
-                >
-                  {ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                Contraseña (mín. 6 caracteres)
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                Plan Seleccionado
-              </label>
-              <select
-                value={planType}
-                onChange={(e) => setPlanType(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500 transition-colors"
-              >
-                {PLAN_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs rounded-xl transition-all shadow-lg shadow-emerald-500/20 mt-2 cursor-pointer"
-            >
-              {loading ? 'Activando...' : 'Activar Acceso (2 Asientos) ↗'}
-            </button>
-          </form>
-        )}
-
-        {authMode === 'RECOVER' && (
-          <form onSubmit={handleRecoverSubmit} className="space-y-4">
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Introduce tu correo corporativo para recibir instrucciones de acceso.
-            </p>
-
-            <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                Correo Electrónico
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 transition-colors"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs rounded-xl transition-colors shadow-lg shadow-amber-600/20 cursor-pointer"
-            >
-              {loading ? 'Enviando...' : 'Solicitar Acceso'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('LOGIN');
-                clearMessages();
-              }}
-              className="w-full text-center text-xs text-slate-400 hover:text-slate-200 font-semibold pt-2 block cursor-pointer"
-            >
-              ← Volver al inicio de sesión
-            </button>
-          </form>
-        )}
-
-        {authMode === 'VERIFY' && (
-          <form onSubmit={handleVerifyOtpSubmit} className="space-y-4">
-            <p className="text-xs text-emerald-400 leading-relaxed">
-              Introduce el código enviado a <strong>{email}</strong>.
-            </p>
-
-            <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                Código de Verificación
+              <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                Cliente / Tenant ID:
               </label>
               <input
                 type="text"
-                required
-                maxLength={12}
-                value={otp}
-                onChange={(e) => setOtp(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-base text-cyan-400 font-mono tracking-widest text-center focus:outline-none focus:border-cyan-500 transition-colors"
+                list="saare-login-tenants"
+                required={authMode === 'SANDBOX'}
+                value={tenant}
+                onChange={(e) => handleTenantInputChange(e.target.value)}
+                placeholder="Identificador de cliente / tenant"
+                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
               />
+              {clientSuggestions.length > 0 && (
+                <datalist id="saare-login-tenants">
+                  {clientSuggestions.map((tId) => (
+                    <option key={tId} value={tId} />
+                  ))}
+                </datalist>
+              )}
             </div>
+
+            <div>
+              <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                Rol de operador:
+              </label>
+              <select
+                value={authMode === 'SANDBOX' ? 'CISO_ADMIN' : role}
+                disabled={authMode === 'SANDBOX'}
+                onChange={(e) => setRole(e.target.value)}
+                className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#0f766e] disabled:opacity-70"
+              >
+                <option value="CISO_ADMIN">CISO_ADMIN (Nivel 4)</option>
+                <option value="CISO_SECOPS_LEVEL_3">CISO_SECOPS_LEVEL_3 (Nivel 3)</option>
+                <option value="DPO_GRC_LEVEL_2">DPO_GRC_LEVEL_2 (Nivel 2)</option>
+                <option value="BOARD_EXECUTIVE_LEVEL_1">BOARD_EXECUTIVE_LEVEL_1 (Nivel 1)</option>
+                <option value="OPERATIONAL_AGENT_USER">OPERATIONAL_AGENT_USER (Nivel 0)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="p-4 bg-[#f8fafc] border border-[#e2e8f0] rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono font-bold text-[#0f172a] uppercase">
+                Vinculación y artefactos de despliegue L7
+              </span>
+              <span className="text-[11px] font-mono text-[#0f766e] font-semibold">
+                {activeDeploySpec.badge}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                  Perfil de despliegue:
+                </label>
+                <select
+                  value={deployType}
+                  onChange={(e) => setDeployType(e.target.value)}
+                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#0f766e]"
+                >
+                  {DEPLOY_PROFILES.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                  Clave de licencia / API (opcional):
+                </label>
+                <input
+                  type="text"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder="Opcional"
+                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                  Gateway / Endpoint L7:
+                </label>
+                <input
+                  type="text"
+                  value={gatewayEndpoint}
+                  onChange={(e) => setGatewayEndpoint(e.target.value)}
+                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#0f766e]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono font-bold text-[#475569] uppercase mb-1">
+                  Perfil cliente / nodo:
+                </label>
+                <input
+                  type="text"
+                  value={clientProfile}
+                  onChange={(e) => setClientProfile(e.target.value)}
+                  className="w-full bg-white border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#0f766e]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-mono text-[#334155] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={failClosed}
+                  onChange={(e) => setFailClosed(e.target.checked)}
+                />
+                <span>Modo Fail-Closed activo</span>
+              </label>
+
+              <button
+                type="button"
+                disabled={linkingNode}
+                onClick={handleLinkNode}
+                className="px-3.5 py-2 rounded-lg bg-white border border-[#0f766e] text-[#0f766e] hover:bg-[#f0fdfa] text-xs font-mono font-bold uppercase transition cursor-pointer disabled:opacity-60"
+              >
+                {linkingNode ? 'Vinculando...' : 'Preparar y vincular nodo'}
+              </button>
+            </div>
+          </div>
+
+          <label className="flex items-start gap-2.5 text-xs text-[#334155] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={acceptedTerms}
+              onChange={(e) => setAcceptedTerms(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              Acepto los términos operativos multitenant, aislamiento de datos y custodia de
+              evidencias en bóveda.
+            </span>
+          </label>
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-1">
+            {typeof onBack === 'function' && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="sm:w-1/3 py-2.5 px-4 rounded-lg border border-[#cbd5e1] bg-[#f8fafc] hover:bg-[#f1f5f9] text-xs font-mono font-bold uppercase text-[#334155] transition cursor-pointer"
+              >
+                Volver
+              </button>
+            )}
 
             <button
               type="submit"
-              disabled={loading}
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition-colors shadow-lg shadow-emerald-600/20 cursor-pointer"
+              disabled={loading || !acceptedTerms}
+              className="flex-1 py-2.5 px-4 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] text-white text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {loading ? 'Validando...' : 'Verificar e Ingresar'}
+              {loading
+                ? authMode === 'SANDBOX'
+                  ? 'Aprovisionando...'
+                  : 'Autenticando...'
+                : authMode === 'SANDBOX'
+                  ? 'Crear y entrar a Sandbox'
+                  : 'Iniciar sesión en consola'}
             </button>
+          </div>
+        </form>
 
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('LOGIN');
-                clearMessages();
-              }}
-              className="w-full text-center text-xs text-slate-400 hover:text-slate-200 font-semibold pt-2 block cursor-pointer"
-            >
-              ← Cancelar
-            </button>
-          </form>
+        {showForgotModal && (
+          <ForgotPasswordModal onClose={() => setShowForgotModal(false)} />
         )}
-
-        <div className="mt-8 pt-4 border-t border-slate-800/80 text-center">
-          <span className="text-[10px] font-mono text-slate-500">
-            {SAARE_CONFIG?.SPEC_VERSION || 'SGP 1.0'}
-          </span>
-        </div>
       </div>
     </div>
   );

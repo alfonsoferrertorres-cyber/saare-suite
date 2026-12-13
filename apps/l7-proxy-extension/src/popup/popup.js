@@ -49,6 +49,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const refreshTenantTelemetry = (activeTenant) => {
     const cleanTenant = sanitizeTenant(activeTenant);
+    if (!chrome?.storage?.local?.get) return;
+
     chrome.storage.local.get(
       ['saareTenantLastDetoxMap', 'lastDetoxStatus', 'saareEvidenceTraces'],
       (res) => {
@@ -66,9 +68,10 @@ document.addEventListener('DOMContentLoaded', () => {
             })
           : traces;
 
-        telemetryCountEl.textContent = String(tenantTraces.length);
-        telemetryHostEl.textContent = detox?.targetHost || 'ninguno';
+        if (telemetryCountEl) telemetryCountEl.textContent = String(tenantTraces.length);
+        if (telemetryHostEl) telemetryHostEl.textContent = detox?.targetHost || 'ninguno';
 
+        if (!telemetryStateEl) return;
         if (detox?.verdict) {
           const alarmText = formatAlarmSummary(detox);
           telemetryStateEl.textContent = `${detox.verdict}${cleanTenant ? ` (${cleanTenant})` : ''}${alarmText}`;
@@ -90,140 +93,180 @@ document.addEventListener('DOMContentLoaded', () => {
     currentSource = cfg.configSource || currentSource;
 
     const urlVal = cfg.gatewayUrl || cfg.gateway || cfg.apiUrl;
-    if (urlVal) gatewayInput.value = urlVal;
+    if (urlVal && gatewayInput) gatewayInput.value = urlVal;
 
     const cleanTenant = sanitizeTenant(cfg.tenantId);
     if (cleanTenant) {
-      tenantInput.value = cleanTenant;
+      if (tenantInput) tenantInput.value = cleanTenant;
       previousLoadedTenant = cleanTenant;
     }
 
-    if (cfg.browserProfile) browserProfileInput.value = cfg.browserProfile;
-    if (cfg.clientProfile) clientProfileInput.value = cfg.clientProfile;
-    if (typeof cfg.apiKey === 'string') apiKeyInput.value = cfg.apiKey;
-    if (typeof cfg.userEmail === 'string') userEmailInput.value = cfg.userEmail;
-    if (typeof cfg.failClosed === 'boolean') failClosedInput.checked = cfg.failClosed;
+    if (cfg.browserProfile && browserProfileInput) browserProfileInput.value = cfg.browserProfile;
+    if (cfg.clientProfile && clientProfileInput) clientProfileInput.value = cfg.clientProfile;
+    if (typeof cfg.apiKey === 'string' && apiKeyInput) apiKeyInput.value = cfg.apiKey;
+    if (typeof cfg.userEmail === 'string' && userEmailInput) userEmailInput.value = cfg.userEmail;
+    if (typeof cfg.failClosed === 'boolean' && failClosedInput) failClosedInput.checked = cfg.failClosed;
 
-    if (cleanTenant) {
+    if (cleanTenant && syncStatusEl) {
+      const isSynced = Boolean(cfg.synced || cfg.hasLicenseKey || cfg.hasManagedPolicy);
       const sourceLabel =
         currentSource === 'MANAGED_POLICY'
           ? 'Política GPO/MDM'
-          : cfg.synced
+          : isSynced
             ? `Sincronizado (${cfg.syncedAt || 'activo'})`
             : 'Pendiente de sincronizar';
       syncStatusEl.textContent = `[${cleanTenant}] · ${sourceLabel}`;
-      syncStatusEl.style.color =
-        currentSource === 'MANAGED_POLICY' || cfg.synced ? '#34D399' : '#38BDF8';
+      syncStatusEl.style.color = isSynced ? '#34D399' : '#38BDF8';
       refreshTenantTelemetry(cleanTenant);
     }
   };
 
-  const loadInitialConfig = () => {
-    chrome.runtime.sendMessage({ action: 'GET_NODE_CONFIG' }, (resp) => {
-      if (!chrome.runtime.lastError && resp?.success && resp.config) {
-        populateFields(resp.config);
-        return;
-      }
-      chrome.storage.local.get(['saareL7NodeConfig', 'saareConfig'], (result) => {
-        const activeCfg = result?.saareL7NodeConfig || result?.saareConfig;
-        populateFields(activeCfg);
-        refreshTenantTelemetry(activeCfg?.tenantId || '');
-      });
+  const readLocalStorageFallback = () => {
+    if (!chrome?.storage?.local?.get) return;
+    chrome.storage.local.get(['saareL7NodeConfig', 'saareConfig'], (result) => {
+      const activeCfg = { ...(result?.saareConfig || {}), ...(result?.saareL7NodeConfig || {}) };
+      populateFields(activeCfg);
+      refreshTenantTelemetry(activeCfg?.tenantId || '');
     });
   };
 
-  tenantInput.addEventListener('input', () => {
+  const loadInitialConfig = (allowRetry = true) => {
+    if (!chrome?.runtime?.sendMessage) {
+      readLocalStorageFallback();
+      return;
+    }
+    chrome.runtime.sendMessage({ action: 'GET_NODE_CONFIG' }, (resp) => {
+      if (!chrome.runtime?.lastError && resp?.success && resp.config) {
+        populateFields(resp.config);
+        return;
+      }
+      if (allowRetry) {
+        setTimeout(() => loadInitialConfig(false), 180);
+        return;
+      }
+      readLocalStorageFallback();
+    });
+  };
+
+  tenantInput?.addEventListener('input', () => {
     const nextTenant = sanitizeTenant(tenantInput.value);
     if (!nextTenant) return;
     if (
-      !browserProfileInput.value.trim() ||
-      (previousLoadedTenant && browserProfileInput.value.includes(previousLoadedTenant))
+      browserProfileInput &&
+      (!browserProfileInput.value.trim() ||
+        (previousLoadedTenant && browserProfileInput.value.includes(previousLoadedTenant)))
     ) {
       browserProfileInput.value = `NODO_${nextTenant}`;
     }
     if (
-      !clientProfileInput.value.trim() ||
-      (previousLoadedTenant && clientProfileInput.value.includes(previousLoadedTenant))
+      clientProfileInput &&
+      (!clientProfileInput.value.trim() ||
+        (previousLoadedTenant && clientProfileInput.value.includes(previousLoadedTenant)))
     ) {
       clientProfileInput.value = `CLIENTE_${nextTenant}`;
     }
   });
 
-  loadInitialConfig();
+  loadInitialConfig(true);
 
-  chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName === 'managed') {
-      loadInitialConfig();
-      return;
-    }
-    if (areaName !== 'local') return;
-    if (changes.saareL7NodeConfig?.newValue) {
-      populateFields(changes.saareL7NodeConfig.newValue);
-    } else if (changes.saareConfig?.newValue) {
-      populateFields(changes.saareConfig.newValue);
-    }
-    if (changes.saareTenantLastDetoxMap || changes.lastDetoxStatus || changes.saareEvidenceTraces) {
-      refreshTenantTelemetry(sanitizeTenant(tenantInput.value));
-    }
-  });
+  if (chrome?.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName === 'managed') {
+        loadInitialConfig(true);
+        return;
+      }
+      if (areaName !== 'local') return;
+      if (changes.saareL7NodeConfig?.newValue) {
+        populateFields(changes.saareL7NodeConfig.newValue);
+      } else if (changes.saareConfig?.newValue) {
+        populateFields(changes.saareConfig.newValue);
+      }
+      if (changes.saareTenantLastDetoxMap || changes.lastDetoxStatus || changes.saareEvidenceTraces) {
+        refreshTenantTelemetry(sanitizeTenant(tenantInput?.value || ''));
+      }
+    });
+  }
 
-  form.addEventListener('submit', (e) => {
+  const persistLocalAndConfirm = (finalConfig, cleanTenant, syncedAt) => {
+    if (!chrome?.storage?.local?.set) return;
+    chrome.storage.local.set(
+      {
+        saareL7NodeConfig: finalConfig,
+        saareConfig: finalConfig
+      },
+      () => {
+        if (syncStatusEl) {
+          syncStatusEl.textContent = `Nodo L7 sincronizado con [${cleanTenant}] a las ${syncedAt}.`;
+          syncStatusEl.style.color = '#34D399';
+        }
+        refreshTenantTelemetry(cleanTenant);
+      }
+    );
+  };
+
+  form?.addEventListener('submit', (e) => {
     e.preventDefault();
 
-    const cleanTenant = sanitizeTenant(tenantInput.value);
+    const cleanTenant = sanitizeTenant(tenantInput?.value || '');
     if (!cleanTenant) {
-      syncStatusEl.textContent = 'Indica un Organismo / Tenant ID antes de sincronizar.';
-      syncStatusEl.style.color = '#F87171';
+      if (syncStatusEl) {
+        syncStatusEl.textContent = 'Indica un Organismo / Tenant ID antes de sincronizar.';
+        syncStatusEl.style.color = '#F87171';
+      }
       return;
     }
 
-    tenantInput.value = cleanTenant;
-    const cleanGateway = normalizeUrl(gatewayInput.value);
-    gatewayInput.value = cleanGateway;
+    if (tenantInput) tenantInput.value = cleanTenant;
+    const cleanGateway = normalizeUrl(gatewayInput?.value || '');
+    if (gatewayInput) gatewayInput.value = cleanGateway;
     const syncedAt = new Date().toLocaleTimeString('es-ES');
 
     const finalConfig = {
       gatewayUrl: cleanGateway,
       apiUrl: cleanGateway,
       tenantId: cleanTenant,
-      browserProfile: browserProfileInput.value.trim() || `NODO_${cleanTenant}`,
-      clientProfile: clientProfileInput.value.trim() || `CLIENTE_${cleanTenant}`,
-      apiKey: apiKeyInput.value.trim(),
-      userEmail: userEmailInput.value.trim().toLowerCase(),
-      failClosed: Boolean(failClosedInput.checked),
+      browserProfile: (browserProfileInput?.value || '').trim() || `NODO_${cleanTenant}`,
+      clientProfile: (clientProfileInput?.value || '').trim() || `CLIENTE_${cleanTenant}`,
+      apiKey: (apiKeyInput?.value || '').trim(),
+      userEmail: (userEmailInput?.value || '').trim().toLowerCase(),
+      failClosed: Boolean(failClosedInput?.checked),
+      explicitDisconnect: false,
       synced: true,
       syncedAt
     };
 
     previousLoadedTenant = cleanTenant;
 
-    chrome.runtime.sendMessage(
-      {
-        action: 'LINK_NODE_L7',
-        type: 'SAARE_NODE_CONFIG_SYNCED',
-        payload: finalConfig
-      },
-      (resp) => {
-        if (!chrome.runtime.lastError && resp?.success && resp.config) {
-          populateFields(resp.config);
-          syncStatusEl.textContent = `Nodo L7 sincronizado con [${cleanTenant}] a las ${syncedAt}.`;
-          syncStatusEl.style.color = '#34D399';
-          refreshTenantTelemetry(cleanTenant);
-          return;
-        }
-
-        chrome.storage.local.set(
-          {
-            saareL7NodeConfig: finalConfig,
-            saareConfig: finalConfig
-          },
-          () => {
-            syncStatusEl.textContent = `Nodo L7 sincronizado con [${finalConfig.tenantId}] a las ${syncedAt}.`;
-            syncStatusEl.style.color = '#34D399';
-            refreshTenantTelemetry(cleanTenant);
-          }
-        );
+    const sendLinkAttempt = (retriesLeft) => {
+      if (!chrome?.runtime?.sendMessage) {
+        persistLocalAndConfirm(finalConfig, cleanTenant, syncedAt);
+        return;
       }
-    );
+      chrome.runtime.sendMessage(
+        {
+          action: 'LINK_NODE_L7',
+          type: 'SAARE_NODE_CONFIG_SYNCED',
+          payload: finalConfig
+        },
+        (resp) => {
+          if (!chrome.runtime?.lastError && resp?.success && resp.config) {
+            populateFields(resp.config);
+            if (syncStatusEl) {
+              syncStatusEl.textContent = `Nodo L7 sincronizado con [${cleanTenant}] a las ${syncedAt}.`;
+              syncStatusEl.style.color = '#34D399';
+            }
+            refreshTenantTelemetry(cleanTenant);
+            return;
+          }
+          if (retriesLeft > 0) {
+            setTimeout(() => sendLinkAttempt(retriesLeft - 1), 180);
+            return;
+          }
+          persistLocalAndConfirm(finalConfig, cleanTenant, syncedAt);
+        }
+      );
+    };
+
+    sendLinkAttempt(1);
   });
 });

@@ -43,7 +43,7 @@ async function readFetchResult(res) {
   return { ok, status: res.status || (ok ? 200 : 500), data };
 }
 
-export default function SeatsManagementModal({ onClose, tenantId }) {
+export default function SeatsManagementModal({ isOpen = false, onClose, tenantId }) {
   const ctx = useConsole?.() || {};
   const currentUser = apiService?.getCurrentUser?.() || {};
   const storedSession = readStoredSession();
@@ -151,8 +151,9 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
   }, [activeTenant, activeEmail, activeRole]);
 
   useEffect(() => {
+    if (!isOpen) return;
     loadSeats();
-  }, [loadSeats]);
+  }, [isOpen, loadSeats]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -242,6 +243,8 @@ export default function SeatsManagementModal({ onClose, tenantId }) {
       </span>
     );
   };
+
+  if (!isOpen) return null;
 
   const isSeatLimitReached = seatsData.usedSeats >= seatsData.maxSeats;
   const occupancyPct = Math.min(100, (seatsData.usedSeats / (seatsData.maxSeats || 1)) * 100);

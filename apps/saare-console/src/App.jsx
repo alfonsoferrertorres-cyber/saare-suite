@@ -4,6 +4,7 @@ import ConsoleShell from './features/ConsoleShell';
 import OverviewView from './features/overview/OverviewView';
 import EvidenceView from './features/evidence/EvidenceView';
 import GovernanceView from './features/governance/GovernanceView';
+import GovernancePackagesPanel from './components/GovernancePackagesPanel';
 import RuntimeView from './features/runtime/RuntimeView';
 import AdministrationView from './features/administration/AdministrationView';
 import OfficialReportModal from './components/OfficialReportModal';
@@ -17,6 +18,8 @@ import { SAARE_CONFIG } from './config/saareState';
 import {
   apiService,
   saareFetch,
+  getSanitizationMode,
+  setSanitizationMode,
   getAuthContext,
   sanitizeTenantCode,
   isValidTenantCode
@@ -27,7 +30,6 @@ import {
   normalizeFreeTenantId
 } from './services/utils/masterAccess';
 import { generatePdfFromElement } from './services/pdfGeneratorService';
-import cabeceraImg from './assets/cabecera.png';
 
 const SAARE_INTERACTIVE_PROCESSES = {
   FORENSIC: {
@@ -225,6 +227,19 @@ function extractReportTextFromResponse(data) {
   return JSON.stringify(data, null, 2);
 }
 
+function readStoredPlanId() {
+  if (typeof window === 'undefined') return 'SANDBOX_FREE';
+  try {
+    return (
+      window.sessionStorage?.getItem('saare_plan_id') ||
+      window.localStorage?.getItem('saare_plan_id') ||
+      'SANDBOX_FREE'
+    );
+  } catch {
+    return 'SANDBOX_FREE';
+  }
+}
+
 function SaareConsoleContent() {
   const {
     tenantId: ctxTenantId,
@@ -246,7 +261,19 @@ function SaareConsoleContent() {
 
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
     try {
+      const loggedOut =
+        sessionStorage.getItem('saare_explicit_logout') === '1' ||
+        localStorage.getItem('saare_explicit_logout') === '1';
+      if (loggedOut) return false;
+      const hasToken = Boolean(
+        sessionStorage.getItem('saare_token') ||
+          sessionStorage.getItem('saare_auth_token') ||
+          localStorage.getItem('saare_token') ||
+          localStorage.getItem('saare_auth_token') ||
+          initialSession?.token
+      );
       return (
+        hasToken &&
         localStorage.getItem('saare_consent_accepted') === 'true' &&
         Boolean(initialTenant) &&
         Boolean(ctxUserEmail || initialSession?.email)
@@ -256,11 +283,11 @@ function SaareConsoleContent() {
     }
   });
 
-  const [useStandardLoginView, setUseStandardLoginView] = useState(false);
   const [hasAcceptedTerms, setHasAcceptedTerms] = useState(false);
   const [userEmail, setUserEmail] = useState(ctxUserEmail || initialSession?.email || '');
   const [userRole, setUserRole] = useState(ctxRole || initialSession?.role || 'TENANT_ADMIN');
   const [tenantId, setTenantId] = useState(initialTenant);
+  const [sanitizationMode, setSanitizationModeState] = useState(() => getSanitizationMode());
   const [masterCodeInput, setMasterCodeInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -310,6 +337,25 @@ function SaareConsoleContent() {
 
   const statusTimeoutRef = useRef(null);
   const currentRouteId = ctxActiveRoute?.id || 'overview';
+
+  const closeAllInternalModals = useCallback(() => {
+    setShowReportModal(false);
+    setShowSeatsModal(false);
+    setShowFriaModal(false);
+    setShowExportModal(false);
+    setShowDeployHubModal(false);
+    setShowAddFilterModal(false);
+    setShowSubsidiesHub(false);
+    setAuditTokenModal(false);
+    setSelectedJson(null);
+    setSelectedEvidenceForPdf(null);
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      closeAllInternalModals();
+    }
+  }, [isAuthenticated, closeAllInternalModals]);
 
   const recordLog = useCallback(
     (action, detail = '', status = 'OK') => {
@@ -396,6 +442,8 @@ function SaareConsoleContent() {
       browserProfile: `NODO_${cleanTenant}`,
       clientProfile: `CLIENTE_${cleanTenant}`,
       userEmail: String(userEmail || '').trim().toLowerCase(),
+      sanitizationMode: getSanitizationMode(),
+      sanitization_mode: getSanitizationMode(),
       failClosed: true,
       synced: true,
       syncedAt: new Date().toISOString()
@@ -403,9 +451,10 @@ function SaareConsoleContent() {
   }, [tenantId, userEmail, postBridgeMessage, getCleanControlPlaneRoot]);
 
   const openDeployHubWithTenant = useCallback(() => {
+    if (!isAuthenticated) return;
     setShowDeployHubModal(true);
     injectCurrentTenantToNode();
-  }, [injectCurrentTenantToNode]);
+  }, [isAuthenticated, injectCurrentTenantToNode]);
 
   const confirmManualNodeLink = useCallback(() => {
     const cleanTenant = sanitizeTenantCode(tenantId);
@@ -701,17 +750,19 @@ function SaareConsoleContent() {
         localStorage.setItem('saare_master_session', JSON.stringify(sessionPayload));
       } catch {}
 
+      closeAllInternalModals();
+      setShowSeatsModal(false);
+      try { if (window.history?.replaceState) window.history.replaceState({}, document.title, window.location.pathname); } catch {}
       setUserEmail(cleanEmail);
       setUserRole(cleanRole);
       setTenantId(cleanTenant);
-      setUseStandardLoginView(false);
       setAuthError('');
       setIsAuthenticated(true);
       setIsNodeLinked(false);
       setNodeLinkMessage(`Pendiente de vincular nodo L7 para ${cleanTenant}.`);
       if (typeof navigateTo === 'function') navigateTo('overview');
     },
-    [userEmail, tenantId, userRole, applySession, selectTenant, navigateTo]
+    [userEmail, tenantId, userRole, applySession, selectTenant, navigateTo, closeAllInternalModals]
   );
 
   const handleMasterLogin = async (e) => {
@@ -804,6 +855,7 @@ function SaareConsoleContent() {
         localStorage.setItem('saare_master_session', JSON.stringify(sessionPayload));
       } catch {}
 
+      closeAllInternalModals();
       setUserEmail(cleanEmail);
       setUserRole(resolvedRole);
       setTenantId(cleanTenant);
@@ -817,6 +869,7 @@ function SaareConsoleContent() {
   };
 
   const handleLogout = useCallback(() => {
+    closeAllInternalModals();
     if (typeof apiService?.clearSession === 'function') {
       apiService.clearSession();
     }
@@ -830,9 +883,10 @@ function SaareConsoleContent() {
     setIsAuthenticated(false);
     setHasAcceptedTerms(false);
     setMasterCodeInput('');
+    setAuthError('');
     setIsNodeLinked(false);
     triggerGovernance('Sesión cerrada.');
-  }, [clearSession, triggerGovernance]);
+  }, [clearSession, triggerGovernance, closeAllInternalModals]);
 
   const totalInspecciones = evidences.length;
   const totalDeny = evidences.filter(
@@ -1189,198 +1243,17 @@ function SaareConsoleContent() {
   }, [lastSealedBatch, evidences, userEmail]);
 
   if (!isAuthenticated) {
-    if (useStandardLoginView) {
-      return (
-        <Login
-          onLoginSuccess={handleExternalLoginSuccess}
-          onBack={() => {
-            setUseStandardLoginView(false);
-            setAuthError('');
-          }}
-          availableTenants={tenantId ? [tenantId] : []}
-          onSelectTenant={(nextT) => setTenantId(nextT)}
-        />
-      );
-    }
-
     return (
-      <div
-        style={{
-          minHeight: '100vh',
-          background: '#E4E2DC',
-          color: '#111827',
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '20px'
+      <Login
+        selectedPlan={readStoredPlanId()}
+        availableTenants={tenantId ? [tenantId] : []}
+        onSelectTenant={(nextT) => setTenantId(nextT)}
+        onLoginSuccess={handleExternalLoginSuccess}
+        onBack={() => {
+          closeAllInternalModals();
+          setAuthError('');
         }}
-      >
-        <form
-          onSubmit={handleMasterLogin}
-          style={{
-            maxWidth: '540px',
-            width: '100%',
-            background: '#F6F6F5',
-            border: '1px solid #D1CEC5',
-            borderRadius: '12px',
-            padding: '28px',
-            textAlign: 'center'
-          }}
-        >
-          <div
-            style={{
-              marginBottom: '20px',
-              overflow: 'hidden',
-              borderRadius: '8px',
-              border: '1px solid #D1CEC5',
-              background: '#FFFFFF',
-              padding: '8px'
-            }}
-          >
-            <img
-              src={cabeceraImg}
-              alt="S.A.A.R.E. Logo"
-              style={{ width: '100%', maxHeight: '120px', objectFit: 'contain' }}
-            />
-          </div>
-          <h2 style={{ fontSize: '1.2rem', fontWeight: '800', margin: '0 0 12px 0' }}>
-            ACTIVACIÓN DE CONSOLA S.A.A.R.E.
-          </h2>
-          {authError && (
-            <div
-              style={{
-                background: '#FEE2E2',
-                border: '1px solid #FCA5A5',
-                color: '#991B1B',
-                borderRadius: '6px',
-                padding: '8px 10px',
-                fontSize: '0.8rem',
-                marginBottom: '12px',
-                fontWeight: '600'
-              }}
-            >
-              {authError}
-            </div>
-          )}
-          <div style={{ textAlign: 'left', marginBottom: '16px' }}>
-            <label
-              style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}
-            >
-              Correo de operador
-            </label>
-            <input
-              type="email"
-              value={userEmail}
-              onChange={(e) => setUserEmail(e.target.value)}
-              placeholder="operador@organizacion.es"
-              style={{
-                width: '100%',
-                padding: '9px 10px',
-                background: '#FFFFFF',
-                border: '1px solid #C5C1B6',
-                borderRadius: '6px',
-                marginBottom: '10px',
-                boxSizing: 'border-box'
-              }}
-            />
-            <label
-              style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}
-            >
-              Tenant ID
-            </label>
-            <input
-              type="text"
-              value={tenantId}
-              onChange={(e) => setTenantId(e.target.value)}
-              placeholder="TENANT_01"
-              style={{
-                width: '100%',
-                padding: '9px 10px',
-                background: '#FFFFFF',
-                border: '1px solid #C5C1B6',
-                borderRadius: '6px',
-                marginBottom: '10px',
-                boxSizing: 'border-box'
-              }}
-            />
-            <label
-              style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}
-            >
-              Clave de acceso maestro (Master Key)
-            </label>
-            <input
-              type="password"
-              value={masterCodeInput}
-              onChange={(e) => setMasterCodeInput(e.target.value)}
-              placeholder="••••••••"
-              style={{
-                width: '100%',
-                padding: '9px 10px',
-                background: '#FFFFFF',
-                border: '1px solid #C5C1B6',
-                borderRadius: '6px',
-                marginBottom: '12px',
-                boxSizing: 'border-box'
-              }}
-            />
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontSize: '0.78rem',
-                cursor: 'pointer'
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={hasAcceptedTerms}
-                onChange={(e) => setHasAcceptedTerms(e.target.checked)}
-              />
-              <span>Acepto los términos de operación L7 y aislamiento multitenant.</span>
-            </label>
-          </div>
-          <button
-            type="submit"
-            disabled={isLoggingIn}
-            style={{
-              width: '100%',
-              padding: '10px 14px',
-              background: '#111827',
-              color: '#FFFFFF',
-              border: 'none',
-              borderRadius: '6px',
-              fontWeight: '700',
-              fontSize: '0.85rem',
-              cursor: isLoggingIn ? 'not-allowed' : 'pointer',
-              marginBottom: '10px'
-            }}
-          >
-            {isLoggingIn ? 'ACTIVANDO...' : 'ENTRAR A LA CONSOLA'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAuthError('');
-              setUseStandardLoginView(true);
-            }}
-            style={{
-              width: '100%',
-              padding: '8px 12px',
-              background: '#FFFFFF',
-              color: '#111827',
-              border: '1px solid #C5C1B6',
-              borderRadius: '6px',
-              fontWeight: '600',
-              fontSize: '0.78rem',
-              cursor: 'pointer'
-            }}
-          >
-            ACCESO OPERADOR / ALTA SANDBOX
-          </button>
-        </form>
-      </div>
+      />
     );
   }
 
@@ -1389,6 +1262,17 @@ function SaareConsoleContent() {
   return (
     <ConsoleShell
       tenantId={normalizedTenant}
+      sanitizationMode={sanitizationMode}
+      onChangeSanitizationMode={(nextMode) => {
+        const applied = setSanitizationMode(nextMode);
+        setSanitizationModeState(applied);
+        postBridgeMessage('SAARE_SET_SANITIZATION_MODE', {
+          tenantId: normalizedTenant,
+          sanitizationMode: applied,
+          sanitization_mode: applied
+        });
+        injectCurrentTenantToNode();
+      }}
       userEmail={userEmail}
       userRole={userRole}
       activeRoute={ctxActiveRoute}
@@ -1469,50 +1353,53 @@ function SaareConsoleContent() {
       )}
 
       {currentRouteId === 'governance' && (
-        <GovernanceView
-          tenantId={normalizedTenant}
-          userEmail={userEmail}
-          userRole={userRole}
-          policies={policies}
-          customFilters={customFilters}
-          newRuleName={newRuleName}
-          setNewRuleName={setNewRuleName}
-          newRulePattern={newRulePattern}
-          setNewRulePattern={setNewRulePattern}
-          showAddFilterModal={showAddFilterModal}
-          setShowAddFilterModal={setShowAddFilterModal}
-          onTogglePolicy={handleTogglePolicy}
-          onOpenFriaModal={() => setShowFriaModal(true)}
-          onOpenReportModal={() => setShowReportModal(true)}
-          processes={SAARE_INTERACTIVE_PROCESSES}
-          canWrite={hasRequiredRank(userRole, 2)}
-          onRunInteractiveProcess={async (procKey, inputContext = '') => {
-            if (!ensureNodeLinkedOrPrompt()) return null;
-            const proc = SAARE_INTERACTIVE_PROCESSES[procKey];
-            if (!proc) return null;
-            setIsEvaluating(true);
-            try {
-              const res = await apiService.interceptPrompt(
-                {
-                  prompt: `${proc._directive}\n${inputContext || ''}`.trim(),
-                  scenario: proc._code,
-                  tenant: normalizedTenant,
-                  user: userEmail,
-                  role: userRole
-                },
-                { tenant: normalizedTenant, user: userEmail, role: userRole }
-              );
-              const extracted = extractReportTextFromResponse(res);
-              setResilienceReport(extracted);
-              await fetchTelemetryOnce();
-              return res;
-            } finally {
-              setIsEvaluating(false);
-            }
-          }}
-          resilienceReport={resilienceReport}
-          isEvaluating={isEvaluating}
-        />
+        <>
+          <GovernanceView
+            tenantId={normalizedTenant}
+            userEmail={userEmail}
+            userRole={userRole}
+            policies={policies}
+            customFilters={customFilters}
+            newRuleName={newRuleName}
+            setNewRuleName={setNewRuleName}
+            newRulePattern={newRulePattern}
+            setNewRulePattern={setNewRulePattern}
+            showAddFilterModal={showAddFilterModal}
+            setShowAddFilterModal={setShowAddFilterModal}
+            onTogglePolicy={handleTogglePolicy}
+            onOpenFriaModal={() => setShowFriaModal(true)}
+            onOpenReportModal={() => setShowReportModal(true)}
+            processes={SAARE_INTERACTIVE_PROCESSES}
+            canWrite={hasRequiredRank(userRole, 2)}
+            onRunInteractiveProcess={async (procKey, inputContext = '') => {
+              if (!ensureNodeLinkedOrPrompt()) return null;
+              const proc = SAARE_INTERACTIVE_PROCESSES[procKey];
+              if (!proc) return null;
+              setIsEvaluating(true);
+              try {
+                const res = await apiService.interceptPrompt(
+                  {
+                    prompt: `${proc._directive}\n${inputContext || ''}`.trim(),
+                    scenario: proc._code,
+                    tenant: normalizedTenant,
+                    user: userEmail,
+                    role: userRole
+                  },
+                  { tenant: normalizedTenant, user: userEmail, role: userRole }
+                );
+                const extracted = extractReportTextFromResponse(res);
+                setResilienceReport(extracted);
+                await fetchTelemetryOnce();
+                return res;
+              } finally {
+                setIsEvaluating(false);
+              }
+            }}
+            resilienceReport={resilienceReport}
+            isEvaluating={isEvaluating}
+          />
+          <GovernancePackagesPanel tenantId={normalizedTenant} userEmail={userEmail} />
+        </>
       )}
 
       {currentRouteId === 'runtime' && (
@@ -1600,21 +1487,21 @@ function SaareConsoleContent() {
       )}
 
       <OfficialReportModal
-        isOpen={showReportModal}
+        isOpen={Boolean(isAuthenticated && showReportModal)}
         onClose={() => setShowReportModal(false)}
         tenantId={normalizedTenant}
         reportData={officialReportData}
       />
 
       <FriaWizardModal
-        isOpen={showFriaModal}
+        isOpen={Boolean(isAuthenticated && showFriaModal)}
         onClose={() => setShowFriaModal(false)}
         tenantId={normalizedTenant}
         userEmail={userEmail}
       />
 
       <ReportExportModal
-        isOpen={showExportModal}
+        isOpen={Boolean(isAuthenticated && showExportModal)}
         onClose={() => setShowExportModal(false)}
         tenantId={normalizedTenant}
         evidences={evidences}
@@ -1622,7 +1509,7 @@ function SaareConsoleContent() {
       />
 
       <SeatsManagementModal
-        isOpen={showSeatsModal}
+        isOpen={Boolean(isAuthenticated && showSeatsModal)}
         onClose={() => setShowSeatsModal(false)}
         tenantId={normalizedTenant}
         seats={seats}
@@ -1632,7 +1519,7 @@ function SaareConsoleContent() {
       />
 
       <SubsidiesHub
-        isOpen={showSubsidiesHub}
+        isOpen={Boolean(isAuthenticated && showSubsidiesHub)}
         onClose={() => setShowSubsidiesHub(false)}
         tenantId={normalizedTenant}
       />

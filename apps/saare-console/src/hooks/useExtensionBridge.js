@@ -1,9 +1,21 @@
 ﻿import { useState, useEffect, useCallback } from 'react';
 
+function normalizeTenant(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 32);
+}
+
 export function useExtensionBridge(tenantId) {
   const [extensionConnected, setExtensionConnected] = useState(false);
   const [bridgeTraces, setBridgeTraces] = useState([]);
   const [lastSyncAt, setLastSyncAt] = useState(null);
+
+  const normalizedTenant = normalizeTenant(tenantId);
 
   const requestExtensionSync = useCallback(() => {
     try {
@@ -11,7 +23,7 @@ export function useExtensionBridge(tenantId) {
         {
           source: 'SAARE_CONSOLE',
           type: 'SAARE_GET_EVIDENCE_TRACES',
-          tenantId: String(tenantId || 'DEFAULT').toUpperCase(),
+          tenantId: normalizedTenant || '',
           timestamp: Date.now(),
         },
         window.location.origin
@@ -19,30 +31,49 @@ export function useExtensionBridge(tenantId) {
     } catch {
       // Silencioso si el entorno bloquea postMessage
     }
-  }, [tenantId]);
+  }, [normalizedTenant]);
 
   useEffect(() => {
-    const handleWindowMessage = (event) => {
-      if (event.origin !== window.location.origin) return;
-      const payload = event.data;
+    const ingestPayload = (payload) => {
       if (!payload || typeof payload !== 'object') return;
+      if (
+        payload.type !== 'SAARE_EXTENSION_PONG' &&
+        payload.type !== 'SAARE_EVIDENCE_TRACES_RESPONSE' &&
+        !Array.isArray(payload.traces)
+      ) {
+        return;
+      }
 
-      if (payload.type === 'SAARE_EXTENSION_PONG' || payload.type === 'SAARE_EVIDENCE_TRACES_RESPONSE') {
-        setExtensionConnected(true);
-        setLastSyncAt(new Date().toISOString());
-        if (Array.isArray(payload.traces)) {
-          setBridgeTraces(payload.traces);
-        }
+      const payloadTenant = normalizeTenant(
+        payload.tenantId || payload.tenant_id || payload.tenant || ''
+      );
+      if (normalizedTenant && payloadTenant && payloadTenant !== normalizedTenant) {
+        return;
+      }
+
+      setExtensionConnected(true);
+      setLastSyncAt(new Date().toISOString());
+
+      if (Array.isArray(payload.traces)) {
+        const scoped = normalizedTenant
+          ? payload.traces.filter((t) => {
+              const tTenant = normalizeTenant(
+                t?.tenantId || t?.tenant_id || t?.tenant || ''
+              );
+              return tTenant === normalizedTenant;
+            })
+          : payload.traces;
+        setBridgeTraces(scoped);
       }
     };
 
+    const handleWindowMessage = (event) => {
+      if (event.origin !== window.location.origin) return;
+      ingestPayload(event.data);
+    };
+
     const handleCustomBridgeEvent = (event) => {
-      const detail = event?.detail || {};
-      setExtensionConnected(true);
-      setLastSyncAt(new Date().toISOString());
-      if (Array.isArray(detail.traces)) {
-        setBridgeTraces(detail.traces);
-      }
+      ingestPayload(event?.detail || {});
     };
 
     window.addEventListener('message', handleWindowMessage);
@@ -53,7 +84,7 @@ export function useExtensionBridge(tenantId) {
       window.removeEventListener('message', handleWindowMessage);
       window.removeEventListener('saare:extension:bridge', handleCustomBridgeEvent);
     };
-  }, [requestExtensionSync]);
+  }, [normalizedTenant, requestExtensionSync]);
 
   return {
     extensionConnected,

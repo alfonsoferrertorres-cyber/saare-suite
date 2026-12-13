@@ -50,7 +50,7 @@ export function parseTelemetryTrace(rawTrace) {
       response = decodeURIComponent(response);
     }
   } catch {
-    // Conservar cadenas originales si falla la decodificaci├│n URI
+    // Conservar cadenas originales si falla la decodificación URI
   }
 
   const timestamp = rawTrace.timestamp || rawTrace.created_at || new Date().toISOString();

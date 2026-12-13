@@ -218,6 +218,7 @@ const normalizeEvidenceItem = (item) => {
 };
 
 export default function OfficialReportModal({
+  isOpen = false,
   onClose,
   reportData,
   evidence,
@@ -259,6 +260,7 @@ export default function OfficialReportModal({
   }, [propUserEmail, propTenantId, reportData, evidence]);
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && typeof onClose === 'function') {
         onClose();
@@ -266,7 +268,7 @@ export default function OfficialReportModal({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [isOpen, onClose]);
 
   const auditEvidences = useMemo(() => {
     if (Array.isArray(reportData?.evidences) && reportData.evidences.length > 0) {
@@ -300,6 +302,16 @@ export default function OfficialReportModal({
       ''
   ).trim();
 
+  if (!isOpen || isLoggedOut()) {
+    return null;
+  }
+
+  const handleClose = () => {
+    if (typeof onClose === 'function') {
+      onClose();
+    }
+  };
+
   const handleDownloadPdf = async () => {
     if (isGeneratingPdf) return;
     setIsGeneratingPdf(true);
@@ -328,8 +340,8 @@ export default function OfficialReportModal({
   };
 
   const handleBackdropClick = (e) => {
-    if (e.target === e.currentTarget && typeof onClose === 'function') {
-      onClose();
+    if (e.target === e.currentTarget) {
+      handleClose();
     }
   };
 
@@ -372,7 +384,7 @@ export default function OfficialReportModal({
         <main style={styles.bodyGrid}>
           <section>
             <h2 style={styles.sectionTitle}>
-              1. Resumen Ejecutivo y Alineación Normativa
+              Resumen Ejecutivo y Alineación Normativa
             </h2>
             <p style={{ margin: 0 }}>
               Resumen de evidencias y controles registrados para el tenant{' '}
@@ -383,7 +395,7 @@ export default function OfficialReportModal({
 
           <section>
             <h2 style={styles.sectionTitle}>
-              2. Auditoría de Veredictos e Intercepciones L7
+              Auditoría de Veredictos e Intercepciones L7
             </h2>
             {auditEvidences.length === 0 ? (
               <div style={styles.emptyBox}>
@@ -441,7 +453,7 @@ export default function OfficialReportModal({
 
           <section>
             <h2 style={styles.sectionTitle}>
-              3. Validación Criptográfica y Cadena de Custodia (ISO/IEC 27037)
+              Validación Criptográfica y Cadena de Custodia (ISO/IEC 27037)
             </h2>
             <div style={styles.cryptoBox}>
               <div>
@@ -462,7 +474,7 @@ export default function OfficialReportModal({
         <footer style={styles.footer}>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             style={styles.secondaryBtn}
           >
             Cerrar Vista Previa

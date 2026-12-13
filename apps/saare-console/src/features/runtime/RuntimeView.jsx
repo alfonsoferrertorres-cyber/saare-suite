@@ -542,6 +542,33 @@ export default function RuntimeView({
             >
               {testResult.sanitizedPrompt}
             </div>
+{(testResult.witness?.label || testResult.witnessLabel) && (
+  <div style={{ marginTop: '10px', fontFamily: 'monospace', fontSize: '0.78rem', color: testResult.witness?.state === 'DEGRADED' ? '#f87171' : testResult.witness?.state === 'ALERT_SANITIZED' ? '#fbbf24' : '#34d399' }}>
+    TESTIGO: {testResult.witness?.label || testResult.witnessLabel}
+  </div>
+)}
+{(testResult.conversationUpstreamHash || testResult.conversation_upstream_hash) && (
+  <div style={{ marginTop: '6px', fontFamily: 'monospace', fontSize: '0.74rem', color: '#94a3b8', wordBreak: 'break-all' }}>
+    UPSTREAM HASH: {testResult.conversationUpstreamHash || testResult.conversation_upstream_hash}
+  </div>
+)}
+{testResult.lightBill && (
+  <div style={{ marginTop: '8px', padding: '8px 10px', background: '#020617', borderRadius: '6px', fontFamily: 'monospace', fontSize: '0.74rem', color: '#cbd5e1' }}>
+    FACTURA LUZ · IN ~{testResult.lightBill.inputTokensEst}t · SAN ~{testResult.lightBill.sanitizedTokensEst}t · TESTIGO ~{testResult.lightBill.witnessTokensEst}t · USO {testResult.lightBill.verdictsUsedAfterEvent}/{testResult.lightBill.monthlyQuota} ({testResult.lightBill.utilizationPercent}%) · RESTAN {testResult.lightBill.remainingVerdicts}
+  </div>
+)}
+{(testResult.lifecycleGuarantees || testResult.governance?.lifecycleGuarantees) && (
+  <div style={{ marginTop: '8px', padding: '8px 10px', background: '#0f172a', border: '1px solid #1e293b', borderRadius: '6px', fontFamily: 'monospace', fontSize: '0.73rem', color: '#93c5fd' }}>
+    CICLO DATO · PERSISTENCIA {(testResult.lifecycleGuarantees || testResult.governance?.lifecycleGuarantees).storageMode} · MEMORIA/RAG {((testResult.lifecycleGuarantees || testResult.governance?.lifecycleGuarantees).externalMemoryInjected ? 'ACTIVA' : 'SIN_INYECCION_EXTERNA')} · EXFILTRACION {(testResult.lifecycleGuarantees || testResult.governance?.lifecycleGuarantees).egressExfiltrationRisk} · NO_ENTRENAMIENTO {((testResult.lifecycleGuarantees || testResult.governance?.lifecycleGuarantees).trainingDataExclusion ? 'SI' : 'NO')}
+  </div>
+)}
+{(Array.isArray(testResult.alertActions) ? testResult.alertActions : (testResult.decision === 'DENY' ? ['CANCEL', 'SANITIZE_AND_SEND', 'GO_TO_GOVERNANCE'] : [])).length > 0 && (
+  <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+    {(Array.isArray(testResult.alertActions) ? testResult.alertActions : ['CANCEL', 'SANITIZE_AND_SEND', 'GO_TO_GOVERNANCE']).map((act) => (
+      <span key={act} style={{ padding: '4px 8px', borderRadius: '4px', border: '1px solid #475569', fontFamily: 'monospace', fontSize: '0.72rem', color: '#e2e8f0' }}>{act}</span>
+    ))}
+  </div>
+)}
           </div>
         )}
       </div>

@@ -1,9 +1,14 @@
-﻿{
+{
   "manifest_version": 3,
   "name": "S.A.A.R.E. Nodo L7 Proxy",
   "version": "1.5.0",
   "description": "Motor perimetral L7 ex-ante agnÃ³stico y multitenant con sincronizaciÃ³n S.A.A.R.E.",
-  "permissions": ["storage", "activeTab", "scripting"],
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "alarms"
+  ],
   "storage": {
     "managed_schema": "schema.json"
   },

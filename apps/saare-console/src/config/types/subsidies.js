@@ -43,7 +43,7 @@ export function formatGrantTypeLabel(grantType) {
     [GRANT_TYPES.CDTI_NEOTEC]: 'CDTI Neotec',
     [GRANT_TYPES.INCIBE_CIBER]: 'INCIBE Ciberseguridad',
     [GRANT_TYPES.IMPULSO_IA]: 'Programa Impulso IA',
-    [GRANT_TYPES.GENERAL_SUBSIDY]: 'Subvenci├│n General / Ordenanza GRC'
+    [GRANT_TYPES.GENERAL_SUBSIDY]: 'Subvención General / Ordenanza GRC'
   };
   return labels[grantType] || grantType || 'No Especificado';
 }

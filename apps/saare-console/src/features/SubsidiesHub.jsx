@@ -52,13 +52,13 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
       } else {
         setVerificationResult({
           isValid: false,
-          reason: 'Servicio de verificaci├│n criptogr├ífica no disponible.'
+          reason: 'Servicio de verificación criptográfica no disponible.'
         });
       }
     } catch (err) {
       setVerificationResult({
         isValid: false,
-        reason: `Error en verificaci├│n: ${err?.message || 'Error desconocido'}`
+        reason: `Error en verificación: ${err?.message || 'Error desconocido'}`
       });
     } finally {
       setVerifying(false);
@@ -68,7 +68,7 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
   const handleExportPackage = useCallback(
     async (docType = 'ALL') => {
       if (!activeTenant) {
-        showNotification('Selecciona o autentica un tenant v├ílido antes de exportar.', 'info');
+        showNotification('Selecciona o autentica un tenant válido antes de exportar.', 'info');
         return;
       }
 
@@ -104,7 +104,7 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
         }
 
         showNotification(
-          `Expediente [${selectedGrant} - ${docType}] generado para ${activeTenant}. C├│digo: ${data.complianceCode || complianceCode}`,
+          `Expediente [${selectedGrant} - ${docType}] generado para ${activeTenant}. Código: ${data.complianceCode || complianceCode}`,
           'success'
         );
       } catch (err) {
@@ -119,10 +119,10 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
   return (
     <div style={{ background: '#0b0f19', border: '1px solid #1e293b', padding: '24px', borderRadius: '12px', color: '#fff', marginTop: '20px' }}>
       <h3 style={{ color: '#34d399', margin: '0 0 10px 0', fontSize: '1.1rem', fontWeight: '900' }}>
-        Subsidies Hub ÔÇö Justificaci├│n Forense &amp; Subvenciones P├║blicas ({activeTenant || 'Sin Tenant'})
+        Subsidies Hub — Justificación Forense &amp; Subvenciones Públicas ({activeTenant || 'Sin Tenant'})
       </h3>
       <p style={{ color: '#94a3b8', fontSize: '0.85rem', marginBottom: '20px' }}>
-        Gesti├│n y justificaci├│n de ayudas y documentaci├│n t├®cnica asociada al tenant activo.
+        Gestión y justificación de ayudas y documentación técnica asociada al tenant activo.
       </p>
 
       {notification && (
@@ -165,7 +165,7 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
               Verificador Forense
             </h4>
             <p style={{ color: '#64748b', fontSize: '0.75rem', marginBottom: '12px' }}>
-              Valida la integridad criptogr├ífica de la evidencia activa del tenant.
+              Valida la integridad criptográfica de la evidencia activa del tenant.
             </p>
           </div>
           <div>
@@ -208,7 +208,7 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
 
         <div style={{ background: '#020617', border: '1px solid #334155', padding: '16px', borderRadius: '8px' }}>
           <h4 style={{ margin: '0 0 8px 0', fontSize: '0.95rem', color: '#f8fafc', fontWeight: '800' }}>
-            Exportaci├│n de Documentaci├│n
+            Exportación de Documentación
           </h4>
           <p style={{ color: '#64748b', fontSize: '0.75rem', marginBottom: '12px' }}>
             Genera documentos individuales o el paquete completo del tenant.
@@ -221,7 +221,7 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
               disabled={loadingExport || !activeTenant}
               style={{ background: '#1e293b', border: '1px solid #334155', color: '#cbd5e1', padding: '8px', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 'bold', cursor: loadingExport || !activeTenant ? 'not-allowed' : 'pointer', opacity: loadingExport || !activeTenant ? 0.6 : 1 }}
             >
-              Memoria T├®cnica
+              Memoria Técnica
             </button>
             <button
               type="button"

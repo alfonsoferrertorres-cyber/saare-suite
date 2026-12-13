@@ -1,5 +1,5 @@
-// saare-console/src/Login.jsx — Acceso y aprovisionamiento de sesión multitenant
 import React, { useState, useEffect, useCallback } from 'react';
+import ForgotPasswordModal from './components/ForgotPasswordModal';
 import apiService, {
   api,
   sanitizeTenantCode,
@@ -25,7 +25,7 @@ const DEPLOY_PROFILES = [
   {
     id: 'SIDECAR_L7',
     label: 'Sidecar Nativo L7',
-    badge: 'saare_native_sidecar',
+    badge: 'saare-native-sidecar',
     endpointPath: '/api/v1/chat/completions',
     defaultBrowserProfile: 'Sidecar_Node_01',
     defaultClientProfile: 'Perfil_Runtime_L7',
@@ -167,6 +167,7 @@ export default function Login({
   const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [showForgotModal, setShowForgotModal] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
   const [deployType, setDeployType] = useState('EXTENSION_L7');
@@ -378,9 +379,10 @@ export default function Login({
           const res = await fetch(
             `${baseUrl}/api/v1/deploy/gpo-policy?tenant=${encodeURIComponent(cleanTenant)}`,
             {
-              headers: existingToken || cleanKey
-                ? { Authorization: `Bearer ${existingToken || cleanKey}` }
-                : {}
+              headers:
+                existingToken || cleanKey
+                  ? { Authorization: `Bearer ${existingToken || cleanKey}` }
+                  : {}
             }
           );
           if (res.ok) {
@@ -546,7 +548,7 @@ export default function Login({
       const verifiedTenant = isValidTenantCode(authResponse?.user?.tenantId)
         ? normalizeTenant(authResponse.user.tenantId)
         : cleanTenant;
-      const verifiedRole = authResponse?.user?.role || role;
+      const verifiedRole = String(authResponse?.user?.role || authResponse?.role || role || '').trim().toUpperCase();
       const verifiedPlan = authResponse?.user?.planId || selectedPlan;
       const resolvedKey = authResponse?.user?.apiKey || cleanKey;
 
@@ -699,6 +701,15 @@ export default function Login({
                 placeholder="••••••••••••"
                 className="w-full bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-3 py-2 text-xs font-mono text-[#0f172a] placeholder:text-[#64748b] focus:outline-none focus:border-[#0f766e]"
               />
+              <div className="mt-1.5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowForgotModal(true)}
+                  className="text-[11px] font-mono font-bold text-[#0284c7] hover:underline cursor-pointer"
+                >
+                  Recuperar contraseña
+                </button>
+              </div>
             </div>
           </div>
 
@@ -872,6 +883,10 @@ export default function Login({
             </button>
           </div>
         </form>
+
+        {showForgotModal && (
+          <ForgotPasswordModal onClose={() => setShowForgotModal(false)} />
+        )}
       </div>
     </div>
   );

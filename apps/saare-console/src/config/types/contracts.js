@@ -13,14 +13,14 @@ export const CONSOLE_ROUTES = Object.freeze({
     path: '/runtime',
     label: 'Seguridad operativa L7',
     shortLabel: 'Seguridad operativa L7',
-    description: 'Conectividad PEP, evaluador ex-ante, directivas y protecci├│n.'
+    description: 'Conectividad PEP, evaluador ex-ante, directivas y protección.'
   },
   EVIDENCE: {
     id: 'evidence',
     path: '/evidence',
     label: 'Evidencias y custodia',
     shortLabel: 'Evidencias',
-    description: 'B├│veda D1, firmas Ed25519, lotes Merkle, TSA y trazabilidad.'
+    description: 'Bóveda D1, firmas Ed25519, lotes Merkle, TSA y trazabilidad.'
   },
   GOVERNANCE: {
     id: 'governance',
@@ -32,7 +32,7 @@ export const CONSOLE_ROUTES = Object.freeze({
   ADMINISTRATION: {
     id: 'administration',
     path: '/administration',
-    label: 'Administraci├│n y despliegue',
+    label: 'Administración y despliegue',
     shortLabel: 'Admin',
     description: 'Multi-tenant, roles, credenciales, agentes y manifiestos.'
   }
@@ -312,7 +312,7 @@ export function normalizeTraceRecord(raw = {}, fallbackTenant = '') {
         : EXECUTION_STATUS.NOT_RUN;
 
   const ts = pickFirstString(raw.timestamp, raw.created_at, raw.createdAt);
-  const promptPreview = pickFirstString(raw.prompt, raw.instruction, raw.promptPreview, 'ÔÇö');
+  const promptPreview = pickFirstString(raw.prompt, raw.instruction, raw.promptPreview, '—');
 
   return {
     id: evidenceId || deterministicFallbackId(`${fallbackTenant}|${ts}|${hash}|${promptPreview}`),
@@ -354,7 +354,7 @@ export function normalizeComplianceFinding(raw = {}, index = 0) {
     framework: pickFirstString(raw.framework, raw.standard, raw.norma, 'ISO/IEC 42001'),
     severity: normalizeSeverityCode(raw.severity || raw.risk),
     status: pickFirstString(raw.status, 'OPEN').toUpperCase(),
-    owner: pickFirstString(raw.owner, raw.assignee, raw.actor, 'ÔÇö'),
+    owner: pickFirstString(raw.owner, raw.assignee, raw.actor, '—'),
     updatedAt: pickFirstString(raw.updatedAt, raw.updated_at, raw.timestamp, ''),
     detail: pickFirstString(raw.detail, raw.description, raw.reason, '')
   };
@@ -521,6 +521,6 @@ export function normalizeSignatureVerifyResponse(raw = {}, targetHash = '') {
     verifiedAt: confirmed ? pickFirstString(raw.verified_at, new Date().toISOString()) : '',
     error: confirmed
       ? ''
-      : pickFirstString(raw.error, raw.message, 'Verificaci├│n no confirmada por el servidor.')
+      : pickFirstString(raw.error, raw.message, 'Verificación no confirmada por el servidor.')
   };
 }

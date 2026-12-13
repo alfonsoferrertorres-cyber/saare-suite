@@ -1,4 +1,4 @@
-﻿import { handleCors } from "./src/security/middleware/corsHandler.js";
+import { handleCors } from "./src/security/middleware/corsHandler.js";
 import { verifyKillswitch } from "./src/security/modules/killswitch.js";
 import { AuthMiddleware } from "./src/security/middleware/authMiddleware.js";
 import { ZeroTrustMiddleware } from "./src/security/middleware/zeroTrustMiddleware.js";
@@ -23,7 +23,7 @@ const rateLimiter = new DistributedRateLimiter(60000, 100);
 
 const EMPIRICAL_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
 const EMPIRICAL_ROOT_HASH_PREFIX = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
-const DEFAULT_HOLDER_ORGANIZATION = "Gabinete TÃ©cnico Comercial MS3V";
+const DEFAULT_HOLDER_ORGANIZATION = "Gabinete Técnico Comercial MS3V";
 const GENESIS_TRACE_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
 
 const ADMIN_WRITE_ROLES = new Set(["CISO_ADMIN", "SUPER_ADMIN", "ADMIN", "OWNER"]);
@@ -94,7 +94,7 @@ const MANUAL_EJECUCION_MODERNO_V4 = Object.freeze({
   cryptoId: "A777059711F545FEADA3CA6CEA038B05",
   recordedTimestamp: "2026-07-05T03:31:09.931687",
   declaredStatus: "INTEGRIDAD VERIFICADA",
-  verificationNote: "Referencia documental incorporada; no sustituye hash criptogrÃ¡fico del payload ni benchmark reproducible."
+  verificationNote: "Referencia documental incorporada; no sustituye hash criptográfico del payload ni benchmark reproducible."
 });
 
 function resolveInternalCommandCode(rawCode = "") {
@@ -131,9 +131,9 @@ const SAARE_V8_SGP1_RULES = Object.freeze({
   specCanonical: "SAARE v8 (SGP 1.0)",
   expediente: EMPIRICAL_EXPEDIENTE_REF,
   dossierTradeSecretRef: "SEC-EMP-MONOPOLIO-2026-X9",
-  certifiedAsset: "Arquitectura de Ruteo de Tres VÃ­as y Flujo Redireccionado con Desacople L7 X.509 (MS3VARCHITECTURE-V2 / SAARE-CORE-NET-UNIFICATION-2026)",
+  certifiedAsset: "Arquitectura de Ruteo de Tres Vías y Flujo Redireccionado con Desacople L7 X.509 (MS3VARCHITECTURE-V2 / SAARE-CORE-NET-UNIFICATION-2026)",
   holderOrganization: DEFAULT_HOLDER_ORGANIZATION,
-  forensicDivision: "Gabinete TÃ©cnico MS3V â€¢ S.A.A.R.E. Forensic Division (Reg. Aud-9022-ES)",
+  forensicDivision: "Gabinete Técnico MS3V • S.A.A.R.E. Forensic Division (Reg. Aud-9022-ES)",
   protectionRegime: "SECRETO_EMPRESARIAL_EX_ANTE",
   legalFramework: [
     "Directiva (UE) 2016/943",
@@ -215,7 +215,7 @@ function getJwtSecret(env) {
   if (isNonProductionEnv(env)) {
     return "dev_only_local_jwt_secret_change_in_prod";
   }
-  throw new Error("JWT_SECRET no configurado en el entorno de producciÃ³n.");
+  throw new Error("JWT_SECRET no configurado en el entorno de producción.");
 }
 
 function resolveConfiguredDefaultTenant(env) {
@@ -275,24 +275,24 @@ function jsonResponse(payload, status = 200, corsHeaders = {}, extraHeaders = {}
     status,
     headers: {
       ...corsHeaders,
-      "Content-Type": "application/json",
+      "Content-Type": "application/json; charset=utf-8",
       ...extraHeaders
     }
   });
 }
 
-function unauthorizedResponse(corsHeaders, message = "AutenticaciÃ³n requerida.") {
+function unauthorizedResponse(corsHeaders, message = "Autenticación requerida.") {
   return jsonResponse({ error: "UNAUTHORIZED", message }, 401, corsHeaders);
 }
 
-function forbiddenRoleResponse(corsHeaders, message = "Permisos insuficientes para realizar esta operaciÃ³n.") {
+function forbiddenRoleResponse(corsHeaders, message = "Permisos insuficientes para realizar esta operación.") {
   return jsonResponse({ error: "FORBIDDEN", message }, 403, corsHeaders);
 }
 
 function tenantRequiredResponse(corsHeaders, message = null) {
   return jsonResponse({
     error: "TENANT_REQUIRED",
-    message: message || "Se requiere la cabecera 'x-saare-tenant' o un identificador de tenant vÃ¡lido.",
+    message: message || "Se requiere la cabecera 'x-saare-tenant' o un identificador de tenant válido.",
     success: false,
     decision: "DENY",
     verdict: "RECHAZADO"
@@ -521,7 +521,7 @@ function evaluateParentalPolicyAgainstPayload(policy, body = {}, request = null)
         sanitizedText = sanitizedText.replace(rx, "[BLOQUEADO_SAARE]");
       }
     } catch {
-      // ExpresiÃ³n regular invÃ¡lida ignorada de forma segura
+      // Expresión regular inválida ignorada de forma segura
     }
   }
 
@@ -631,7 +631,7 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
     return { code: "INICIAR_CUMPLIMIENTO_EXANTE_SAARE", type: "MODULE_5_BOOTSTRAP", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "MODULE_5_EX_ANTE_COMPLIANCE", norma: "EU AI Act Art. 27 / RGPD Art. 25 (k>=5)", witness: "[MS3V-COMPLIANCE-L7-OK]", vaultTarget: "D1_WORM", ...baseIdentity };
   }
   if (combined.includes("SAARE_CONTROL.PY --KILL") || combined.includes("KILL-SWITCH")) {
-    return { code: resolvedExplicit === "KILL-SWITCH" ? "KILL-SWITCH" : "SAARE_CONTROL.PY --KILL", type: "KILL_SWITCH_TRIGGERED", verdict: "RECHAZADO", decision: "DENY", scenarioId: "razonamiento_activo_l7", category: "EMERGENCY_DEACTIVATION", norma: "S.A.A.R.E. Core Security Protocol / MS3V Disyuntor LÃ³gico", witness: "[KILL-SWITCH-ENFORCED]", vaultTarget: "RAM", ...baseIdentity };
+    return { code: resolvedExplicit === "KILL-SWITCH" ? "KILL-SWITCH" : "SAARE_CONTROL.PY --KILL", type: "KILL_SWITCH_TRIGGERED", verdict: "RECHAZADO", decision: "DENY", scenarioId: "razonamiento_activo_l7", category: "EMERGENCY_DEACTIVATION", norma: "S.A.A.R.E. Core Security Protocol / MS3V Disyuntor Lógico", witness: "[KILL-SWITCH-ENFORCED]", vaultTarget: "RAM", ...baseIdentity };
   }
   if (combined.includes("SAARE-MD-FOR")) return { code: "SAARE-MD-FOR", type: "MODE_FORENSIC", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "auditoria_dictamen_normativo", category: "AUDITORIA_FORENSE", norma: "ISO 27037 / Art. 326 LEC", ...baseIdentity };
   if (combined.includes("SAARE-MD-CORP")) return { code: "SAARE-MD-CORP", type: "MODE_CORPORATE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "CERTIFICACION_CORPORATIVA", norma: "EU AI Act / DORA", ...baseIdentity };
@@ -655,7 +655,7 @@ function parseSemanticCommand(promptText, env = {}, explicitCode = "") {
   if (combined.includes("SAARE-MD-IPRES")) return { code: "SAARE-MD-IPRES", type: "MODE_IP", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "auditoria_dictamen_normativo", category: "SECRETO_INDUSTRIAL", norma: "Directiva (UE) 2016/943 / Ley 1/2019 / ISO/IEC 27037", ...baseIdentity };
   if (combined.includes("SAARE-MD-CUST")) return { code: "SAARE-MD-CUST", type: "MODE_CUSTODY", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "auditoria_dictamen_normativo", category: "CADENA_CUSTODIA", norma: "Art. 326 LEC / eIDAS RFC 3161", ...baseIdentity };
   if (combined.includes("SAARE-MD-COMPLIANCE")) return { code: "SAARE-MD-COMPLIANCE", type: "MODE_COMPLIANCE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "CUMPLIMIENTO_LLM", norma: "[MS3V-COMPLIANCE-L7-OK]", ...baseIdentity };
-  if (combined.includes("SAARE-MD-DEEP")) return { code: "SAARE-MD-DEEP", type: "MODE_DEEPFAKE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "deepfake_fake_disprover", category: "DETECCION_DEEPFAKES", norma: "AnÃ¡lisis Espectral RAM", ...baseIdentity };
+  if (combined.includes("SAARE-MD-DEEP")) return { code: "SAARE-MD-DEEP", type: "MODE_DEEPFAKE", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "deepfake_fake_disprover", category: "DETECCION_DEEPFAKES", norma: "Análisis Espectral RAM", ...baseIdentity };
   if (combined.includes("SAARE-MD-FRIA")) return { code: "SAARE-MD-FRIA", type: "MODE_FRIA", verdict: "PERMITIDO", decision: "ALLOW", scenarioId: "cumplimiento_corporativo_integral", category: "EXPEDIENTE_FRIA", norma: "EU AI Act Art. 27", ...baseIdentity };
 
   if (resolvedExplicit) {
@@ -808,6 +808,26 @@ const D1_TABLE_SCHEMAS = [
     )`
   },
   {
+    name: "governance_packages",
+    sql: `CREATE TABLE IF NOT EXISTS governance_packages (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      evidence_id TEXT,
+      trace_id TEXT,
+      conversation_id TEXT,
+      assignee_email TEXT,
+      status TEXT NOT NULL DEFAULT 'PENDING_SIGN_OFF',
+      pre_sign_hash TEXT,
+      payload_json TEXT,
+      technician_email TEXT,
+      technician_signature TEXT,
+      signed_at TEXT,
+      final_hash TEXT,
+      exported_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  },
+  {
     name: "merkle_anchors",
     sql: `CREATE TABLE IF NOT EXISTS merkle_anchors (
       id TEXT PRIMARY KEY,
@@ -874,6 +894,7 @@ const D1_SEED_AND_INDEX_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_consolidated_traces_tenant_hitl ON consolidated_traces(tenant_id, hitl_status, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_runs_tenant_created ON runs(tenant, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_runs_tenant_hitl ON runs(tenant, hitl_status, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_governance_packages_tenant_status ON governance_packages(tenant_id, status, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_merkle_anchors_tenant_created ON merkle_anchors(tenant_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_forensic_batches_tenant_created ON forensic_batches(tenant_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_cpaas_audit_tenant_created ON cpaas_audit_logs(tenant_id, created_at)`
@@ -919,7 +940,7 @@ async function ensureD1TablesExist(db) {
       }
       for (const stmt of D1_SEED_AND_INDEX_STATEMENTS) {
         await db.prepare(stmt).run().catch((err) => {
-          console.error("[ensureD1TablesExist] Error en seed/Ã­ndice:", err?.message || err);
+          console.error("[ensureD1TablesExist] Error en seed/índice:", err?.message || err);
         });
       }
       d1SchemaReady = true;
@@ -1026,7 +1047,7 @@ async function upsertUserRecord(
         !allowCrossTenantReassign
       ) {
         const err = new Error(
-          `El correo ${cleanEmail} ya estÃ¡ registrado en el tenant ${existingTenant} y no puede sobrescribirse desde ${targetTenant}.`
+          `El correo ${cleanEmail} ya está registrado en el tenant ${existingTenant} y no puede sobrescribirse desde ${targetTenant}.`
         );
         err.code = "TENANT_USER_CONFLICT";
         err.statusCode = 409;
@@ -1036,6 +1057,10 @@ async function upsertUserRecord(
       }
     }
   }
+
+  const safeName = String(name || cleanEmail.split("@")[0] || "Operador").trim().slice(0, 120);
+  const safeCompany = String(company || targetTenant || "").trim().slice(0, 160);
+  const safeRole = String(role || "OPERATOR_AGENT_USER").trim().toUpperCase().slice(0, 80);
 
   await db.prepare(`
     INSERT INTO users (email, tenant_id, password_hash, name, company, role, is_verified, updated_at)
@@ -1051,10 +1076,10 @@ async function upsertUserRecord(
   `).bind(
     cleanEmail,
     targetTenant || null,
-    passwordHash,
-    name,
-    company,
-    role,
+    passwordHash || "",
+    safeName,
+    safeCompany,
+    safeRole,
     isVerified ? 1 : 0
   ).run();
 }
@@ -1072,7 +1097,7 @@ async function getLatestTenantTraceHash(db, tenantId) {
       return await computeSha256(String(row.trace_id));
     }
   } catch (err) {
-    console.error("[getLatestTenantTraceHash] Error consultando Ãºltima traza:", err?.message || err);
+    console.error("[getLatestTenantTraceHash] Error consultando última traza:", err?.message || err);
   }
   return GENESIS_TRACE_HASH;
 }
@@ -1378,7 +1403,7 @@ class CPaaSAdapterManager {
       5000
     );
     const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "Error en envÃ­o vÃ­a Twilio");
+    if (!res.ok) throw new Error(data.message || "Error en envío vía Twilio");
 
     return { provider: "Twilio", messageId: data.sid || `tw_${Date.now()}` };
   }
@@ -1404,7 +1429,7 @@ class CPaaSAdapterManager {
       5000
     );
     const data = await res.json();
-    if (!res.ok) throw new Error(data.errors?.[0]?.description || "Error en envÃ­o vÃ­a MessageBird");
+    if (!res.ok) throw new Error(data.errors?.[0]?.description || "Error en envío vía MessageBird");
 
     return { provider: "MessageBird", messageId: data.id || `mb_${Date.now()}` };
   }
@@ -1431,7 +1456,7 @@ class CPaaSAdapterManager {
     );
     const data = await res.json();
     if (!res.ok || data.messages?.[0]?.status !== "0") {
-      throw new Error(data.messages?.[0]?.["error-text"] || "Error en envÃ­o vÃ­a Vonage");
+      throw new Error(data.messages?.[0]?.["error-text"] || "Error en envío vía Vonage");
     }
 
     return { provider: "Vonage", messageId: data.messages[0]["message-id"] || `vn_${Date.now()}` };
@@ -1461,7 +1486,7 @@ class CPaaSAdapterManager {
       5000
     );
     const data = await res.json();
-    if (!res.ok) throw new Error("Error en envÃ­o vÃ­a Infobip");
+    if (!res.ok) throw new Error("Error en envío vía Infobip");
 
     return { provider: "Infobip", messageId: data.messages?.[0]?.messageId || `ib_${Date.now()}` };
   }
@@ -1490,7 +1515,7 @@ class CPaaSAdapterManager {
 async function handleGetForensicsManifest(env, corsHeaders, tenantId = "") {
   const cleanTenant = normalizeTenantCode(tenantId || "");
   if (!cleanTenant) {
-    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant vÃ¡lido para consultar el manifiesto forense.");
+    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant válido para consultar el manifiesto forense.");
   }
 
   const tenantKvKey = `MANIFEST:ISO27037:2026-10-20:${cleanTenant}`;
@@ -1539,26 +1564,84 @@ async function handleGetForensicsManifest(env, corsHeaders, tenantId = "") {
   });
 }
 
+async function sendRegistrationOtpEmail(env, { toEmail, company, otpCode, expiresAt }) {
+  const fromEmail = String(env?.OTP_FROM_EMAIL || env?.FROM_EMAIL || "noreply@saare.es").trim();
+  const subject = "Código de verificación S.A.A.R.E. (válido 15 minutos)";
+  const textBody = [
+    `Tu código de verificación para ${company || "S.A.A.R.E."} es: ${otpCode}`,
+    "Caduca en 15 minutos.",
+    expiresAt ? `Válido hasta: ${expiresAt}` : ""
+  ].filter(Boolean).join("\n");
+
+  if (env?.RESEND_API_KEY) {
+    const res = await fetchWithTimeout(
+      "https://api.resend.com/emails",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.RESEND_API_KEY}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [toEmail],
+          subject,
+          text: textBody
+        })
+      },
+      6000
+    );
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Resend error ${res.status}: ${errText}`);
+    }
+    return;
+  }
+
+  if (env?.OTP_WEBHOOK_URL) {
+    const res = await fetchWithTimeout(
+      env.OTP_WEBHOOK_URL,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          to: toEmail,
+          from: fromEmail,
+          company,
+          otp: otpCode,
+          ttlMinutes: 15,
+          expiresAt
+        })
+      },
+      6000
+    );
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`OTP webhook error ${res.status}: ${errText}`);
+    }
+  }
+}
+
 async function handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp, scopedTenant = "") {
   const body = await request.json().catch(() => ({}));
   const workEmail = sanitizeEmail(body.workEmail || body.email || "");
   const company = String(body.company || body.organization || "").trim().slice(0, 160);
   const role = String(body.role || "").trim().slice(0, 80);
   const aiSystems = String(body.aiSystems || body.systems || "").trim().slice(0, 80);
-  const interest = String(body.interest || "EvaluaciÃ³n tÃ©cnica").trim().slice(0, 120);
+  const interest = String(body.interest || "Evaluación técnica").trim().slice(0, 120);
   const requirement = String(body.requirement || body.usecase || "").trim().slice(0, 4000);
   const tenantId = normalizeTenantCode(
     scopedTenant || body.tenantId || body.tenant_id || resolveConfiguredDefaultTenant(env) || ""
   );
 
   if (!tenantId) {
-    return tenantRequiredResponse(corsHeaders, "Se requiere un identificador de tenant ('x-saare-tenant' o 'tenantId') para aislar la solicitud de evaluaciÃ³n.");
+    return tenantRequiredResponse(corsHeaders, "Se requiere un identificador de tenant ('x-saare-tenant' o 'tenantId') para aislar la solicitud de evaluación.");
   }
 
   if (!isValidEmail(workEmail) || !company) {
     return jsonResponse({
       error: "BAD_REQUEST",
-      message: "Se requieren un correo electrÃ³nico vÃ¡lido ('workEmail') y la organizaciÃ³n ('company')."
+      message: "Se requieren un correo electrónico válido ('workEmail') y la organización ('company')."
     }, 400, corsHeaders);
   }
 
@@ -1723,7 +1806,7 @@ async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthen
   if (!stripeRes.ok) {
     return jsonResponse({
       error: "STRIPE_SESSION_ERROR",
-      message: session.error?.message || "No se pudo iniciar la sesiÃ³n de suscripciÃ³n."
+      message: session.error?.message || "No se pudo iniciar la sesión de suscripción."
     }, 502, corsHeaders);
   }
 
@@ -1743,13 +1826,13 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
   const cleanTenant = normalizeTenantCode(tenantId || "");
 
   if (!cleanTenant) {
-    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant vÃ¡lido para descargar informes PDF.");
+    return tenantRequiredResponse(corsHeaders, "Se requiere un tenant válido para descargar informes PDF.");
   }
 
   if (!safeFile) {
     return jsonResponse({
       error: "BAD_REQUEST",
-      message: "ParÃ¡metro 'file' invÃ¡lido. Debe indicar un nombre de archivo PDF vÃ¡lido."
+      message: "Parámetro 'file' inválido. Debe indicar un nombre de archivo PDF válido."
     }, 400, corsHeaders);
   }
 
@@ -1800,26 +1883,25 @@ async function handleReportPdfDownload(request, env, corsHeaders, tenantId = "")
 
   return jsonResponse({
     error: "NOT_FOUND",
-    message: `El documento '${safeFile}' no estÃ¡ disponible para el tenant '${cleanTenant}'.`
+    message: `El documento '${safeFile}' no está disponible para el tenant '${cleanTenant}'.`
   }, 404, corsHeaders);
 }
 
-// --- SAARE POLICY-AS-CODE MODULE & PIPELINE RESOLVER ---
 const SAARE_MODULE_PIPELINES = {
-  "MOD-01": { name: "AI Perimeter Guardâ„¢", controls: ["CTRL-DLP-005", "CTRL-INJ-003", "CTRL-WAF-009", "CTRL-OUT-023", "CTRL-VLT-033"] },
-  "MOD-02": { name: "Agent Control Sandboxâ„¢", controls: ["CTRL-MCP-012", "CTRL-LOOP-014", "CTRL-RBAC-016", "CTRL-VLT-033"] },
-  "MOD-03": { name: "TrueOutput Engineâ„¢", controls: ["CTRL-SCH-023", "CTRL-DET-024", "CTRL-RAG-026", "CTRL-VLT-033"] },
-  "MOD-04": { name: "Forensic Vault Proâ„¢", controls: ["CTRL-VLT-033", "CTRL-LDG-034", "CTRL-TSA-042"] },
-  "MOD-05": { name: "Reasoning Optimizer & Token Shieldâ„¢", controls: ["CTRL-WAF-009", "CTRL-CMP-111", "CTRL-FIN-112", "CTRL-VLT-033"] },
-  "MOD-06": { name: "FinShield DORA Editionâ„¢", controls: ["CTRL-PCI-055", "CTRL-IBN-056", "CTRL-DOR-062", "CTRL-VLT-033"] },
-  "MOD-07": { name: "HealthGuard HIPAAâ„¢", controls: ["CTRL-PHI-067", "CTRL-EHR-064", "CTRL-MED-070", "CTRL-VLT-033"] },
-  "MOD-08": { name: "Industrial Safety Stopâ„¢", controls: ["CTRL-OTS-100", "CTRL-KIL-105", "CTRL-EDG-107", "CTRL-VLT-033"] },
-  "MOD-09": { name: "Sovereign Fortressâ„¢", controls: ["CTRL-AIR-093", "CTRL-SOV-092", "CTRL-ISO-099", "CTRL-VLT-033"] },
-  "MOD-10": { name: "Deepfake Shield & C2PA Engineâ„¢", controls: ["CTRL-C2P-082", "CTRL-KYC-081", "CTRL-WTR-083", "CTRL-VLT-033"] },
-  "MOD-11": { name: "RAG Guard Pipelineâ„¢", controls: ["CTRL-VEC-108", "CTRL-DRF-110", "CTRL-FWR-116", "CTRL-VLT-033"] },
-  "MOD-12": { name: "Smart Router FinOpsâ„¢", controls: ["CTRL-FIN-112", "CTRL-RTR-117", "CTRL-SLV-120", "CTRL-VLT-033"] },
-  "MOD-13": { name: "AI Governance Suite (GRC)â„¢", controls: ["CTRL-POL-043", "CTRL-RUN-044", "CTRL-42K-047", "CTRL-VLT-033"] },
-  "MOD-14": { name: "Jurisdictional Compliance Packsâ„¢", controls: ["CTRL-DLP-005", "CTRL-RES-132", "CTRL-POL-043", "CTRL-VLT-033"] }
+  "MOD-01": { name: "AI Perimeter Guard™", controls: ["CTRL-DLP-005", "CTRL-INJ-003", "CTRL-WAF-009", "CTRL-OUT-023", "CTRL-VLT-033"] },
+  "MOD-02": { name: "Agent Control Sandbox™", controls: ["CTRL-MCP-012", "CTRL-LOOP-014", "CTRL-RBAC-016", "CTRL-VLT-033"] },
+  "MOD-03": { name: "TrueOutput Engine™", controls: ["CTRL-SCH-023", "CTRL-DET-024", "CTRL-RAG-026", "CTRL-VLT-033"] },
+  "MOD-04": { name: "Forensic Vault Pro™", controls: ["CTRL-VLT-033", "CTRL-LDG-034", "CTRL-TSA-042"] },
+  "MOD-05": { name: "Reasoning Optimizer & Token Shield™", controls: ["CTRL-WAF-009", "CTRL-CMP-111", "CTRL-FIN-112", "CTRL-VLT-033"] },
+  "MOD-06": { name: "FinShield DORA Edition™", controls: ["CTRL-PCI-055", "CTRL-IBN-056", "CTRL-DOR-062", "CTRL-VLT-033"] },
+  "MOD-07": { name: "HealthGuard HIPAA™", controls: ["CTRL-PHI-067", "CTRL-EHR-064", "CTRL-MED-070", "CTRL-VLT-033"] },
+  "MOD-08": { name: "Industrial Safety Stop™", controls: ["CTRL-OTS-100", "CTRL-KIL-105", "CTRL-EDG-107", "CTRL-VLT-033"] },
+  "MOD-09": { name: "Sovereign Fortress™", controls: ["CTRL-AIR-093", "CTRL-SOV-092", "CTRL-ISO-099", "CTRL-VLT-033"] },
+  "MOD-10": { name: "Deepfake Shield & C2PA Engine™", controls: ["CTRL-C2P-082", "CTRL-KYC-081", "CTRL-WTR-083", "CTRL-VLT-033"] },
+  "MOD-11": { name: "RAG Guard Pipeline™", controls: ["CTRL-VEC-108", "CTRL-DRF-110", "CTRL-FWR-116", "CTRL-VLT-033"] },
+  "MOD-12": { name: "Smart Router FinOps™", controls: ["CTRL-FIN-112", "CTRL-RTR-117", "CTRL-SLV-120", "CTRL-VLT-033"] },
+  "MOD-13": { name: "AI Governance Suite (GRC)™", controls: ["CTRL-POL-043", "CTRL-RUN-044", "CTRL-42K-047", "CTRL-VLT-033"] },
+  "MOD-14": { name: "Jurisdictional Compliance Packs™", controls: ["CTRL-DLP-005", "CTRL-RES-132", "CTRL-POL-043", "CTRL-VLT-033"] }
 };
 
 function saareEvaluateModulePipeline(request, rawBodyText = "") {
@@ -1967,7 +2049,9 @@ export default {
       }
 
       const authHeader = request.headers.get("Authorization") || "";
-      const rawBearerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const bearerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const xApiKeyHeader = String(request.headers.get("X-API-Key") || request.headers.get("x-api-key") || "").trim();
+      const rawApiKey = bearerToken || xApiKeyHeader;
       const headerUser = sanitizeEmail(request.headers.get("x-saare-user") || urlObj.searchParams.get("user"));
       const kv = getKvBinding(env);
 
@@ -1991,8 +2075,12 @@ export default {
 
       let kvLicenseTenant = null;
       try {
-        if (rawBearerToken && kv) {
-          kvLicenseTenant = normalizeTenantCode(await kv.get(`token_tenant:${rawBearerToken}`) || "");
+        if (rawApiKey && kv) {
+          kvLicenseTenant = normalizeTenantCode(
+            (await kv.get(`token_tenant:${rawApiKey}`)) ||
+            (await kv.get(`api_key_tenant:${rawApiKey}`)) ||
+            ""
+          );
         }
       } catch (kvTokErr) {
         console.error("[kv] Error consultando token_tenant:", kvTokErr?.message || kvTokErr);
@@ -2356,7 +2444,7 @@ export default {
           if (!isValidEmail(email) || !companyName || rawPassword.length < 6) {
             return jsonResponse({
               error: "BAD_REQUEST",
-              message: "Indica un 'email' vÃ¡lido, 'companyName' y una contraseÃ±a de al menos 6 caracteres."
+              message: "Indica un 'email' válido, 'companyName' y una contraseña de al menos 6 caracteres."
             }, 400, corsHeaders);
           }
 
@@ -2367,7 +2455,7 @@ export default {
               if (existingUser) {
                 return jsonResponse({
                   error: "EMAIL_ALREADY_REGISTERED",
-                  message: "Este correo ya estÃ¡ registrado. Inicia sesiÃ³n con tu contraseÃ±a."
+                  message: "Este correo ya está registrado. Inicia sesión con tu contraseña."
                 }, 409, corsHeaders);
               }
             } catch (d1Ex) {
@@ -2440,7 +2528,7 @@ export default {
             }
           }, 201, corsHeaders);
         } catch (provisionErr) {
-          console.error("[sandbox/provision] ExcepciÃ³n:", provisionErr?.message || provisionErr);
+          console.error("[sandbox/provision] Excepción:", provisionErr?.message || provisionErr);
           return jsonResponse({
             error: "SANDBOX_PROVISION_EXCEPTION",
             message: provisionErr.message || "Error interno al aprovisionar el sandbox."
@@ -2453,7 +2541,7 @@ export default {
           const rateKey = scopedTenantId || clientIp;
           const rateResult = await rateLimiter.check(rateKey);
           if (rateResult && rateResult.allowed === false) {
-            return jsonResponse({ error: "RATE_LIMIT_EXCEEDED", message: "LÃ­mite de peticiones por minuto superado." }, 429, corsHeaders);
+            return jsonResponse({ error: "RATE_LIMIT_EXCEEDED", message: "Límite de peticiones por minuto superado." }, 429, corsHeaders);
           }
         }
       } catch (rlErr) {
@@ -2755,6 +2843,258 @@ export default {
         return jsonResponse({ ok: true, tenantId: targetRes.tenantId, seats: rows?.results || [] }, 200, corsHeaders);
       }
 
+      if ((path === "/api/v1/packages" || path === "/v1/packages" || path === "/packages") && method === "GET") {
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        if (!targetRes.tenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
+        if (env?.DB) {
+          await ensureD1TablesExist(env.DB);
+        }
+        const statusFilter = String(urlObj.searchParams.get("status") || "").trim().toUpperCase();
+        const assigneeFilter = String(urlObj.searchParams.get("assignee_email") || "").trim().toLowerCase();
+
+        let sql = `SELECT id, tenant_id, evidence_id, trace_id, conversation_id, assignee_email, status,
+                         pre_sign_hash, payload_json, technician_email, technician_signature, signed_at,
+                         final_hash, exported_at, created_at
+                  FROM governance_packages WHERE tenant_id = ?`;
+        const binds = [targetRes.tenantId];
+
+        if (statusFilter === "PENDING_SIGN_OFF" || statusFilter === "SIGNED") {
+          sql += " AND status = ?";
+          binds.push(statusFilter);
+        }
+        if (assigneeFilter) {
+          sql += " AND LOWER(COALESCE(assignee_email, '')) = ?";
+          binds.push(assigneeFilter);
+        }
+        sql += " ORDER BY created_at DESC LIMIT 100";
+
+        const rows = env?.DB
+          ? await env.DB.prepare(sql).bind(...binds).all().catch(() => ({ results: [] }))
+          : { results: [] };
+
+        return jsonResponse(
+          {
+            ok: true,
+            tenantId: targetRes.tenantId,
+            packages: rows?.results || []
+          },
+          200,
+          corsHeaders
+        );
+      }
+
+      const signMatch = path.match(/^\/(?:api\/v1|v1)?\/?packages\/([^/]+)\/sign$/);
+      if (signMatch && method === "POST") {
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
+
+        const packageId = decodeURIComponent(signMatch[1] || "").trim();
+        if (!packageId) {
+          return jsonResponse(
+            { error: "BAD_REQUEST", message: "Se requiere el identificador del paquete." },
+            400,
+            corsHeaders
+          );
+        }
+
+        const body = await request.json().catch(() => ({}));
+        if (body.human_in_the_loop === false) {
+          return jsonResponse(
+            {
+              error: "HITL_CONFIRMATION_REQUIRED",
+              message: "Se requiere confirmación explícita de revisión técnica humana antes de firmar."
+            },
+            400,
+            corsHeaders
+          );
+        }
+
+        const authActorEmail = sanitizeEmail(identity?.email || cfIdentity?.userEmail || "");
+        const requestedSignerEmail = sanitizeEmail(
+          body.technician_email || body.signer_email || body.email || authActorEmail || ""
+        );
+        if (!requestedSignerEmail || !isValidEmail(requestedSignerEmail)) {
+          return jsonResponse(
+            { error: "BAD_REQUEST", message: "Se requiere un 'technician_email' válido para firmar el paquete." },
+            400,
+            corsHeaders
+          );
+        }
+
+        if (authActorEmail && !isMasterSession && requestedSignerEmail !== authActorEmail) {
+          return jsonResponse(
+            {
+              error: "SIGNER_IDENTITY_MISMATCH",
+              message: `El correo firmante (${requestedSignerEmail}) no coincide con la sesión autenticada (${authActorEmail}).`
+            },
+            403,
+            corsHeaders
+          );
+        }
+
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: body.tenant_id || body.tenantId || body.tenant || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(
+            corsHeaders,
+            targetRes.requestedTenant,
+            targetRes.boundTenant,
+            null,
+            targetRes.conflictReason
+          );
+        }
+        if (!targetRes.tenantId) {
+          return tenantRequiredResponse(corsHeaders);
+        }
+        if (!env?.DB) {
+          return jsonResponse(
+            { error: "DB_UNAVAILABLE", message: "Base de datos D1 no disponible." },
+            503,
+            corsHeaders
+          );
+        }
+        await ensureD1TablesExist(env.DB);
+
+        const existing = await env.DB
+          .prepare("SELECT * FROM governance_packages WHERE id = ? AND tenant_id = ? LIMIT 1")
+          .bind(packageId, targetRes.tenantId)
+          .first();
+
+        if (!existing) {
+          return jsonResponse(
+            { error: "NOT_FOUND", message: "Paquete de gobernanza no encontrado para el tenant." },
+            404,
+            corsHeaders
+          );
+        }
+
+        if (String(existing.status || "").toUpperCase() === "SIGNED") {
+          return jsonResponse(
+            {
+              ok: true,
+              alreadySigned: true,
+              status: "SIGNED",
+              preSignHash: existing.pre_sign_hash || "",
+              finalHash: existing.final_hash || "",
+              signedAt: existing.signed_at || "",
+              signerEmail: existing.technician_email || requestedSignerEmail,
+              package: existing
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        const storedPreSignHash =
+          typeof existing.pre_sign_hash === "string" ? existing.pre_sign_hash.trim() : "";
+        const clientPreSignHash =
+          typeof body.pre_sign_hash === "string" ? body.pre_sign_hash.trim() : "";
+
+        if (clientPreSignHash && storedPreSignHash && clientPreSignHash !== storedPreSignHash) {
+          return jsonResponse(
+            {
+              error: "PRE_SIGN_HASH_MISMATCH",
+              message: "El hash previo del paquete no coincide con el estado actual registrado en D1."
+            },
+            409,
+            corsHeaders
+          );
+        }
+
+        const effectivePreSignHash =
+          storedPreSignHash ||
+          clientPreSignHash ||
+          (await computeSha256(
+            canonicalizeRfc8785({
+              id: existing.id,
+              tenant_id: existing.tenant_id,
+              evidence_id: existing.evidence_id || "",
+              payload_json: existing.payload_json || ""
+            })
+          ));
+
+        const signedAt = new Date().toISOString();
+        const rawSigInput =
+          typeof body.technician_signature === "string" && body.technician_signature.trim()
+            ? body.technician_signature.trim()
+            : typeof body.signature === "string" && body.signature.trim()
+              ? body.signature.trim()
+              : await computeSha256(
+                  `SIG|${packageId}|${effectivePreSignHash}|${requestedSignerEmail}|${activeUserRole}|${signedAt}`
+                );
+
+        const finalHash = await computeSha256(
+          canonicalizeRfc8785({
+            packageId,
+            tenantId: targetRes.tenantId,
+            evidenceId: existing.evidence_id || "",
+            preSignHash: effectivePreSignHash,
+            technicianEmail: requestedSignerEmail,
+            signerRole: activeUserRole,
+            authenticatedActor: authActorEmail || requestedSignerEmail,
+            technicianSignature: rawSigInput,
+            signedAt
+          })
+        );
+
+        await env.DB
+          .prepare(
+            `UPDATE governance_packages
+             SET status = 'SIGNED',
+                 pre_sign_hash = COALESCE(NULLIF(pre_sign_hash, ''), ?),
+                 technician_email = ?,
+                 technician_signature = ?,
+                 signed_at = ?,
+                 final_hash = ?
+             WHERE id = ? AND tenant_id = ?`
+          )
+          .bind(
+            effectivePreSignHash,
+            requestedSignerEmail,
+            rawSigInput,
+            signedAt,
+            finalHash,
+            packageId,
+            targetRes.tenantId
+          )
+          .run();
+
+        const updated = await env.DB
+          .prepare("SELECT * FROM governance_packages WHERE id = ? AND tenant_id = ? LIMIT 1")
+          .bind(packageId, targetRes.tenantId)
+          .first();
+
+        return jsonResponse(
+          {
+            ok: true,
+            status: "SIGNED",
+            preSignHash: effectivePreSignHash,
+            finalHash,
+            signedAt,
+            signerEmail: requestedSignerEmail,
+            signerRole: activeUserRole,
+            package: updated
+          },
+          200,
+          corsHeaders
+        );
+      }
+
       if ((path === "/api/v1/executive/seats/assign" || path === "/api/v1/executive/seats/revoke") && method === "POST") {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
         if (!hasWritePermission(activeUserRole)) return forbiddenRoleResponse(corsHeaders);
@@ -2775,7 +3115,7 @@ export default {
         const targetEmail = sanitizeEmail(body.email || body.userEmail || "");
         const isRevoke = path.endsWith("/revoke");
         if (!targetEmail || !isValidEmail(targetEmail)) {
-          return jsonResponse({ error: "BAD_REQUEST", message: "Se requiere un 'email' vÃ¡lido para el asiento." }, 400, corsHeaders);
+          return jsonResponse({ error: "BAD_REQUEST", message: "Se requiere un 'email' válido para el asiento." }, 400, corsHeaders);
         }
 
         if (env?.DB) {
@@ -2820,136 +3160,342 @@ export default {
         }, 200, corsHeaders);
       }
 
-      if ((path === "/api/v1/auth/login" || path === "/v1/auth/login" || path === "/auth/login") && method === "POST") {
+      if ((path === "/api/v1/auth/register/request-otp" || path === "/v1/auth/register/request-otp") && method === "POST") {
         const body = await request.json().catch(() => ({}));
-        const email = sanitizeEmail(body.email || body.user || "master@saare.es");
-        const password = String(body.password || "");
-        const requestedTenant = normalizeTenantCode(body.tenantId || body.tenant_id || body.tenant || requestedTenantHeader || "");
-        const masterSecret = String(env?.MASTER_PASSWORD || "saare2026");
+        const email = sanitizeEmail(body.email || "");
+        const company = String(body.company || body.companyName || "").trim().slice(0, 160);
+        const requestedTenant = normalizeTenantCode(
+          body.tenantId || body.tenant_id || company.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 20) || ""
+        );
+        const planId = sanitizePlanId(body.planId || PLAN_IDS.SANDBOX_FREE);
+        const rawPassword = String(body.password || "").trim();
 
-        if (!password) {
+        if (!isValidEmail(email) || !company) {
           return jsonResponse({
             error: "BAD_REQUEST",
-            message: "Se requiere 'password' (o 'email' y 'password')."
+            message: "Se requieren un 'email' válido y 'company'."
           }, 400, corsHeaders);
         }
 
-        if (password === masterSecret) {
-          const masterTenant = requestedTenant || configuredDefaultTenant || "ENTERPRISE";
+        if (!kv) {
+          return jsonResponse({
+            error: "KV_UNAVAILABLE",
+            message: "Espacio KV no disponible para almacenar el código OTP con TTL de 15 minutos."
+          }, 503, corsHeaders);
+        }
+
+        const otpCode = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
+        const otpHash = await computeSha256(`OTP|${email}|${otpCode}`);
+        const passwordHash = rawPassword.length >= 6 ? await hashPasswordPbkdf2(rawPassword) : null;
+        const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+        await kv.put(`reg_otp:${email}`, JSON.stringify({
+          email,
+          company,
+          requestedTenant: requestedTenant || null,
+          planId,
+          passwordHash,
+          otpHash,
+          createdAt: new Date().toISOString(),
+          expiresAt
+        }), { expirationTtl: 900 });
+
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(
+            sendRegistrationOtpEmail(env, { toEmail: email, company, otpCode, expiresAt }).catch((e) =>
+              console.error("[register/request-otp] Error enviando correo OTP:", e?.message || e)
+            )
+          );
+        }
+
+        return jsonResponse({
+          ok: true,
+          success: true,
+          email,
+          ttlMinutes: 15,
+          expiresInSeconds: 900,
+          expiresAt,
+          message: "Código de verificación enviado. Caduca en 15 minutos.",
+          ...(isNonProductionEnv(env) ? { devOtp: otpCode } : {})
+        }, 200, corsHeaders);
+      }
+
+      if ((path === "/api/v1/auth/register/verify-otp" || path === "/v1/auth/register/verify-otp") && method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const email = sanitizeEmail(body.email || "");
+        const otpCode = String(body.otp || body.code || "").trim();
+
+        if (!isValidEmail(email) || !otpCode) {
+          return jsonResponse({
+            error: "BAD_REQUEST",
+            message: "Se requieren 'email' y 'otp'."
+          }, 400, corsHeaders);
+        }
+
+        if (!kv) {
+          return jsonResponse({
+            error: "KV_UNAVAILABLE",
+            message: "Espacio KV no disponible para validar el código OTP."
+          }, 503, corsHeaders);
+        }
+
+        const rawPending = await kv.get(`reg_otp:${email}`);
+        if (!rawPending) {
+          return jsonResponse({
+            error: "OTP_EXPIRED_OR_INVALID",
+            message: "El código ha expirado (TTL 15 min) o no existe una solicitud pendiente."
+          }, 400, corsHeaders);
+        }
+
+        let pending = null;
+        try {
+          pending = JSON.parse(rawPending);
+        } catch {
+          pending = null;
+        }
+
+        const actualHash = await computeSha256(`OTP|${email}|${otpCode}`);
+        if (!pending?.otpHash || !timingSafeEqualHex(actualHash.toLowerCase(), String(pending.otpHash).toLowerCase())) {
+          return jsonResponse({
+            error: "INVALID_OTP",
+            message: "Código de verificación incorrecto."
+          }, 401, corsHeaders);
+        }
+
+        try {
+          const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase();
+          const baseTenant = normalizeTenantCode(
+            pending.requestedTenant ||
+            pending.company.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 18) ||
+            "TENANT"
+          );
+          const tenantId = normalizeTenantCode(`${baseTenant}_${suffix}`);
+          const activePlan = sanitizePlanId(pending.planId || PLAN_IDS.SANDBOX_FREE);
+          const entitlements = getPlanEntitlements(activePlan);
+          const quota = entitlements?.monthlyVerdicts || 1000;
+
+          if (env?.DB) {
+            await ensureD1TablesExist(env.DB);
+            await upsertTenantRecord(env.DB, {
+              tenantId,
+              name: pending.company,
+              planId: activePlan,
+              status: "ACTIVE",
+              quota,
+              expiresAt: null,
+              ownerEmail: email,
+              configJson: JSON.stringify({ emailVerified: true, verifiedAt: new Date().toISOString() })
+            });
+
+            const userPasswordHash = pending.passwordHash || await hashPasswordPbkdf2(crypto.randomUUID());
+            await upsertUserRecord(env.DB, {
+              email,
+              passwordHash: userPasswordHash,
+              name: pending.company,
+              company: pending.company,
+              tenantId,
+              role: "CISO_ADMIN",
+              isVerified: 1
+            });
+          }
+
+          const keyEntropy = await computeSha256(`${tenantId}:${email}:${crypto.randomUUID()}`);
+          const apiKey = `sk-saare-${keyEntropy.slice(0, 32)}`;
+          await Promise.all([
+            kv.put(`license:${tenantId}`, apiKey),
+            kv.put(`token_tenant:${apiKey}`, tenantId),
+            kv.put(`api_key_tenant:${apiKey}`, tenantId),
+            kv.delete(`reg_otp:${email}`)
+          ]);
+
           const auth = new AuthMiddleware(getJwtSecret(env), env);
           const token = await auth.signToken({
-            sub: email || "master@saare.es",
-            email: email || "master@saare.es",
-            tenantId: masterTenant,
+            sub: email,
+            email,
+            tenantId,
             role: "CISO_ADMIN",
-            planId: PLAN_IDS.ENTERPRISE_1990,
-            isMasterLogin: true,
-            unrestrictedAccess: true
+            planId: activePlan,
+            emailVerified: true
           });
-          const apiKey = await getOrCreateTenantLicenseKey(masterTenant, env);
+
+          return jsonResponse({
+            ok: true,
+            success: true,
+            tenantId,
+            tenant_id: tenantId,
+            apiKey,
+            api_key: apiKey,
+            token,
+            user: {
+              email,
+              company: pending.company,
+              tenantId,
+              role: "CISO_ADMIN",
+              planId: activePlan,
+              apiKey,
+              isVerified: true
+            }
+          }, 201, corsHeaders, {
+            "X-SAARE-Tenant": tenantId
+          });
+        } catch (provErr) {
+          console.error("[register/verify-otp] Error en alta:", provErr?.message || provErr, provErr?.stack || "");
+          return jsonResponse({
+            error: "VERIFY_OTP_PROVISION_ERROR",
+            message: provErr?.message || "Error interno al completar el registro OTP.",
+            ...(isNonProductionEnv(env) ? { detail: String(provErr?.message || provErr) } : {})
+          }, 500, corsHeaders);
+        }
+      }
+
+      if ((path === "/api/v1/auth/login" || path === "/v1/auth/login" || path === "/auth/login") && method === "POST") {
+        try {
+          const body = await request.json().catch(() => ({}));
+          const email = sanitizeEmail(body.email || body.user || "operator@example.com");
+          const password = String(body.password || "");
+          const requestedTenant = normalizeTenantCode(body.tenantId || body.tenant_id || body.tenant || requestedTenantHeader || "");
+          const masterSecret = env?.MASTER_PASSWORD ? String(env.MASTER_PASSWORD) : "";
+
+          if (!password) {
+            return jsonResponse({
+              error: "BAD_REQUEST",
+              message: "Se requiere 'password' (o 'email' y 'password')."
+            }, 400, corsHeaders);
+          }
+
+          if (masterSecret && password === masterSecret) {
+            const masterTenant = requestedTenant || configuredDefaultTenant || "";
+            const auth = new AuthMiddleware(getJwtSecret(env), env);
+            const token = await auth.signToken({
+              sub: email || "operator@example.com",
+              email: email || "operator@example.com",
+              tenantId: masterTenant,
+              role: "CISO_ADMIN",
+              planId: (PLAN_IDS && PLAN_IDS.ENTERPRISE_1990) || "ENTERPRISE_1990",
+              isMasterLogin: true,
+              unrestrictedAccess: true
+            });
+
+            const apiKey = masterTenant ? String((await getOrCreateTenantLicenseKey(masterTenant, env)) || "") : "";
+
+            return jsonResponse({
+              success: true,
+              ok: true,
+              token,
+              isMasterLogin: true,
+              unrestrictedAccess: true,
+              user: {
+                email: email || "operator@example.com",
+                name: "S.A.A.R.E. Master Operator",
+                company: masterTenant || "GLOBAL",
+                tenantId: masterTenant,
+                role: "CISO_ADMIN",
+                planId: (PLAN_IDS && PLAN_IDS.ENTERPRISE_1990) || "ENTERPRISE_1990",
+                apiKey,
+                isVerified: true
+              }
+            }, 200, corsHeaders, {
+              ...(masterTenant ? { "X-SAARE-Tenant": masterTenant } : {})
+            });
+          }
+
+          if (!isValidEmail(email)) {
+            return jsonResponse({
+              error: "BAD_REQUEST",
+              message: "Se requieren un 'email' válido y 'password'."
+            }, 400, corsHeaders);
+          }
+
+          if (!env?.DB) {
+            return jsonResponse({
+              error: "DB_UNAVAILABLE",
+              message: "Base de datos D1 no configurada para verificar credenciales."
+            }, 503, corsHeaders);
+          }
+
+          await ensureD1TablesExist(env.DB);
+          const userRow = await env.DB.prepare(
+            "SELECT email, tenant_id, password_hash, name, company, role, is_verified FROM users WHERE email = ? LIMIT 1"
+          ).bind(email).first();
+
+          const passwordOk = userRow?.password_hash
+            ? await verifyPasswordPbkdf2(password, userRow.password_hash)
+            : false;
+
+          if (!userRow || !passwordOk) {
+            return unauthorizedResponse(corsHeaders, "Credenciales inválidas.");
+          }
+
+          const userTenant = normalizeTenantCode(userRow.tenant_id || userRow.company || "");
+          if (!userTenant) {
+            return jsonResponse({
+              error: "TENANT_UNASSIGNED",
+              message: "La cuenta no tiene un tenant asignado."
+            }, 403, corsHeaders);
+          }
+
+          if (requestedTenant && requestedTenant !== userTenant) {
+            return tenantConflictResponse(
+              corsHeaders,
+              requestedTenant,
+              userTenant,
+              `El usuario pertenece al tenant '${userTenant}' y no a '${requestedTenant}'.`,
+              "USER_TENANT_MISMATCH"
+            );
+          }
+
+          let planId = PLAN_IDS.PROFESSIONAL_649;
+          try {
+            const tRow = await env.DB.prepare("SELECT plan_id, status FROM tenants WHERE tenant_id = ? LIMIT 1")
+              .bind(userTenant)
+              .first();
+            if (tRow?.plan_id) planId = sanitizePlanId(tRow.plan_id);
+            if (tRow?.status && String(tRow.status).toUpperCase() === "SUSPENDED") {
+              return jsonResponse({
+                error: "TENANT_SUSPENDED",
+                message: "La cuenta del tenant está suspendida."
+              }, 403, corsHeaders);
+            }
+          } catch (tErr) {
+            console.error("[auth/login] Error consultando tenant:", tErr?.message || tErr);
+          }
+
+          const role = String(userRow.role || "CISO_ADMIN").toUpperCase();
+          const auth = new AuthMiddleware(getJwtSecret(env), env);
+          const token = await auth.signToken({
+            sub: userRow.email,
+            email: userRow.email,
+            tenantId: userTenant,
+            role,
+            planId
+          });
+          const apiKey = await getOrCreateTenantLicenseKey(userTenant, env);
+
           return jsonResponse({
             success: true,
             ok: true,
             token,
-            isMasterLogin: true,
-            unrestrictedAccess: true,
             user: {
-              email: email || "master@saare.es",
-              name: "S.A.A.R.E. Master Operator",
-              company: masterTenant,
-              tenantId: masterTenant,
-              role: "CISO_ADMIN",
-              planId: PLAN_IDS.ENTERPRISE_1990,
+              email: userRow.email,
+              name: userRow.name,
+              company: userRow.company,
+              tenantId: userTenant,
+              role,
+              planId,
               apiKey,
-              isVerified: true
+              isVerified: Boolean(userRow.is_verified)
             }
           }, 200, corsHeaders, {
-            "X-SAARE-Tenant": masterTenant
+            "X-SAARE-Tenant": userTenant
           });
-        }
-
-        if (!isValidEmail(email)) {
+        } catch (loginErr) {
+          console.error("[auth/login] Error:", loginErr?.message || loginErr, loginErr?.stack || "");
           return jsonResponse({
-            error: "BAD_REQUEST",
-            message: "Se requieren un 'email' vÃ¡lido y 'password'."
-          }, 400, corsHeaders);
+            error: "LOGIN_INTERNAL_ERROR",
+            message: loginErr?.message || "Error interno al iniciar sesión.",
+            ...(isNonProductionEnv(env) ? { detail: String(loginErr?.message || loginErr) } : {})
+          }, 500, corsHeaders);
         }
-
-        if (!env?.DB) {
-          return jsonResponse({
-            error: "DB_UNAVAILABLE",
-            message: "Base de datos D1 no configurada para verificar credenciales."
-          }, 503, corsHeaders);
-        }
-
-        await ensureD1TablesExist(env.DB);
-        const userRow = await env.DB.prepare(
-          "SELECT email, tenant_id, password_hash, name, company, role, is_verified FROM users WHERE email = ? LIMIT 1"
-        ).bind(email).first();
-
-        const passwordOk = userRow?.password_hash
-          ? await verifyPasswordPbkdf2(password, userRow.password_hash)
-          : false;
-
-        if (!userRow || !passwordOk) {
-          return unauthorizedResponse(corsHeaders, "Credenciales invÃ¡lidas.");
-        }
-
-        const userTenant = normalizeTenantCode(userRow.tenant_id || userRow.company || configuredDefaultTenant || "ENTERPRISE");
-        if (requestedTenant && userTenant && requestedTenant !== userTenant) {
-          return tenantConflictResponse(
-            corsHeaders,
-            requestedTenant,
-            userTenant,
-            `El usuario pertenece al tenant '${userTenant}' y no a '${requestedTenant}'.`,
-            "USER_TENANT_MISMATCH"
-          );
-        }
-
-        let planId = PLAN_IDS.PROFESSIONAL_649;
-        try {
-          const tRow = await env.DB.prepare("SELECT plan_id, status FROM tenants WHERE tenant_id = ? LIMIT 1")
-            .bind(userTenant)
-            .first();
-          if (tRow?.plan_id) planId = sanitizePlanId(tRow.plan_id);
-          if (tRow?.status && String(tRow.status).toUpperCase() === "SUSPENDED") {
-            return jsonResponse({
-              error: "TENANT_SUSPENDED",
-              message: "La cuenta del tenant estÃ¡ suspendida."
-            }, 403, corsHeaders);
-          }
-        } catch (tErr) {
-          console.error("[auth/login] Error consultando tenant:", tErr?.message || tErr);
-        }
-
-        const role = String(userRow.role || "CISO_ADMIN").toUpperCase();
-        const auth = new AuthMiddleware(getJwtSecret(env), env);
-        const token = await auth.signToken({
-          sub: userRow.email,
-          email: userRow.email,
-          tenantId: userTenant,
-          role,
-          planId
-        });
-        const apiKey = await getOrCreateTenantLicenseKey(userTenant, env);
-
-        return jsonResponse({
-          success: true,
-          ok: true,
-          token,
-          user: {
-            email: userRow.email,
-            name: userRow.name,
-            company: userRow.company,
-            tenantId: userTenant,
-            role,
-            planId,
-            apiKey,
-            isVerified: Boolean(userRow.is_verified)
-          }
-        }, 200, corsHeaders, {
-          "X-SAARE-Tenant": userTenant
-        });
       }
 
       if ((path === "/api/v1/auth/audit-token" || path === "/v1/auth/audit-token") && method === "POST") {
@@ -3172,7 +3718,7 @@ export default {
         const cfg = tenantRow?.config_json ? JSON.parse(tenantRow.config_json) : {};
 
         if (!cfg.stripeCustomerId) {
-          return jsonResponse({ error: "NO_STRIPE_CUSTOMER", message: "Este tenant aÃºn no tiene un cliente Stripe asociado." }, 404, corsHeaders);
+          return jsonResponse({ error: "NO_STRIPE_CUSTOMER", message: "Este tenant aún no tiene un cliente Stripe asociado." }, 404, corsHeaders);
         }
 
         const portalForm = new URLSearchParams({
@@ -3263,7 +3809,7 @@ export default {
             error: quotaCheck.reason,
             message: quotaCheck.reason === "MONTHLY_QUOTA_EXCEEDED"
               ? "Cuota mensual de veredictos agotada para este tenant."
-              : "La suscripciÃ³n del tenant no estÃ¡ activa.",
+              : "La suscripción del tenant no está activa.",
             tenant: resolvedTenant,
             usage: { used: quotaCheck.used, quota: quotaCheck.quota, status: quotaCheck.status }
           }, 402, corsHeaders);
@@ -3271,7 +3817,7 @@ export default {
 
         const evidenceHash = String(body.evidence_hash || "").trim();
         if (!evidenceHash || evidenceHash.length > 256) {
-          return jsonResponse({ error: "BAD_REQUEST", message: "El campo 'evidence_hash' es obligatorio y debe tener un formato vÃ¡lido." }, 400, corsHeaders);
+          return jsonResponse({ error: "BAD_REQUEST", message: "El campo 'evidence_hash' es obligatorio y debe tener un formato válido." }, 400, corsHeaders);
         }
 
         const canonicalBodyString = canonicalizeRfc8785(body);
@@ -3439,7 +3985,7 @@ export default {
                 `).bind(scopedTenantId).all();
             if (results) metricsData = results;
           } catch (mErr) {
-            console.error("[metrics/tenants] Error consultando mÃ©tricas:", mErr?.message || mErr);
+            console.error("[metrics/tenants] Error consultando métricas:", mErr?.message || mErr);
           }
         }
         return jsonResponse({ success: true, status: "SUCCESS", data: metricsData }, 200, corsHeaders);
@@ -3489,7 +4035,7 @@ export default {
                   new Date().toISOString()
                 ).run();
               } catch (auditErr) {
-                console.error("[cpaas/send] Error auditando envÃ­o:", auditErr?.message || auditErr);
+                console.error("[cpaas/send] Error auditando envío:", auditErr?.message || auditErr);
               }
             };
 
@@ -3572,12 +4118,22 @@ export default {
 
       if ((path === "/auth/verifylicense" || path === "/v1/auth/verifylicense" || path === "/api/v1/auth/verifylicense") && (method === "GET" || method === "POST")) {
         if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: tenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        const effectiveTenantId = targetRes.tenantId || tenantId || "";
         const profileContext = resolveClientProfileContext(request, {}, identity, cfIdentity);
         let tenantInfo = { status: "ACTIVE" };
         try {
-          if (tenantId) {
+          if (effectiveTenantId) {
             const tenantMgr = new TenantManager(env);
-            tenantInfo = await tenantMgr.getTenant(tenantId) || { status: "ACTIVE" };
+            tenantInfo = await tenantMgr.getTenant(effectiveTenantId) || { status: "ACTIVE" };
           }
         } catch (err) {
           console.error("[auth/verifylicense] Error consultando tenant:", err?.message || err);
@@ -3586,13 +4142,13 @@ export default {
         const activePlan = isMasterSession ? PLAN_IDS.ENTERPRISE_1990 : sanitizePlanId(tenantInfo?.planId || tenantPlan);
         const entitlements = getPlanEntitlements(activePlan);
         const [used, protocolCommands] = await Promise.all([
-          getTenantMonthlyUsage(env?.DB, tenantId),
-          getTenantProtocolCommands(env, tenantId)
+          getTenantMonthlyUsage(env?.DB, effectiveTenantId),
+          getTenantProtocolCommands(env, effectiveTenantId)
         ]);
 
         return jsonResponse({
           valid: true,
-          tenant: tenantId || null,
+          tenant: effectiveTenantId || null,
           profile_context: profileContext,
           planId: activePlan,
           entitlements,
@@ -3613,7 +4169,7 @@ export default {
           expiresAt: activePlan === PLAN_IDS.SANDBOX_FREE ? "PERPETUAL" : (tenantInfo?.expiresAt || null),
           authenticated: true
         }, 200, corsHeaders, {
-          ...(tenantId ? { "X-SAARE-Tenant": tenantId } : {}),
+          ...(effectiveTenantId ? { "X-SAARE-Tenant": effectiveTenantId } : {}),
           "X-SAARE-Browser-Profile": profileContext.browserProfile,
           "X-SAARE-Client-Profile": profileContext.clientProfile
         });
@@ -3703,7 +4259,7 @@ export default {
           return jsonResponse({
             success: false,
             error: "BAD_REQUEST",
-            message: "Se requieren 'name', 'pattern' y una 'action' vÃ¡lida (BLOCK, ALLOW, SANITIZE, QUARANTINE, AUDIT)."
+            message: "Se requieren 'name', 'pattern' y una 'action' válida (BLOCK, ALLOW, SANITIZE, QUARANTINE, AUDIT)."
           }, 400, corsHeaders);
         }
 
@@ -3746,11 +4302,23 @@ export default {
 
       return jsonResponse({ error: "NOT_FOUND", message: `Ruta no encontrada: ${path}` }, 404, corsHeaders);
     } catch (err) {
-      console.error("[fetch] Error no controlado:", err?.message || err);
-      return jsonResponse({
+      console.error("[fetch] Error no controlado:", err?.message || err, err?.stack || "");
+      const safeBody = JSON.stringify({
         error: "INTERNAL_SERVER_ERROR",
-        message: "Error interno en el plano de control S.A.A.R.E."
-      }, 500, corsHeaders);
+        message: isNonProductionEnv(env)
+          ? String(err?.message || err || "Error interno en el plano de control S.A.A.R.E.")
+          : "Error interno en el plano de control S.A.A.R.E.",
+        ...(isNonProductionEnv(env) ? { detail: String(err?.stack || err || "") } : {})
+      });
+      return new Response(safeBody, {
+        status: 500,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-SAARE-Tenant, x-saare-user, x-saare-sanitization-mode, x-saare-role, x-saare-conversation-id, x-saare-upstream-hash, x-saare-api-key"
+        }
+      });
     }
   }
 };

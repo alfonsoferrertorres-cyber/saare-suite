@@ -16,7 +16,15 @@
     clientProfile: 'Audit_Profile_L7',
     apiKey: '',
     userEmail: '',
+    sanitizationMode: 'NORMAL',
     failClosed: true
+  };
+
+  const normalizeSanitizationMode = (raw = 'NORMAL') => {
+    const up = String(raw || 'NORMAL').trim().toUpperCase();
+    return up === 'DEVELOPER' || up === 'DEV' || up === 'EQUIVALENT' || up === 'PSEUDONYMIZE'
+      ? 'DEVELOPER'
+      : 'NORMAL';
   };
 
   const sanitizeTenant = (id = '') =>
@@ -28,61 +36,84 @@
       .replace(/^_|_$/g, '')
       .slice(0, 32);
 
-  const syncConfigFromStorageOrBackground = () => {
-    try {
-      if (typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
-        chrome.storage.local.get(['saareL7NodeConfig', 'saareConfig'], (res) => {
-          const cfg = { ...(res?.saareConfig || {}), ...(res?.saareL7NodeConfig || {}) };
-          if (cfg && typeof cfg === 'object') {
-            activeNodeConfig = {
-              ...activeNodeConfig,
-              tenantId: sanitizeTenant(cfg.tenantId || activeNodeConfig.tenantId),
-              gatewayUrl: String(
-                cfg.gatewayUrl || cfg.apiUrl || activeNodeConfig.gatewayUrl
-              ).trim(),
-              browserProfile: String(
-                cfg.browserProfile || activeNodeConfig.browserProfile
-              ).trim(),
-              clientProfile: String(
-                cfg.clientProfile || activeNodeConfig.clientProfile
-              ).trim(),
-              apiKey: String(cfg.apiKey || activeNodeConfig.apiKey || '').trim(),
-              userEmail: String(cfg.userEmail || activeNodeConfig.userEmail || '').trim(),
-              failClosed:
-                cfg.failClosed !== undefined ? Boolean(cfg.failClosed) : activeNodeConfig.failClosed
-            };
-          }
-        });
-      }
-      chrome.runtime?.sendMessage?.({ action: 'GET_NODE_CONFIG' }, (resp) => {
-        if (!chrome.runtime?.lastError && resp?.success && resp.config) {
-          activeNodeConfig = {
-            ...activeNodeConfig,
-            tenantId: sanitizeTenant(resp.config.tenantId || activeNodeConfig.tenantId),
-            gatewayUrl: String(
-              resp.config.gateway || resp.config.gatewayUrl || activeNodeConfig.gatewayUrl
-            ).trim(),
-            browserProfile: String(
-              resp.config.browserProfile || activeNodeConfig.browserProfile
-            ).trim(),
-            clientProfile: String(
-              resp.config.clientProfile || activeNodeConfig.clientProfile
-            ).trim(),
-            userEmail: String(resp.config.userEmail || activeNodeConfig.userEmail || '').trim(),
-            failClosed:
-              resp.config.failClosed !== undefined
-                ? Boolean(resp.config.failClosed)
-                : activeNodeConfig.failClosed
-          };
-        }
-      });
-    } catch {}
+  const applyConfigObject = (cfg = {}) => {
+    if (!cfg || typeof cfg !== 'object') return;
+    const nextMode = normalizeSanitizationMode(
+      cfg.sanitizationMode ?? cfg.sanitization_mode ?? activeNodeConfig.sanitizationMode
+    );
+    activeNodeConfig = {
+      ...activeNodeConfig,
+      tenantId: sanitizeTenant(cfg.tenantId || activeNodeConfig.tenantId),
+      gatewayUrl: String(
+        cfg.gateway || cfg.gatewayUrl || cfg.apiUrl || activeNodeConfig.gatewayUrl
+      ).trim(),
+      browserProfile: String(
+        cfg.browserProfile || activeNodeConfig.browserProfile
+      ).trim(),
+      clientProfile: String(
+        cfg.clientProfile || activeNodeConfig.clientProfile
+      ).trim(),
+      apiKey: cfg.apiKey !== undefined ? String(cfg.apiKey || '').trim() : activeNodeConfig.apiKey,
+      userEmail: String(cfg.userEmail || activeNodeConfig.userEmail || '').trim(),
+      sanitizationMode: nextMode,
+      failClosed:
+        cfg.failClosed !== undefined ? Boolean(cfg.failClosed) : activeNodeConfig.failClosed
+    };
   };
 
-  syncConfigFromStorageOrBackground();
+  const syncConfigFromStorageOrBackground = () =>
+    new Promise((resolve) => {
+      let pending = 0;
+      const done = () => {
+        pending -= 1;
+        if (pending <= 0) resolve(activeNodeConfig);
+      };
+
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
+          pending += 1;
+          chrome.storage.local.get(['saareL7NodeConfig', 'saareConfig'], (res) => {
+            try {
+              const cfg = { ...(res?.saareConfig || {}), ...(res?.saareL7NodeConfig || {}) };
+              applyConfigObject(cfg);
+            } catch {}
+            done();
+          });
+        }
+
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+          pending += 1;
+          chrome.runtime.sendMessage({ action: 'GET_NODE_CONFIG' }, (resp) => {
+            try {
+              if (!chrome.runtime?.lastError && resp?.success && resp.config) {
+                applyConfigObject(resp.config);
+              }
+            } catch {}
+            done();
+          });
+        }
+      } catch {
+        resolve(activeNodeConfig);
+        return;
+      }
+
+      if (pending === 0) resolve(activeNodeConfig);
+    });
+
+  void syncConfigFromStorageOrBackground();
+
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     chrome.storage.onChanged.addListener(() => {
-      syncConfigFromStorageOrBackground();
+      void syncConfigFromStorageOrBackground();
+    });
+  }
+
+  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg?.action === 'NODE_CONFIG_UPDATED' && msg.config) {
+        applyConfigObject(msg.config);
+      }
+      return false;
     });
   }
 
@@ -90,7 +121,7 @@
 
   const computeSignature = (text) => {
     const trimmed = normalizeText(text).trim();
-    return `${trimmed.length}:${trimmed.slice(0, 128)}:${trimmed.slice(-128)}`;
+    return `${trimmed.length}:${trimmed.slice(0, 160)}:${trimmed.slice(-160)}`;
   };
 
   const rememberBodyBypass = (bodyStr) => {
@@ -124,7 +155,10 @@
   const triggerAlarmUi = (verdict, originalPrompt) => {
     if (typeof window.SAARE_L7_ALARM?.show === 'function') {
       try {
-        window.SAARE_L7_ALARM.show(verdict, { originalPrompt, tenantId: activeNodeConfig.tenantId });
+        window.SAARE_L7_ALARM.show(verdict, {
+          originalPrompt,
+          tenantId: activeNodeConfig.tenantId
+        });
       } catch {
         // No romper el flujo si falla el overlay
       }
@@ -219,15 +253,29 @@
     return null;
   };
 
-  const inspectExAnte = (text, userAction) =>
+  const sendInspectionAttempt = (clean, userAction, originalText) =>
     new Promise((resolve) => {
-      const clean = normalizeText(text).trim();
-      if (!clean || clean.length < 2) {
-        resolve({ decision: 'ALLOW', sanitizedPrompt: text });
-        return;
-      }
       try {
-        chrome.runtime?.sendMessage?.(
+        if (!chrome?.runtime?.sendMessage) {
+          const failClosed = activeNodeConfig.failClosed !== false;
+          resolve({
+            __transportError: true,
+            decision: failClosed ? 'DENY' : 'ALLOW',
+            verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
+            sanitizedPrompt: originalText,
+            alarm: {
+              triggered: failClosed,
+              severity: failClosed ? 'HIGH' : 'INFO',
+              iso42001_controls: failClosed ? ['A.6.2', 'A.9.4'] : [],
+              rulesTriggered: failClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
+            },
+            error: 'chrome.runtime.sendMessage no disponible'
+          });
+          return;
+        }
+
+        const mode = normalizeSanitizationMode(activeNodeConfig.sanitizationMode);
+        chrome.runtime.sendMessage(
           {
             source: EXT_SOURCE,
             action: 'INSPECT_PROMPT_EX_ANTE',
@@ -238,6 +286,8 @@
             gatewayUrl: activeNodeConfig.gatewayUrl,
             apiKey: activeNodeConfig.apiKey,
             userEmail: activeNodeConfig.userEmail,
+            sanitizationMode: mode,
+            sanitization_mode: mode,
             failClosed: activeNodeConfig.failClosed,
             origin: window.location.hostname
           },
@@ -248,28 +298,33 @@
                   ? Boolean(response.failClosed)
                   : activeNodeConfig.failClosed !== false;
               resolve({
+                __transportError: true,
                 decision: failClosed ? 'DENY' : 'ALLOW',
                 verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
-                sanitizedPrompt: text,
+                sanitizedPrompt: originalText,
                 alarm: {
                   triggered: failClosed,
                   severity: failClosed ? 'HIGH' : 'INFO',
                   iso42001_controls: failClosed ? ['A.6.2', 'A.9.4'] : [],
                   rulesTriggered: failClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
                 },
-                error: chrome.runtime?.lastError?.message || response?.error
+                error:
+                  chrome.runtime?.lastError?.message ||
+                  response?.error ||
+                  'Sin respuesta del nodo L7'
               });
               return;
             }
-            resolve(response.verdict || { decision: 'ALLOW', sanitizedPrompt: text });
+            resolve(response.verdict || { decision: 'ALLOW', sanitizedPrompt: originalText });
           }
         );
       } catch {
         const failClosed = activeNodeConfig.failClosed !== false;
         resolve({
+          __transportError: true,
           decision: failClosed ? 'DENY' : 'ALLOW',
           verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
-          sanitizedPrompt: text,
+          sanitizedPrompt: originalText,
           alarm: {
             triggered: failClosed,
             severity: failClosed ? 'HIGH' : 'INFO',
@@ -279,6 +334,26 @@
         });
       }
     });
+
+  // Doble check: si la primera llamada falla por suspensión del worker o red transitoria, rehidrata config y reintenta una vez más
+  const inspectExAnte = async (text, userAction) => {
+    const clean = normalizeText(text).trim();
+    if (!clean || clean.length < 2) {
+      return { decision: 'ALLOW', sanitizedPrompt: text };
+    }
+
+    let verdict = await sendInspectionAttempt(clean, userAction, text);
+    if (verdict?.__transportError) {
+      await syncConfigFromStorageOrBackground();
+      verdict = await sendInspectionAttempt(clean, userAction, text);
+    }
+
+    if (verdict && typeof verdict === 'object' && '__transportError' in verdict) {
+      const { __transportError, ...cleanVerdict } = verdict;
+      return cleanVerdict;
+    }
+    return verdict;
+  };
 
   const handleUiSendInterception = async (event, userAction) => {
     const editor = findPromptEditor(event.target);
@@ -318,7 +393,7 @@
 
     replayingElements.add(editor);
     markInspected(sanitized);
-    setTimeout(() => replayingElements.delete(editor), 400);
+    setTimeout(() => replayingElements.delete(editor), 450);
 
     if (userAction === 'LLM_KEY_ENTER') {
       editor.dispatchEvent(
@@ -427,6 +502,10 @@
     if (activeNodeConfig.clientProfile && !mergedHeaders.has('x-saare-client-profile')) {
       mergedHeaders.set('x-saare-client-profile', activeNodeConfig.clientProfile);
     }
+    const activeMode = normalizeSanitizationMode(activeNodeConfig.sanitizationMode);
+    if (!mergedHeaders.has('x-saare-sanitization-mode')) {
+      mergedHeaders.set('x-saare-sanitization-mode', activeMode);
+    }
     if (activeNodeConfig.apiKey && !mergedHeaders.has('Authorization')) {
       mergedHeaders.set('Authorization', `Bearer ${activeNodeConfig.apiKey}`);
     }
@@ -477,11 +556,13 @@
             ) {
               extractAndReplacePromptInJson(parsed, () => verdict.sanitizedPrompt);
               const nextBody = JSON.stringify(parsed);
+              rememberBodyBypass(bodyStr);
               rememberBodyBypass(nextBody);
               markInspected(verdict.sanitizedPrompt);
               const nextInit = applyNodeHeadersToInit({ ...(init || {}), body: nextBody });
               return nativeFetch(input, nextInit);
             }
+            rememberBodyBypass(bodyStr);
           }
         }
 

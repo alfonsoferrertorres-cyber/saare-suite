@@ -295,7 +295,7 @@ export default function AdministrationView({
           throw new Error(res.error || res.message || 'No se pudo validar la clave.');
         }
 
-        if (trimmedKey.startsWith('sk_saare_')) {
+        if (trimmedKey.startsWith('sk_saare_') || trimmedKey.startsWith('saare_audit_')) {
           const updatedRegistry = {
             ...skRegistry,
             [normalizedTenant]: {
@@ -314,9 +314,13 @@ export default function AdministrationView({
         });
         setLicenseKeyInput('');
       } catch (err) {
+        const rawErr = String(err?.message || '');
+        const friendlyErr = rawErr.toLowerCase().includes('failed to fetch')
+          ? 'Error de red o CORS al contactar con api.saare.es/api/v1/auth/verifylicense. Revisa conexión o consola de red.'
+          : (rawErr || 'No se pudo validar la clave.');
         setLicenseFeedback({
           type: 'error',
-          message: err?.message || 'No se pudo validar la clave.'
+          message: friendlyErr
         });
       } finally {
         setVerifyingLicense(false);

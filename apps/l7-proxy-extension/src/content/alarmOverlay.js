@@ -24,7 +24,9 @@
       .map((item) => {
         if (typeof item === 'string') return item.trim();
         if (item && typeof item === 'object') {
-          return String(item.rule || item.code || item.iso42001_control || item.category || '').trim();
+          return String(
+            item.rule || item.code || item.iso42001_control || item.category || ''
+          ).trim();
         }
         return '';
       })
@@ -54,7 +56,8 @@
 
     const decision = String(verdict?.decision || meta?.decision || 'ALLOW').toUpperCase();
     const alarm = verdict?.alarm || meta?.alarm || {};
-    const rules = normalizeList(alarm.rulesTriggered || verdict?.detox?.rulesTriggered);
+    const detox = verdict?.detox || meta?.detox || {};
+    const rules = normalizeList(alarm.rulesTriggered || detox.rulesTriggered);
     const controls = normalizeList(alarm.iso42001_controls);
     const findings = Array.isArray(alarm.findings) ? alarm.findings : [];
 
@@ -73,9 +76,12 @@
       typeof meta?.originalPrompt === 'string' ? meta.originalPrompt : '';
     const wasSanitized =
       Boolean(sanitizedPrompt && originalPrompt && sanitizedPrompt !== originalPrompt) ||
-      Boolean(verdict?.detox?.sanitizedPayload);
+      Boolean(detox?.sanitizedPayload);
 
     const isDenied = decision === 'DENY' || decision === 'BLOCK';
+    const isRetryPending =
+      verdict?.doubleCheckConfirmedDown === false ||
+      String(detox?.status || '').toUpperCase() === 'RETRY_PENDING';
     const triggered = Boolean(alarm.triggered) || isDenied || wasSanitized || rules.length > 0;
 
     if (!triggered) return;
@@ -87,6 +93,12 @@
     ).toUpperCase();
     const tenant = String(verdict?.tenant_id || alarm?.tenant || meta?.tenantId || '').trim();
     const verdictCode = String(verdict?.verdict || (isDenied ? 'RECHAZADO' : 'SANEADO')).trim();
+    const checkTag = isRetryPending
+      ? ' · Doble check: RETRY_PENDING'
+      : verdict?.doubleCheckConfirmedDown === true
+        ? ' · Doble check: CONFIRMADO (2/2)'
+        : '';
+
     const messageText = String(
       verdict?.message ||
         verdict?.error ||
@@ -146,10 +158,11 @@
     titleEl.textContent = isDenied
       ? 'ALARMA S.A.A.R.E. L7 · ENVÍO BLOQUEADO'
       : 'ALARMA S.A.A.R.E. L7 · INTERCEPCIÓN EX-ANTE';
-    titleEl.style.cssText = 'font-size:12px;font-weight:800;letter-spacing:0.04em;color:#FFFFFF;';
+    titleEl.style.cssText =
+      'font-size:12px;font-weight:800;letter-spacing:0.04em;color:#FFFFFF;';
 
     const subEl = document.createElement('div');
-    subEl.textContent = `Veredicto: ${verdictCode} · Severidad: ${severity}${tenant ? ` · Tenant: ${tenant}` : ''}`;
+    subEl.textContent = `Veredicto: ${verdictCode} · Severidad: ${severity}${tenant ? ` · Tenant: ${tenant}` : ''}${checkTag}`;
     subEl.style.cssText = 'font-size:11px;color:#E2E8F0;margin-top:2px;';
 
     titleWrap.appendChild(titleEl);
@@ -174,7 +187,8 @@
     header.appendChild(closeBtn);
 
     const body = document.createElement('div');
-    body.style.cssText = 'padding:14px;display:flex;flex-direction:column;gap:10px;font-size:12px;';
+    body.style.cssText =
+      'padding:14px;display:flex;flex-direction:column;gap:10px;font-size:12px;';
 
     const msgEl = document.createElement('div');
     msgEl.textContent = messageText;
@@ -239,9 +253,11 @@
     shadow.appendChild(backdrop);
     document.body.appendChild(host);
 
-    dismissTimer = setTimeout(() => {
-      removeExistingOverlay();
-    }, isDenied ? 12000 : 8000);
+    if (!isDenied) {
+      dismissTimer = setTimeout(() => {
+        removeExistingOverlay();
+      }, 8000);
+    }
   }
 
   window.SAARE_L7_ALARM = {

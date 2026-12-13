@@ -13,7 +13,7 @@
 
   const computeSignature = (text) => {
     const trimmed = normalizeText(text).trim();
-    return `${trimmed.length}:${trimmed.slice(0, 128)}:${trimmed.slice(-128)}`;
+    return `${trimmed.length}:${trimmed.slice(0, 160)}:${trimmed.slice(-160)}`;
   };
 
   const rememberBodyBypass = (bodyStr) => {
@@ -142,15 +142,42 @@
     return null;
   };
 
-  const inspectExAnte = (text, userAction) =>
+  const wakeServiceWorkerConfig = () =>
     new Promise((resolve) => {
-      const clean = normalizeText(text).trim();
-      if (!clean || clean.length < 2) {
-        resolve({ decision: 'ALLOW', sanitizedPrompt: text });
-        return;
-      }
       try {
-        chrome.runtime?.sendMessage?.(
+        if (!chrome?.runtime?.sendMessage) {
+          resolve(false);
+          return;
+        }
+        chrome.runtime.sendMessage(
+          { source: EXT_SOURCE, action: 'GET_NODE_CONFIG' },
+          (res) => {
+            if (chrome.runtime?.lastError) {
+              resolve(false);
+              return;
+            }
+            resolve(Boolean(res?.success));
+          }
+        );
+      } catch {
+        resolve(false);
+      }
+    });
+
+  const sendInspectionAttempt = (clean, userAction, originalText) =>
+    new Promise((resolve) => {
+      try {
+        if (!chrome?.runtime?.sendMessage) {
+          resolve({
+            __transportError: true,
+            decision: 'DENY',
+            verdict: 'FAIL_CLOSED_BLOCKED',
+            sanitizedPrompt: originalText,
+            error: 'chrome.runtime.sendMessage no disponible'
+          });
+          return;
+        }
+        chrome.runtime.sendMessage(
           {
             source: EXT_SOURCE,
             action: 'INSPECT_PROMPT_EX_ANTE',
@@ -163,36 +190,53 @@
             if (chrome.runtime?.lastError || !response || !response.success) {
               const failClosed = response?.failClosed !== false;
               resolve({
+                __transportError: true,
                 decision: failClosed ? 'DENY' : 'ALLOW',
                 verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
-                sanitizedPrompt: text,
+                sanitizedPrompt: originalText,
                 alarm: {
                   triggered: failClosed,
                   severity: failClosed ? 'HIGH' : 'INFO',
                   iso42001_controls: failClosed ? ['A.6.2', 'A.9.4'] : [],
                   rulesTriggered: failClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
                 },
-                error: chrome.runtime?.lastError?.message || response?.error
+                error: chrome.runtime?.lastError?.message || response?.error || 'Sin respuesta del nodo L7'
               });
               return;
             }
-            resolve(response.verdict || { decision: 'ALLOW', sanitizedPrompt: text });
+            resolve(response.verdict || { decision: 'ALLOW', sanitizedPrompt: originalText });
           }
         );
-      } catch {
+      } catch (err) {
         resolve({
+          __transportError: true,
           decision: 'DENY',
           verdict: 'FAIL_CLOSED_BLOCKED',
-          sanitizedPrompt: text,
-          alarm: {
-            triggered: true,
-            severity: 'HIGH',
-            iso42001_controls: ['A.6.2', 'A.9.4'],
-            rulesTriggered: ['AIMS_FAIL_CLOSED_TRIGGERED']
-          }
+          sanitizedPrompt: originalText,
+          error: err?.message || 'Excepción al contactar con el nodo L7'
         });
       }
     });
+
+  // Doble check: si la primera llamada falla por suspensión del worker o red transitoria, despierta config y reintenta una vez más
+  const inspectExAnte = async (text, userAction) => {
+    const clean = normalizeText(text).trim();
+    if (!clean || clean.length < 2) {
+      return { decision: 'ALLOW', sanitizedPrompt: text };
+    }
+
+    let verdict = await sendInspectionAttempt(clean, userAction, text);
+    if (verdict?.__transportError) {
+      await wakeServiceWorkerConfig();
+      verdict = await sendInspectionAttempt(clean, userAction, text);
+    }
+
+    if (verdict && typeof verdict === 'object' && '__transportError' in verdict) {
+      const { __transportError, ...cleanVerdict } = verdict;
+      return cleanVerdict;
+    }
+    return verdict;
+  };
 
   const handleUiSendInterception = async (event, userAction) => {
     const editor = findPromptEditor(event.target);
@@ -233,7 +277,7 @@
 
     replayingElements.add(editor);
     markInspected(sanitized);
-    setTimeout(() => replayingElements.delete(editor), 400);
+    setTimeout(() => replayingElements.delete(editor), 450);
 
     if (userAction === 'AGNOSTIC_KEY_ENTER') {
       editor.dispatchEvent(
@@ -387,7 +431,12 @@
   const nativeXhrSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function patchedSend(body) {
     try {
-      if (typeof body === 'string' && body.length > 0 && body.length < 262144) {
+      if (
+        typeof body === 'string' &&
+        body.length > 0 &&
+        body.length < 262144 &&
+        !bypassedBodiesSet.has(body)
+      ) {
         const parsed = JSON.parse(body);
         let foundPrompt = '';
         extractAndReplacePromptInJson(parsed, (p) => {

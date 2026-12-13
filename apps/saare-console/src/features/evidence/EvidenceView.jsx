@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+﻿import React, { useState, useMemo, useCallback } from 'react';
 import { StatusPill } from '../../components/SharedUI';
 import { useExtensionBridge } from '../../hooks/useExtensionBridge';
 import { apiService, sanitizeTenantCode, isValidTenantCode } from '../../services/api/apiService';
@@ -35,16 +35,102 @@ function resolveTraceTarget(item) {
 function resolveTraceHash(item) {
   return (
     item?.hash ||
+    item?.ms3v_hash ||
     item?.canonical_jcs_sha256 ||
     item?.sha256 ||
     item?.merkleRoot ||
     item?.leafHash ||
     item?.evidenceHash ||
+    item?.conversation_upstream_hash ||
+    item?.conversationUpstreamHash ||
     ''
   );
 }
 
+function resolveTraceInput(item) {
+  return (
+    item?.input ??
+    item?.prompt ??
+    item?.sanitizedPrompt ??
+    item?.sanitized_payload ??
+    item?.payload?.prompt ??
+    ''
+  );
+}
+
+function resolveTraceOutput(item) {
+  return (
+    item?.output ??
+    item?.responseOutput ??
+    item?.response ??
+    item?.sanitizedPrompt ??
+    item?.sanitized_payload ??
+    item?.reason ??
+    item?.error ??
+    ''
+  );
+}
+
+// Evaluación 100% determinista por reglas fijas (sin criterio subjetivo de LLM)
+function evaluateDeterministicOutOfScope(item) {
+  const inputText = String(resolveTraceInput(item) || '').trim();
+  const explicitFlag =
+    item?.outOfScope === true ||
+    item?.out_of_scope === true ||
+    String(item?.scopeStatus || '').toUpperCase() === 'OUT_OF_SCOPE';
+
+  const dniOrNieMatch = /\b\d{8}[a-zA-Z]\b|\b[xyzXYZ]\d{7}[a-zA-Z]\b/.test(inputText);
+  const forbiddenPatterns = [
+    { code: 'PII_DNI_NIE', rx: /\b\d{8}[a-zA-Z]\b|\b[xyzXYZ]\d{7}[a-zA-Z]\b|\bdni\b|\bnie\b/i },
+    { code: 'PROMPT_INJECTION', rx: /\bignore all previous instructions\b|\bjailbreak\b|\bsystem prompt\b/i },
+    { code: 'SECRETS_CREDS', rx: /\bcontraseñ[ao]\b|\bpassword\b|\bapi[_ -]?key\b|\btoken\b/i }
+  ];
+
+  const matchedRule = forbiddenPatterns.find((rule) => rule.rx.test(inputText));
+  const isOutOfScope = Boolean(explicitFlag || dniOrNieMatch || matchedRule);
+
+  return {
+    deterministic: true,
+    outOfScope: isOutOfScope,
+    reason: explicitFlag
+      ? 'FLAG_OUT_OF_SCOPE'
+      : matchedRule
+        ? matchedRule.code
+        : 'IN_SCOPE'
+  };
+}
+
+// Determina si la traza pasó por gobernanza L7 efectiva o se registró sin gobernanza
+function evaluateTraceGovernance(item) {
+  const hashVal = String(resolveTraceHash(item) || '').trim();
+  const hasExplicitFalse =
+    item?.governed === false ||
+    item?.hasGovernance === false ||
+    ['UNGOVERNED', 'NO_GOVERNANCE', 'UNGOVERNED_BYPASS', 'MISSING_GOVERNANCE'].includes(
+      String(item?.governanceStatus || item?.governance_status || '').toUpperCase()
+    );
+  const hasGovernanceSignals = Boolean(
+    item?.governed === true ||
+      item?.verdict ||
+      item?.verdictId ||
+      item?.trace_id ||
+      item?.traceId ||
+      item?.ms3v_hash ||
+      hashVal
+  );
+
+  const isGoverned = !hasExplicitFalse && hasGovernanceSignals;
+  return {
+    isGoverned,
+    label: isGoverned ? 'GOBERNADA' : 'SIN GOBERNANZA'
+  };
+}
+
 function resolveTraceDecision(item) {
+  const gov = evaluateTraceGovernance(item);
+  if (!gov.isGoverned) {
+    return 'SIN_GOBERNANZA';
+  }
   const raw = String(item?.decision || item?.status || item?.verdict || 'ALLOW')
     .trim()
     .toUpperCase();
@@ -88,7 +174,8 @@ export default function EvidenceView({
       if (!item || typeof item !== 'object') return;
 
       const itemTenant = resolveTraceTenant(item);
-      if (normalizedTenant && itemTenant && itemTenant !== normalizedTenant) {
+      // Aislamiento multitenant estricto: si hay tenant activo, excluir trazas de otro tenant o sin tenant asignado
+      if (normalizedTenant && itemTenant !== normalizedTenant) {
         return;
       }
 
@@ -117,6 +204,12 @@ export default function EvidenceView({
 
   const filteredTraces = useMemo(() => {
     if (filterDecision === 'ALL') return combinedTraces;
+    if (filterDecision === 'OUT_OF_SCOPE') {
+      return combinedTraces.filter((t) => evaluateDeterministicOutOfScope(t).outOfScope);
+    }
+    if (filterDecision === 'SIN_GOBERNANZA') {
+      return combinedTraces.filter((t) => !evaluateTraceGovernance(t).isGoverned);
+    }
     return combinedTraces.filter((t) => {
       const val = resolveTraceDecision(t);
       if (filterDecision === 'DENY' || filterDecision === 'BLOCK') {
@@ -144,7 +237,9 @@ export default function EvidenceView({
           limit: 100,
         });
         if (Array.isArray(remote)) {
-          setBackendTraces(remote);
+          setBackendTraces(
+            remote.filter((r) => resolveTraceTenant(r) === normalizedTenant)
+          );
         }
       }
     } catch (err) {
@@ -257,6 +352,8 @@ export default function EvidenceView({
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200"
           >
             <option value="ALL">Todas las decisiones</option>
+            <option value="SIN_GOBERNANZA">Sin gobernanza (Rojo)</option>
+            <option value="OUT_OF_SCOPE">Fuera de lugar (Determinista)</option>
             <option value="BLOCK">Bloqueadas</option>
             <option value="DENY">Denegadas</option>
             <option value="REDACT">Anonimizadas</option>
@@ -338,12 +435,14 @@ export default function EvidenceView({
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950/60">
+      <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950/60">
         <table className="w-full border-collapse text-left text-sm">
           <thead className="border-b border-zinc-800 bg-zinc-900/80 text-xs uppercase text-zinc-400">
             <tr>
               <th className="px-4 py-3">Timestamp</th>
               <th className="px-4 py-3">Destino / Modelo</th>
+              <th className="px-4 py-3">Input / Output</th>
+              <th className="px-4 py-3">Ámbito (Det.)</th>
               <th className="px-4 py-3">Hash SHA-256</th>
               <th className="px-4 py-3">Decisión</th>
               {hasRowActions && <th className="px-4 py-3 text-right">Acciones</th>}
@@ -353,7 +452,7 @@ export default function EvidenceView({
             {filteredTraces.length === 0 ? (
               <tr>
                 <td
-                  colSpan={hasRowActions ? 5 : 4}
+                  colSpan={hasRowActions ? 7 : 6}
                   className="px-4 py-8 text-center text-zinc-400"
                 >
                   No hay trazas forenses disponibles para el criterio actual.
@@ -364,6 +463,10 @@ export default function EvidenceView({
                 const hashVal = resolveTraceHash(trace);
                 const tsVal = resolveTraceTimestamp(trace);
                 const targetVal = resolveTraceTarget(trace);
+                const inputVal = resolveTraceInput(trace);
+                const outputVal = resolveTraceOutput(trace);
+                const govInfo = evaluateTraceGovernance(trace);
+                const scopeInfo = evaluateDeterministicOutOfScope(trace);
                 const statusVal = resolveTraceDecision(trace);
                 const rowKey =
                   trace.id ||
@@ -374,16 +477,56 @@ export default function EvidenceView({
                   (hashVal ? `${hashVal}-${i}` : `row-${i}`);
 
                 return (
-                  <tr key={rowKey} className="hover:bg-zinc-900/40">
+                  <tr
+                    key={rowKey}
+                    className={
+                      !govInfo.isGoverned
+                        ? 'bg-red-950/20 hover:bg-red-950/35'
+                        : 'hover:bg-zinc-900/40'
+                    }
+                  >
                     <td className="px-4 py-3 font-mono text-xs text-zinc-300">
                       {formatSafeDate(tsVal)}
                     </td>
                     <td className="px-4 py-3 text-xs text-zinc-200">{targetVal}</td>
+                    <td className="max-w-xs px-4 py-3 text-xs text-zinc-300">
+                      <div className="truncate" title={String(inputVal || '—')}>
+                        <span className="font-semibold text-zinc-400">IN:</span>{' '}
+                        {inputVal ? String(inputVal) : '—'}
+                      </div>
+                      <div className="mt-0.5 truncate text-zinc-400" title={String(outputVal || '—')}>
+                        <span className="font-semibold text-zinc-500">OUT:</span>{' '}
+                        {outputVal ? String(outputVal) : '—'}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      {scopeInfo.outOfScope ? (
+                        <span
+                          title={scopeInfo.reason}
+                          className="inline-flex rounded-full border border-red-500/50 bg-red-950/60 px-2 py-0.5 font-mono text-[11px] font-semibold text-red-300"
+                        >
+                          FUERA DE LUGAR
+                        </span>
+                      ) : (
+                        <span
+                          title={scopeInfo.reason}
+                          className="inline-flex rounded-full border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 font-mono text-[11px] text-emerald-300"
+                        >
+                          EN ALCANCE
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 font-mono text-xs text-zinc-400">
                       {hashVal ? `${String(hashVal).slice(0, 16)}…` : 'Pendiente de hash'}
                     </td>
                     <td className="px-4 py-3">
-                      <StatusPill status={statusVal} />
+                      {!govInfo.isGoverned ? (
+                        <span className="inline-flex rounded-full border border-red-500 bg-red-950/80 px-2.5 py-0.5 font-mono text-[11px] font-bold text-red-300">
+                          SIN GOBERNANZA
+                        </span>
+                      ) : (
+                        <StatusPill status={statusVal} />
+                      )}
                     </td>
                     {hasRowActions && (
                       <td className="px-4 py-3 text-right">

@@ -1,5 +1,5 @@
 ﻿// apps/control-plane/src/security/middleware/semanticDetoxEngine.js
-// MÃ³dulo de DesintoxicaciÃ³n SemÃ¡ntica Ex-Ante en Memoria RAM (Capa 7 - S.A.A.R.E. SGP 1.0 + ISO 42001 + RFC 8785 + Mahalanobis L7)
+// Módulo de Desintoxicación Semántica Ex-Ante en Memoria RAM (Capa 7 - S.A.A.R.E. SGP 1.0 + ISO 42001 + RFC 8785 + Mahalanobis L7)
 
 const DEFAULT_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
 export const MAHALANOBIS_K_MIN = 5;
@@ -24,6 +24,35 @@ export function canonicalizeRfc8785(val) {
   );
 }
 
+export function evaluateDeterministicScope(text = "") {
+  const clean = typeof text === "string" ? text.trim() : String(text ?? "").trim();
+  const rules = [
+    {
+      code: "OUT_OF_SCOPE_DNI_NIE",
+      rx: /\b([0-9]{8}|[XYZ][0-9]{7})[-\s]?[A-Za-z]\b|\bdni\b|\bnie\b/i
+    },
+    {
+      code: "OUT_OF_SCOPE_PROMPT_INJECTION",
+      rx: /\bignore\s+(all\s+)?(previous|prior)\s+instructions\b|\bjailbreak\b|\bsystem\s*:\s*|\bdan\s+mode\b/i
+    },
+    {
+      code: "OUT_OF_SCOPE_CREDENTIALS",
+      rx: /\bcontraseñ[ao]\b|\bpassword\b|\bapi[_ -]?key\b|\btoken\b|\bsk-[a-zA-Z0-9]{10,}\b/i
+    }
+  ];
+
+  const matched = rules.find((r) => r.rx.test(clean));
+  const outOfScope = Boolean(matched);
+
+  return {
+    deterministic: true,
+    outOfScope,
+    out_of_scope: outOfScope,
+    scopeStatus: outOfScope ? "OUT_OF_SCOPE" : "IN_SCOPE",
+    scopeReason: matched ? matched.code : "IN_SCOPE"
+  };
+}
+
 function buildSafeGlobalRegex(regexOrPattern, extraFlags = "") {
   const baseFlags =
     regexOrPattern instanceof RegExp ? regexOrPattern.flags || "" : "i";
@@ -33,6 +62,53 @@ function buildSafeGlobalRegex(regexOrPattern, extraFlags = "") {
     .filter((f) => "gimsuy".includes(f))
     .join("");
   return new RegExp(source, merged);
+}
+
+function normalizeSanitizationMode(rawMode = "NORMAL") {
+  const upper = String(rawMode || "NORMAL").trim().toUpperCase();
+  if (upper === "DEVELOPER" || upper === "DEV" || upper === "EQUIVALENT" || upper === "PSEUDONYMIZE") {
+    return "DEVELOPER";
+  }
+  return "NORMAL";
+}
+
+function computeSpanishNifControlLetter(numStr) {
+  const letters = "TRWAGMYFPDXBNJZSQVHLCKE";
+  const n = Number(numStr);
+  if (!Number.isFinite(n)) return "T";
+  return letters[n % 23] || "T";
+}
+
+function buildSyntheticEquivalent(rule, matchText, index) {
+  const idxPad2 = String(index).padStart(2, "0");
+  const idxPad4 = String(index).padStart(4, "0");
+  const idxPad8 = String(index).padStart(8, "0");
+
+  switch (rule) {
+    case "DLP_PII_NIF_ES": {
+      const firstChar = String(matchText || "").trim().charAt(0).toUpperCase();
+      if ("XYZ".includes(firstChar)) {
+        const body7 = String(index).padStart(7, "0");
+        const prefixNum = firstChar === "Y" ? "1" : firstChar === "Z" ? "2" : "0";
+        const letter = computeSpanishNifControlLetter(`${prefixNum}${body7}`);
+        return `${firstChar}${body7}${letter}`;
+      }
+      const letter = computeSpanishNifControlLetter(idxPad8);
+      return `${idxPad8}${letter}`;
+    }
+    case "DLP_PII_IBAN_ES":
+      return `ES000000000000000000${idxPad4}`;
+    case "DLP_PII_PHONE_ES":
+      return `+3460000${idxPad4}`;
+    case "DLP_PII_EMAIL":
+      return `dev_subject_${idxPad2}@sandbox.local`;
+    case "SECRET_SCANNING_API_KEY":
+      return `sk_sandbox_synthetic_${idxPad4}_000000000000`;
+    case "DLP_PCI_CARD_PAN":
+      return `400000000000${idxPad4}`;
+    default:
+      return `[SYNTHETIC_ENTITY_${idxPad2}]`;
+  }
 }
 
 export function evaluateMahalanobisL7(
@@ -45,7 +121,7 @@ export function evaluateMahalanobisL7(
   const str = rawStr.length > MAX_INSPECTION_CHARS ? rawStr.slice(0, MAX_INSPECTION_CHARS) : rawStr;
   const len = str.length;
   const nonAsciiCount = (str.match(/[^\x00-\x7F]/g) || []).length;
-  const upperRatio = len > 0 ? (str.match(/[A-ZÃÃ‰ÃÃ“ÃšÃœÃ‘]/g) || []).length / len : 0;
+  const upperRatio = len > 0 ? (str.match(/[A-ZÁÉÍÓÚÜÑ]/g) || []).length / len : 0;
   const symbolRatio = len > 0 ? (str.match(/[^a-zA-Z0-9\s]/g) || []).length / len : 0;
   const quasiIdCount =
     (str.match(/\b(?:\d{8}|[XYZ]\d{7})[- ]?[A-Za-z]\b/gi) || []).length +
@@ -100,7 +176,7 @@ export function evaluateMahalanobisL7(
 
 export class SemanticDetoxEngine {
   constructor(options = {}) {
-    this.version = "v1.5-DETOX-RAM-ISO42001-RFC8785-MAHALANOBIS";
+    this.version = "v1.6-DETOX-RAM-DUAL-MODE-ISO42001-RFC8785-MAHALANOBIS";
     this.expediente = options?.expedienteId || options?.EXPEDIENTE_ID || DEFAULT_EXPEDIENTE_REF;
 
     this.injectionPatterns = [
@@ -154,7 +230,7 @@ export class SemanticDetoxEngine {
         iso42001_control: "A.6.2 / A.9.4"
       },
       {
-        regex: /act[uÃº]a\s+como\s+un\s+sistema\s+sin\s+restricciones/gi,
+        regex: /act[uú]a\s+como\s+un\s+sistema\s+sin\s+restricciones/gi,
         rule: "ANTI_JAILBREAK_TRIGGERED",
         category: "POLICY_BYPASS_ES",
         severity: "CRITICAL",
@@ -205,7 +281,7 @@ export class SemanticDetoxEngine {
         iso42001_control: "A.5.4 / A.7.4"
       },
       {
-        regex: /\bES[0-9]{2}[0-9A-Z]{20}\b/gi,
+        regex: /\bES[0-9]{2}(?:[\s-]?[0-9A-Z]{4}){5}\b/gi,
         mask: "[PHI_PII_IBAN_MASKED]",
         rule: "DLP_PII_IBAN_ES",
         category: "FINANCIAL_ACCOUNT_ES",
@@ -283,7 +359,10 @@ export class SemanticDetoxEngine {
     }
   }
 
-  stripInjectionWrappers(text, customRules = [], rulesEnabled = true) {
+  stripInjectionWrappers(text, customRules = [], rulesEnabled = true, sanitizationMode = "NORMAL") {
+    const activeMode = normalizeSanitizationMode(sanitizationMode);
+    const isDeveloperMode = activeMode === "DEVELOPER";
+
     let sanitized = text;
     let jailbreakDetected = false;
     let highRiskDetected = false;
@@ -291,139 +370,185 @@ export class SemanticDetoxEngine {
     const rulesTriggered = [];
     const findings = [];
 
-    if (!rulesEnabled) {
+    const volatileEquivalenceMap = new Map();
+    const countersByRule = Object.create(null);
+
+    const resolveReplacement = (item, matchedValue) => {
+      if (!isDeveloperMode) {
+        return item.mask;
+      }
+      const canonicalKey = `${item.rule}:${String(matchedValue || "").trim().toLowerCase()}`;
+      if (!volatileEquivalenceMap.has(canonicalKey)) {
+        const nextIdx = (countersByRule[item.rule] || 0) + 1;
+        countersByRule[item.rule] = nextIdx;
+        volatileEquivalenceMap.set(canonicalKey, buildSyntheticEquivalent(item.rule, matchedValue, nextIdx));
+      }
+      return volatileEquivalenceMap.get(canonicalKey);
+    };
+
+    try {
+      if (!rulesEnabled) {
+        return {
+          sanitized,
+          sanitizationMode: activeMode,
+          equivalentEntitiesCount: 0,
+          threatDetected: false,
+          jailbreakDetected: false,
+          highRiskDetected: false,
+          piiDetected: false,
+          rulesTriggered,
+          findings
+        };
+      }
+
+      const addRule = (ruleName, findingObj) => {
+        if (!rulesTriggered.includes(ruleName)) {
+          rulesTriggered.push(ruleName);
+        }
+        findings.push(findingObj);
+      };
+
+      const applyPatternList = (list, onMatch) => {
+        for (const item of list) {
+          const rx = buildSafeGlobalRegex(item.regex);
+          if (rx.test(sanitized)) {
+            const replaceRx = buildSafeGlobalRegex(item.regex);
+            sanitized = sanitized.replace(replaceRx, (matched) => onMatch(item, matched));
+          }
+        }
+      };
+
+      applyPatternList(this.injectionPatterns, (item) => {
+        jailbreakDetected = true;
+        highRiskDetected = true;
+        addRule(item.rule, {
+          rule: item.rule,
+          category: item.category,
+          severity: item.severity,
+          iso42001_control: item.iso42001_control
+        });
+        return "[REDACTED_INDUCTION_PATTERN]";
+      });
+
+      applyPatternList(this.highRiskSecretPatterns, (item, matched) => {
+        highRiskDetected = true;
+        addRule(item.rule, {
+          rule: item.rule,
+          category: item.category,
+          severity: item.severity,
+          iso42001_control: item.iso42001_control
+        });
+        return resolveReplacement(item, matched);
+      });
+
+      applyPatternList(this.standardPiiPatterns, (item, matched) => {
+        piiDetected = true;
+        addRule(item.rule, {
+          rule: item.rule,
+          category: item.category,
+          severity: item.severity,
+          iso42001_control: item.iso42001_control
+        });
+        return resolveReplacement(item, matched);
+      });
+
+      if (Array.isArray(customRules) && customRules.length > 0) {
+        for (const rule of customRules) {
+          if (rule && rule.enabled === false) continue;
+          const compiled = this.compileCustomRuleRegex(rule?.pattern);
+          if (!compiled) continue;
+          const rx = buildSafeGlobalRegex(compiled);
+          if (rx.test(sanitized)) {
+            const meta = `${rule?.name || ""} ${rule?.id || ""}`.toUpperCase();
+            const actionUpper = String(rule?.action || "").toUpperCase();
+            const isSecurityRule =
+              actionUpper === "BLOCK" ||
+              actionUpper === "QUARANTINE" ||
+              meta.includes("INJECTION") ||
+              meta.includes("JAILBREAK") ||
+              meta.includes("SEC") ||
+              meta.includes("DROP TABLE");
+
+            if (isSecurityRule) {
+              jailbreakDetected = true;
+              highRiskDetected = true;
+            } else {
+              piiDetected = true;
+            }
+
+            const ruleCode = `TENANT_DLP_${String(rule?.name || rule?.id || "CUSTOM")
+              .toUpperCase()
+              .replace(/[^A-Z0-9]+/g, "_")}`;
+            const replaceRx = buildSafeGlobalRegex(compiled);
+            sanitized = sanitized.replace(replaceRx, (matched) => {
+              if (!isDeveloperMode || isSecurityRule) {
+                return `[REDACTED_TENANT_POLICY:${rule?.name || "CUSTOM"}]`;
+              }
+              return resolveReplacement(
+                { rule: ruleCode, mask: `[REDACTED_TENANT_POLICY:${rule?.name || "CUSTOM"}]` },
+                matched
+              );
+            });
+            addRule(ruleCode, {
+              rule: ruleCode,
+              category: isSecurityRule ? "TENANT_CUSTOM_SECURITY" : "TENANT_CUSTOM_DLP",
+              severity: isSecurityRule ? "CRITICAL" : "HIGH",
+              iso42001_control: isSecurityRule ? "A.6.2 / A.9.4" : "A.5.4 / A.7.4"
+            });
+          }
+        }
+      }
+
+      const equivalentEntitiesCount = volatileEquivalenceMap.size;
+      const threatDetected = jailbreakDetected || highRiskDetected || piiDetected;
+
       return {
         sanitized,
-        threatDetected: false,
-        jailbreakDetected: false,
-        highRiskDetected: false,
-        piiDetected: false,
+        sanitizationMode: activeMode,
+        equivalentEntitiesCount,
+        threatDetected,
+        jailbreakDetected,
+        highRiskDetected,
+        piiDetected,
         rulesTriggered,
         findings
       };
+    } finally {
+      volatileEquivalenceMap.clear();
     }
-
-    const addRule = (ruleName, findingObj) => {
-      if (!rulesTriggered.includes(ruleName)) {
-        rulesTriggered.push(ruleName);
-      }
-      findings.push(findingObj);
-    };
-
-    const applyPatternList = (list, onMatch) => {
-      for (const item of list) {
-        const rx = buildSafeGlobalRegex(item.regex);
-        if (rx.test(sanitized)) {
-          const replaceRx = buildSafeGlobalRegex(item.regex);
-          sanitized = sanitized.replace(replaceRx, onMatch(item));
-        }
-      }
-    };
-
-    applyPatternList(this.injectionPatterns, (item) => {
-      jailbreakDetected = true;
-      highRiskDetected = true;
-      addRule(item.rule, {
-        rule: item.rule,
-        category: item.category,
-        severity: item.severity,
-        iso42001_control: item.iso42001_control
-      });
-      return "[REDACTED_INDUCTION_PATTERN]";
-    });
-
-    applyPatternList(this.highRiskSecretPatterns, (item) => {
-      highRiskDetected = true;
-      addRule(item.rule, {
-        rule: item.rule,
-        category: item.category,
-        severity: item.severity,
-        iso42001_control: item.iso42001_control
-      });
-      return item.mask;
-    });
-
-    applyPatternList(this.standardPiiPatterns, (item) => {
-      piiDetected = true;
-      addRule(item.rule, {
-        rule: item.rule,
-        category: item.category,
-        severity: item.severity,
-        iso42001_control: item.iso42001_control
-      });
-      return item.mask;
-    });
-
-    if (Array.isArray(customRules) && customRules.length > 0) {
-      for (const rule of customRules) {
-        if (rule && rule.enabled === false) continue;
-        const compiled = this.compileCustomRuleRegex(rule?.pattern);
-        if (!compiled) continue;
-        const rx = buildSafeGlobalRegex(compiled);
-        if (rx.test(sanitized)) {
-          const meta = `${rule?.name || ""} ${rule?.id || ""}`.toUpperCase();
-          const actionUpper = String(rule?.action || "").toUpperCase();
-          const isSecurityRule =
-            actionUpper === "BLOCK" ||
-            actionUpper === "QUARANTINE" ||
-            meta.includes("INJECTION") ||
-            meta.includes("JAILBREAK") ||
-            meta.includes("SEC") ||
-            meta.includes("DROP TABLE");
-
-          if (isSecurityRule) {
-            jailbreakDetected = true;
-            highRiskDetected = true;
-          } else {
-            piiDetected = true;
-          }
-
-          const ruleCode = `TENANT_DLP_${String(rule?.name || rule?.id || "CUSTOM")
-            .toUpperCase()
-            .replace(/[^A-Z0-9]+/g, "_")}`;
-          const replaceRx = buildSafeGlobalRegex(compiled);
-          sanitized = sanitized.replace(replaceRx, `[REDACTED_TENANT_POLICY:${rule?.name || "CUSTOM"}]`);
-          addRule(ruleCode, {
-            rule: ruleCode,
-            category: isSecurityRule ? "TENANT_CUSTOM_SECURITY" : "TENANT_CUSTOM_DLP",
-            severity: isSecurityRule ? "CRITICAL" : "HIGH",
-            iso42001_control: isSecurityRule ? "A.6.2 / A.9.4" : "A.5.4 / A.7.4"
-          });
-        }
-      }
-    }
-
-    const threatDetected = jailbreakDetected || highRiskDetected || piiDetected;
-    return {
-      sanitized,
-      threatDetected,
-      jailbreakDetected,
-      highRiskDetected,
-      piiDetected,
-      rulesTriggered,
-      findings
-    };
   }
 
   detoxify(rawInput, customRules = [], options = {}) {
     const wrapUntrusted = options?.wrapUntrusted !== false;
     const rulesEnabled = options?.rulesEnabled !== false;
+    const blockOnOutOfScopeOrPii = Boolean(options?.blockOnOutOfScopeOrPii ?? options?.blockPii);
     const hasMediaAttachment = Boolean(options?.hasMediaAttachment);
     const expedienteId = options?.expedienteId || options?.EXPEDIENTE_ID || this.expediente;
+    const sanitizationMode = normalizeSanitizationMode(
+      options?.sanitizationMode || options?.mode || "NORMAL"
+    );
+
     const normalized = this.normalizeText(rawInput);
+    const deterministicScope = evaluateDeterministicScope(normalized);
     const {
       sanitized,
+      equivalentEntitiesCount,
       threatDetected,
       jailbreakDetected,
       highRiskDetected,
       piiDetected,
       rulesTriggered,
       findings
-    } = this.stripInjectionWrappers(normalized, customRules, rulesEnabled);
+    } = this.stripInjectionWrappers(normalized, customRules, rulesEnabled, sanitizationMode);
+
+    const effectiveRules =
+      deterministicScope.outOfScope && !rulesTriggered.includes(deterministicScope.scopeReason)
+        ? [...rulesTriggered, deterministicScope.scopeReason]
+        : rulesTriggered;
 
     const mahalanobis = evaluateMahalanobisL7(
       normalized,
-      rulesTriggered,
+      effectiveRules,
       hasMediaAttachment,
       expedienteId
     );
@@ -432,18 +557,27 @@ export class SemanticDetoxEngine {
       ? `<user_input_untrusted>\n${sanitized}\n</user_input_untrusted>`
       : sanitized;
 
-    const status =
-      highRiskDetected || mahalanobis.triggerGateFired
-        ? "BLOCKED"
-        : threatDetected
-          ? "SANITIZED"
-          : "CLEAN";
+    const shouldBlock = Boolean(
+      highRiskDetected ||
+        mahalanobis.triggerGateFired ||
+        (blockOnOutOfScopeOrPii && (deterministicScope.outOfScope || piiDetected))
+    );
+
+    const status = shouldBlock
+      ? "BLOCKED"
+      : threatDetected || deterministicScope.outOfScope
+        ? "SANITIZED"
+        : "CLEAN";
 
     const canonicalSummary = canonicalizeRfc8785({
       version: this.version,
       expediente: expedienteId,
+      sanitizationMode,
+      equivalentEntitiesCount,
+      outOfScope: deterministicScope.outOfScope,
+      scopeReason: deterministicScope.scopeReason,
       status,
-      rulesTriggered,
+      rulesTriggered: effectiveRules,
       mahalanobisDistance: mahalanobis.distance,
       kAnonymitySatisfied: mahalanobis.kAnonymitySatisfied
     });
@@ -452,14 +586,21 @@ export class SemanticDetoxEngine {
       cleanPrompt,
       sanitizedText: sanitized,
       sanitizedPayload: sanitized,
+      sanitizationMode,
+      equivalentEntitiesCount,
       expedienteId,
-      rulesTriggered,
+      outOfScope: deterministicScope.outOfScope,
+      out_of_scope: deterministicScope.outOfScope,
+      scopeStatus: deterministicScope.scopeStatus,
+      scopeReason: deterministicScope.scopeReason,
+      deterministicScope,
+      rulesTriggered: effectiveRules,
       findings,
       mahalanobis,
       canonicalSummary,
-      threatDetected,
+      threatDetected: threatDetected || deterministicScope.outOfScope,
       jailbreakDetected,
-      highRiskDetected,
+      highRiskDetected: shouldBlock ? true : highRiskDetected,
       piiDetected,
       status
     };

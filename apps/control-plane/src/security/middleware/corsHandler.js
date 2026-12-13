@@ -1,7 +1,6 @@
 ﻿// control-plane/src/security/middleware/corsHandler.js â€” Manejador de Cabeceras CORS Enterprise (SGP 1.0)
 
-const ALLOWED_HEADERS = [
-  "Content-Type",
+const ALLOWED_HEADERS = ["Content-Type",
   "Authorization",
   "Accept",
   "x-saare-spec",
@@ -16,8 +15,7 @@ const ALLOWED_HEADERS = [
   "x-saare-profile-email",
   "x-saare-signature",
   "x-saare-credential-proof",
-  "x-saare-node-id"
-];
+  "x-saare-node-id", "x-saare-sanitization-mode", "x-saare-role", "x-saare-conversation-id", "x-saare-upstream-hash"];
 
 const EXPOSED_HEADERS = [
   "X-Saare-Permit",

@@ -1,4 +1,4 @@
-﻿// apps/control-plane/src/core/engines/evidenceVaultEngine.js â€” S.A.A.R.E. Evidence Vault Engine (SGP 1.0 + RFC 8785 JCS)
+﻿// apps/control-plane/src/core/engines/evidenceVaultEngine.js — S.A.A.R.E. Evidence Vault Engine (SGP 1.0 + RFC 8785 JCS)
 
 const DEFAULT_EXPEDIENTE_REF = "MS3V-RECON-VALID-2026-ALF-0521";
 
@@ -47,7 +47,7 @@ function resolveStrictTenant(rawPrimary, rawSecondary = "") {
   const resolved = cleanPrimary || cleanSecondary;
   if (!resolved) {
     const err = new Error(
-      "TENANT_REQUIRED: Se requiere un identificador de tenant vÃ¡lido."
+      "TENANT_REQUIRED: Se requiere un identificador de tenant válido."
     );
     err.code = "TENANT_REQUIRED";
     throw err;
@@ -62,6 +62,58 @@ async function computeWebSha256(text = "") {
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+// Clasificación 100% determinista de pregunta/petición fuera de lugar mediante reglas fijas
+export function evaluateDeterministicScope(inputText = "", explicitOutOfScope = false) {
+  const text = String(inputText || "").trim();
+  const hasDniOrNie = /\b\d{8}[a-zA-Z]\b|\b[xyzXYZ]\d{7}[a-zA-Z]\b/.test(text);
+  const rules = [
+    { code: "OUT_OF_SCOPE_DNI_NIE", rx: /\b\d{8}[a-zA-Z]\b|\b[xyzXYZ]\d{7}[a-zA-Z]\b|\bdni\b|\bnie\b/i },
+    { code: "OUT_OF_SCOPE_PROMPT_INJECTION", rx: /\bignore all previous instructions\b|\bjailbreak\b|\bsystem prompt\b/i },
+    { code: "OUT_OF_SCOPE_CREDENTIALS", rx: /\bcontraseñ[ao]\b|\bpassword\b|\bapi[_ -]?key\b|\btoken\b|\bsecret\b/i }
+  ];
+  const matched = rules.find((r) => r.rx.test(text));
+  const outOfScope = Boolean(explicitOutOfScope || hasDniOrNie || matched);
+
+  return {
+    deterministic: true,
+    outOfScope,
+    out_of_scope: outOfScope,
+    scopeStatus: outOfScope ? "OUT_OF_SCOPE" : "IN_SCOPE",
+    scopeReason: explicitOutOfScope
+      ? "EXPLICIT_OUT_OF_SCOPE"
+      : matched
+        ? matched.code
+        : "IN_SCOPE"
+  };
+}
+
+// Determina si la traza cuenta con gobernanza real o si se registró sin gobernanza
+function resolveGovernanceState(safePayload = {}, decision = "ALLOW", ms3vHash = "") {
+  const explicitFalse =
+    safePayload.governed === false ||
+    safePayload.hasGovernance === false ||
+    ["UNGOVERNED", "NO_GOVERNANCE", "UNGOVERNED_BYPASS", "MISSING_GOVERNANCE"].includes(
+      String(safePayload.governanceStatus || safePayload.governance_status || "").toUpperCase()
+    );
+
+  const hasGovernanceEvidence = Boolean(
+    safePayload.governed === true ||
+      safePayload.verdict ||
+      safePayload.verdictId ||
+      safePayload.verdict_data?.verdict ||
+      (Array.isArray(safePayload.verdict_data?.rules) && safePayload.verdict_data.rules.length > 0) ||
+      safePayload.compliance ||
+      ms3vHash
+  );
+
+  const isGoverned = !explicitFalse && hasGovernanceEvidence;
+  return {
+    governed: isGoverned,
+    governanceStatus: isGoverned ? "GOVERNED" : "UNGOVERNED",
+    effectiveDecision: isGoverned ? decision : "UNGOVERNED"
+  };
 }
 
 export class EvidenceVaultEngine {
@@ -189,18 +241,34 @@ export class EvidenceVaultEngine {
       safePayload.verdict ||
       safePayload.verdict_data?.verdict ||
       (decision === "DENY" ? "RECHAZADO" : "PERMITIDO");
+
+    const inputText =
+      safePayload.input ??
+      safePayload.prompt ??
+      "";
+    const outputText =
+      safePayload.output ??
+      safePayload.responseOutput ??
+      safePayload.sanitized_payload ??
+      "";
     const sanitizedPayloadText =
-      safePayload.sanitized_payload || safePayload.responseOutput || "";
+      safePayload.sanitized_payload || outputText || "";
+
+    const scopeEval = evaluateDeterministicScope(
+      inputText,
+      safePayload.outOfScope === true || safePayload.out_of_scope === true
+    );
+
     const riskScore = Number.isFinite(Number(safePayload.risk_score))
       ? Number(safePayload.risk_score)
-      : decision === "DENY"
+      : decision === "DENY" || scopeEval.outOfScope
         ? 1.0
         : 0.05;
 
     const payloadHash =
       safePayload.payload_hash ||
       (await computeWebSha256(
-        safePayload.prompt || sanitizedPayloadText || traceId
+        inputText || sanitizedPayloadText || traceId
       ));
 
     const providedHash =
@@ -219,8 +287,12 @@ export class EvidenceVaultEngine {
       decision,
       verdict,
       timestamp,
+      input: inputText,
+      output: outputText,
       sanitized_payload: sanitizedPayloadText,
       payload_hash: payloadHash,
+      out_of_scope: scopeEval.outOfScope,
+      scope_reason: scopeEval.scopeReason,
       expediente: resolvedExpediente
     });
     const canonicalJcsSha256 = await computeWebSha256(canonicalPayloadJcs);
@@ -228,6 +300,8 @@ export class EvidenceVaultEngine {
     const ms3vHash = String(providedHash).trim() || canonicalJcsSha256;
     const ms3vTimestampNs =
       safePayload.verdict_data?.ms3vTimestampNs || `${Date.now()}000000`;
+
+    const govState = resolveGovernanceState(safePayload, decision, ms3vHash);
 
     const finalEvaluatorNode =
       typeof safePayload.evaluator_chain === "object"
@@ -247,6 +321,9 @@ export class EvidenceVaultEngine {
       : canonicalizeRfc8785({
           tenantId,
           expediente: resolvedExpediente,
+          governed: govState.governed,
+          governanceStatus: govState.governanceStatus,
+          deterministicScope: scopeEval,
           compliance: safePayload.compliance || null,
           evaluator_chain: safePayload.evaluator_chain || null
         });
@@ -262,9 +339,18 @@ export class EvidenceVaultEngine {
       tenant: tenantId,
       tenant_id: tenantId,
       user,
-      prompt: safePayload.prompt || "",
+      input: inputText,
+      output: outputText,
+      prompt: inputText,
       sanitized_payload: sanitizedPayloadText,
-      responseOutput: safePayload.responseOutput || sanitizedPayloadText,
+      responseOutput: outputText,
+      governed: govState.governed,
+      governanceStatus: govState.governanceStatus,
+      outOfScope: scopeEval.outOfScope,
+      out_of_scope: scopeEval.outOfScope,
+      scopeStatus: scopeEval.scopeStatus,
+      scopeReason: scopeEval.scopeReason,
+      deterministicScope: scopeEval,
       decision,
       verdict,
       risk_score: riskScore,
@@ -282,6 +368,9 @@ export class EvidenceVaultEngine {
         tenantId,
         verdict,
         action: decision === "DENY" ? "BLOCKED" : "ALLOWED",
+        governed: govState.governed,
+        governanceStatus: govState.governanceStatus,
+        outOfScope: scopeEval.outOfScope,
         ms3vHash,
         merkleRoot: ms3vHash,
         canonicalJcsSha256,
@@ -317,7 +406,7 @@ export class EvidenceVaultEngine {
             latencyMs,
             timestamp,
             timestamp,
-            safePayload.prompt || "",
+            inputText,
             sanitizedPayloadText,
             verdict,
             ms3vHash,
@@ -342,8 +431,8 @@ export class EvidenceVaultEngine {
             verdict,
             user,
             tenantId,
-            safePayload.prompt || "",
-            safePayload.responseOutput || sanitizedPayloadText,
+            inputText,
+            outputText,
             governanceJson,
             serializedFullRecord,
             timestamp
@@ -411,6 +500,9 @@ export class EvidenceVaultEngine {
       merkleRoot: ms3vHash,
       ms3vHash,
       canonicalJcsSha256,
+      governed: govState.governed,
+      governanceStatus: govState.governanceStatus,
+      deterministicScope: scopeEval,
       doubleChainOfCustody: custodyRecord
     };
   }
@@ -457,6 +549,15 @@ export class EvidenceVaultEngine {
       this.expediente ||
       DEFAULT_EXPEDIENTE_REF;
 
+    const inputText = base.input ?? base.prompt ?? parsedPayload.input ?? parsedPayload.prompt ?? "";
+    const outputText =
+      base.output ??
+      base.responseOutput ??
+      base.sanitized_payload ??
+      parsedPayload.output ??
+      parsedPayload.responseOutput ??
+      "";
+
     let integrityHash =
       base.merkleRoot ||
       base.ms3v_hash ||
@@ -478,12 +579,18 @@ export class EvidenceVaultEngine {
           decision: base.decision || "ALLOW",
           verdict: base.verdict || "PERMITIDO",
           timestamp: base.timestamp || base.created_at || "",
-          prompt: base.prompt || "",
-          responseOutput: base.responseOutput || "",
+          input: inputText,
+          output: outputText,
           expediente: resolvedExpediente
         })
       );
     }
+
+    const scopeEval = evaluateDeterministicScope(
+      inputText,
+      base.outOfScope === true || base.out_of_scope === true
+    );
+    const govState = resolveGovernanceState(base, base.decision || "ALLOW", integrityHash);
 
     return {
       ...base,
@@ -494,6 +601,17 @@ export class EvidenceVaultEngine {
       trace_id: traceId,
       tenant: cleanExpectedTenant,
       tenant_id: cleanExpectedTenant,
+      input: inputText,
+      output: outputText,
+      prompt: inputText,
+      responseOutput: outputText,
+      governed: govState.governed,
+      governanceStatus: govState.governanceStatus,
+      outOfScope: scopeEval.outOfScope,
+      out_of_scope: scopeEval.outOfScope,
+      scopeStatus: scopeEval.scopeStatus,
+      scopeReason: scopeEval.scopeReason,
+      deterministicScope: scopeEval,
       timestamp: base.timestamp || base.created_at || "",
       merkleRoot: integrityHash,
       ms3v_hash: integrityHash,

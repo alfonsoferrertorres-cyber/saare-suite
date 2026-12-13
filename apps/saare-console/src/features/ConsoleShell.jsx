@@ -1,6 +1,7 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useConsole } from '../config/context/ConsoleContext';
 import { EXECUTION_STATUS } from '../config/types/contracts';
+import { getSanitizationMode, setSanitizationMode } from '../services/api/apiService';
 import defaultSaareLogo from '../assets/logo-saare.jpg';
 
 const SHELL_PALETTE = {
@@ -78,7 +79,7 @@ function formatRoleLabel(role) {
   return ROLE_LABELS[clean] || clean.replace(/_/g, ' ');
 }
 
-export default function ConsoleShell({
+export default function ConsoleShell({ sanitizationMode, onChangeSanitizationMode,
   children,
   detailPanel = null,
   onLinkNode,
