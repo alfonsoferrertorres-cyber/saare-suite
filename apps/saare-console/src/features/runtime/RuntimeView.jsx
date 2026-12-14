@@ -374,8 +374,8 @@ export default function RuntimeView({
             <h2 style={{ margin: 0, color: '#f8fafc', fontSize: '1.15rem', fontWeight: '900' }}>
               Gobernanza Determinista &amp; Matriz GRC
             </h2>
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.76rem', color: '#94a3b8' }}>
-              Tenant activo: <strong style={{ color: '#e2e8f0' }}>{activeTenant}</strong> · Capa de
+            <p style={{ margin: '4px 0 0 0', fontSize: '0.76rem', color: '#cbd5e1' }}>
+              Tenant activo: <strong style={{ color: '#ffffff' }}>{activeTenant}</strong> · Capa de
               seguridad determinista en memoria volátil
             </p>
           </div>
@@ -955,7 +955,7 @@ export default function RuntimeView({
         <h3 style={{ margin: '0 0 6px 0', color: '#34d399', fontSize: '1.05rem', fontWeight: '900' }}>
           AUDITORÍA E INTEGRIDAD — CADENA DE CUSTODIA DE CÓDIGOS COBRADOS
         </h3>
-        <p style={{ margin: '0 0 14px 0', fontSize: '0.76rem', color: '#94a3b8' }}>
+        <p style={{ margin: '0 0 14px 0', fontSize: '0.76rem', color: '#cbd5e1' }}>
           {canAudit
             ? 'Verifica si un código o asiento cobrado permanece bajo cadena de custodia íntegra o si ha sido modificado o extraviado.'
             : 'Requiere perfil de auditoría o seguridad para ejecutar verificaciones periciales.'}
@@ -1059,7 +1059,7 @@ export default function RuntimeView({
           <h4 style={{ margin: '0 0 4px 0', color: '#f8fafc', fontSize: '0.9rem', fontWeight: '900' }}>
             PROCESOS DE ANÁLISIS Y CERTIFICACIÓN
           </h4>
-          <p style={{ margin: '0 0 12px 0', fontSize: '0.75rem', color: '#94a3b8' }}>
+          <p style={{ margin: '0 0 12px 0', fontSize: '0.75rem', color: '#cbd5e1' }}>
             Selecciona una acción para generar su informe en pantalla.
           </p>
 
@@ -1134,7 +1134,7 @@ export default function RuntimeView({
             >
               <div>
                 <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: '900' }}>{reportModal.title}</h3>
-                <p style={{ margin: '4px 0 0 0', fontSize: '0.72rem', color: '#94a3b8' }}>
+                <p style={{ margin: '4px 0 0 0', fontSize: '0.72rem', color: '#cbd5e1' }}>
                   Tenant: {reportModal.tenant} · Emitido: {reportModal.generatedAt} · Tiempo:{' '}
                   {reportModal.elapsed}
                 </p>

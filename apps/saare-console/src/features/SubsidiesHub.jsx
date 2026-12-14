@@ -1,4 +1,4 @@
-﻿import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import * as CryptoModule from '../services/cryptoService';
 import { saareFetch } from '../services/api/apiService';
 import { api } from '../services/api/legacyApi';
@@ -144,7 +144,7 @@ export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
 
       <div style={{ background: '#020617', border: '1px solid #334155', padding: '16px', borderRadius: '8px', marginBottom: '20px' }}>
         <label style={{ display: 'block', fontSize: '0.78rem', color: '#38bdf8', fontWeight: '800', marginBottom: '8px' }}>
-          SELECCIONAR PROGRAMA DE SUBVENCI├ôN:
+          SELECCIONAR PROGRAMA DE SUBVENCIÓN:
         </label>
         <select
           value={selectedGrant}

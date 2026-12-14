@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { StatusPill } from '../../components/SharedUI';
 import { useExtensionBridge } from '../../hooks/useExtensionBridge';
 import { apiService, sanitizeTenantCode, isValidTenantCode } from '../../services/api/apiService';
@@ -331,7 +331,7 @@ export default function EvidenceView({
       <div className="flex flex-col justify-between gap-4 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center">
         <div>
           <h2 className="text-xl font-bold text-white">Evidencias Forenses Capa 7</h2>
-          <p className="text-sm text-zinc-400">
+          <p className="text-sm text-slate-700">
             Trazas inmutables de{' '}
             <span className="font-mono text-zinc-200">{normalizedTenant || 'SIN_TENANT'}</span> (
             {filteredTraces.length} registros) · Volcado:{' '}

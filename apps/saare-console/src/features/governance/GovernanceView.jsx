@@ -293,7 +293,7 @@ export default function GovernanceView({
           <h2 className="text-xl font-bold tracking-tight text-white">
             Gobernanza Determinista &amp; Matriz GRC
           </h2>
-          <p className="text-sm text-zinc-400">
+          <p className="text-sm text-slate-700">
             Tenant activo: <span className="font-mono text-zinc-200">{normalizedTenantId}</span> ·
             Trust Anchor: <span className="font-mono text-zinc-300">{API_ENDPOINTS?.vaultAnchor || '—'}</span>
           </p>
