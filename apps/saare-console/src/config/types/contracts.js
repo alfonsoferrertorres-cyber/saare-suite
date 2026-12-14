@@ -133,6 +133,7 @@ export const CONSOLE_ACTIONS = Object.freeze({
   TOGGLE_DIRECTIVE: 'TOGGLE_DIRECTIVE',
   TOGGLE_TENANT_RULES: 'TOGGLE_TENANT_RULES',
   TRIGGER_KILL_SWITCH: 'TRIGGER_KILL_SWITCH',
+  PURGE_RAM_SESSION: 'PURGE_RAM_SESSION',
   SYNC_VAULT: 'SYNC_VAULT',
   VERIFY_SIGNATURE: 'VERIFY_SIGNATURE',
   VERIFY_MERKLE_INCLUSION: 'VERIFY_MERKLE_INCLUSION',
@@ -157,6 +158,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     CONSOLE_ACTIONS.TOGGLE_DIRECTIVE,
     CONSOLE_ACTIONS.TOGGLE_TENANT_RULES,
     CONSOLE_ACTIONS.TRIGGER_KILL_SWITCH,
+    CONSOLE_ACTIONS.PURGE_RAM_SESSION,
     CONSOLE_ACTIONS.SYNC_VAULT,
     CONSOLE_ACTIONS.VERIFY_SIGNATURE,
     CONSOLE_ACTIONS.VERIFY_MERKLE_INCLUSION,
@@ -177,6 +179,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     CONSOLE_ACTIONS.TOGGLE_DIRECTIVE,
     CONSOLE_ACTIONS.TOGGLE_TENANT_RULES,
     CONSOLE_ACTIONS.TRIGGER_KILL_SWITCH,
+    CONSOLE_ACTIONS.PURGE_RAM_SESSION,
     CONSOLE_ACTIONS.SYNC_VAULT,
     CONSOLE_ACTIONS.VERIFY_SIGNATURE,
     CONSOLE_ACTIONS.VERIFY_MERKLE_INCLUSION,
@@ -251,45 +254,48 @@ function normalizeSeverityCode(rawSeverity = '') {
 }
 
 export function normalizeNodeStatus(raw = {}, fallbackTenant = '') {
-  const statusRaw = String(raw.status || '').trim().toUpperCase();
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const statusRaw = String(src.status || '').trim().toUpperCase();
   const isHealthy =
     statusRaw === 'HEALTHY' ||
     statusRaw === 'OPERATIVO' ||
     statusRaw === 'OK' ||
-    raw.ok === true;
+    src.ok === true;
 
   return {
-    nodeId: pickFirstString(raw.nodeId, raw.node, raw.service, 'SAARE-EDGE-PEP'),
-    tenantId: pickFirstString(raw.tenantId, raw.tenant, fallbackTenant),
-    mode: pickFirstString(raw.mode, 'FAIL-CLOSED'),
+    nodeId: pickFirstString(src.nodeId, src.node, src.service, 'SAARE-EDGE-PEP'),
+    tenantId: pickFirstString(src.tenantId, src.tenant, fallbackTenant),
+    mode: pickFirstString(src.mode, 'FAIL-CLOSED'),
     status: isHealthy ? 'OPERATIVO' : statusRaw || 'NO_DISPONIBLE',
     healthy: isHealthy,
-    latencyP99Ms: Number(raw.latencyP99Ms ?? raw.latencyMs ?? 0) || 0,
-    activePolicies: Number(raw.activePolicies ?? raw.activeScenarios ?? 0) || 0,
-    trustAnchor: pickFirstString(raw.trustAnchor),
-    vaultSource: pickFirstString(raw.vaultSource),
+    latencyP99Ms: Number(src.latencyP99Ms ?? src.latencyMs ?? 0) || 0,
+    activePolicies: Number(src.activePolicies ?? src.activeScenarios ?? 0) || 0,
+    trustAnchor: pickFirstString(src.trustAnchor),
+    vaultSource: pickFirstString(src.vaultSource),
     checkedAt: new Date().toISOString()
   };
 }
 
 export function normalizeTraceRecord(raw = {}, fallbackTenant = '') {
+  const src = raw && typeof raw === 'object' ? raw : {};
   const evidenceId = pickFirstString(
-    raw.evidenceId,
-    raw.evidence_id,
-    raw.traceId,
-    raw.trace_id,
-    raw.id
+    src.evidenceId,
+    src.evidence_id,
+    src.traceId,
+    src.trace_id,
+    src.id
   );
   const hash = pickFirstString(
-    raw.hash,
-    raw.chainHash,
-    raw.chain_hash,
-    raw.ms3vIntegrityHash,
-    raw.ms3v_hash,
-    raw.sha256
+    src.hash,
+    src.chainHash,
+    src.chain_hash,
+    src.ms3vIntegrityHash,
+    src.ms3v_hash,
+    src.sanitized_payload_hash,
+    src.sha256
   );
-  const batchId = pickFirstString(raw.batchId, raw.batch_id, raw.merkleBatchId);
-  const tsaRaw = String(raw.tsaStatus || raw.tsa_status || '').trim().toUpperCase();
+  const batchId = pickFirstString(src.batchId, src.batch_id, src.merkleBatchId);
+  const tsaRaw = String(src.tsaStatus || src.tsa_status || '').trim().toUpperCase();
 
   let lifecycle = EVIDENCE_LIFECYCLE.CREATED;
   if (tsaRaw === 'TSA_VERIFIED' || tsaRaw === 'QUALIFIED_CONFIRMED') {
@@ -298,91 +304,100 @@ export function normalizeTraceRecord(raw = {}, fallbackTenant = '') {
     lifecycle = EVIDENCE_LIFECYCLE.SEALED_FALLBACK_LOCAL;
   } else if (batchId) {
     lifecycle = EVIDENCE_LIFECYCLE.BATCHED;
-  } else if (raw.signature || raw.ed25519Signature) {
+  } else if (src.signature || src.ed25519Signature) {
     lifecycle = EVIDENCE_LIFECYCLE.SIGNED;
   } else if (hash) {
     lifecycle = EVIDENCE_LIFECYCLE.HASHED;
   }
 
   const signatureStatus =
-    raw.signatureVerified === true || raw.merkleVerified === true
+    src.signatureVerified === true || src.merkleVerified === true
       ? EXECUTION_STATUS.VERIFIED
-      : raw.signatureVerified === false
+      : src.signatureVerified === false
         ? EXECUTION_STATUS.FAILED
         : EXECUTION_STATUS.NOT_RUN;
 
-  const ts = pickFirstString(raw.timestamp, raw.created_at, raw.createdAt);
-  const promptPreview = pickFirstString(raw.prompt, raw.instruction, raw.promptPreview, '—');
+  const ts = pickFirstString(src.timestamp, src.created_at, src.createdAt, src.timestamp_utc);
+  const promptPreview = pickFirstString(
+    src.prompt,
+    src.instruction,
+    src.promptPreview,
+    src.sanitized_payload,
+    '—'
+  );
+  const sanitizedInRam = Boolean(src.sanitizedInRam ?? src.sanitized);
 
   return {
     id: evidenceId || deterministicFallbackId(`${fallbackTenant}|${ts}|${hash}|${promptPreview}`),
     evidenceId,
-    traceId: pickFirstString(raw.traceId, raw.trace_id, evidenceId),
-    tenantId: pickFirstString(raw.tenantId, raw.tenant_id, raw.tenant, fallbackTenant),
-    user: pickFirstString(raw.user, raw.actor, raw.user_email),
+    traceId: pickFirstString(src.traceId, src.trace_id, evidenceId),
+    tenantId: pickFirstString(src.tenantId, src.tenant_id, src.tenant, fallbackTenant),
+    user: pickFirstString(src.user, src.actor, src.user_email),
     timestamp: ts,
     promptPreview,
     verdict: normalizeVerdictCode(
-      raw.verdict || raw.decision,
-      Boolean(raw.blocked),
-      Boolean(raw.sanitizedInRam || raw.sanitized)
+      src.verdict || src.decision,
+      Boolean(src.blocked),
+      sanitizedInRam
     ),
-    rawVerdict: pickFirstString(raw.verdict, raw.decision, 'ALLOW'),
-    policyVersion: pickFirstString(raw.policyVersion, raw.policy_version, raw.scenarioId, 'SGP-1.0'),
+    rawVerdict: pickFirstString(src.verdict, src.decision, 'ALLOW'),
+    policyVersion: pickFirstString(src.policyVersion, src.policy_version, src.scenarioId, 'SGP-1.0'),
     hash,
     signatureStatus,
     batchId,
     tsaStatus: tsaRaw || (batchId ? 'TSA_PENDING' : 'NOT_RUN'),
     lifecycle,
     lifecycleLabel: EVIDENCE_LIFECYCLE_LABELS[lifecycle] || lifecycle,
-    latencyMs: Number(raw.latencyMs ?? raw.latency_ms ?? 0) || 0,
-    provider: pickFirstString(raw.provider, raw.modelProvider),
-    reason: pickFirstString(raw.reason, raw.blockReason, raw.message)
+    latencyMs: Number(src.latencyMs ?? src.latency_ms ?? 0) || 0,
+    provider: pickFirstString(src.provider, src.modelProvider),
+    reason: pickFirstString(src.reason, src.blockReason, src.message)
   };
 }
 
 export function normalizeComplianceFinding(raw = {}, index = 0) {
+  const src = raw && typeof raw === 'object' ? raw : {};
   const id = pickFirstString(
-    raw.id,
-    raw.findingId,
-    raw.code,
+    src.id,
+    src.findingId,
+    src.code,
     `FND-${String(index + 1).padStart(3, '0')}`
   );
   return {
     id,
-    title: pickFirstString(raw.title, raw.control, raw.summary, 'Hallazgo de control'),
-    framework: pickFirstString(raw.framework, raw.standard, raw.norma, 'ISO/IEC 42001'),
-    severity: normalizeSeverityCode(raw.severity || raw.risk),
-    status: pickFirstString(raw.status, 'OPEN').toUpperCase(),
-    owner: pickFirstString(raw.owner, raw.assignee, raw.actor, '—'),
-    updatedAt: pickFirstString(raw.updatedAt, raw.updated_at, raw.timestamp, ''),
-    detail: pickFirstString(raw.detail, raw.description, raw.reason, '')
+    title: pickFirstString(src.title, src.control, src.summary, 'Hallazgo de control'),
+    framework: pickFirstString(src.framework, src.standard, src.norma, 'ISO/IEC 42001'),
+    severity: normalizeSeverityCode(src.severity || src.risk),
+    status: pickFirstString(src.status, 'OPEN').toUpperCase(),
+    owner: pickFirstString(src.owner, src.assignee, src.actor, '—'),
+    updatedAt: pickFirstString(src.updatedAt, src.updated_at, src.timestamp, ''),
+    detail: pickFirstString(src.detail, src.description, src.reason, '')
   };
 }
 
 export function normalizeGovernanceSummary(raw = {}, fallbackTenant = '') {
-  const controlsEffective = Number(raw.controlsEffective ?? raw.compliantControls ?? 0) || 0;
-  const controlsWithIssues = Number(raw.controlsWithIssues ?? raw.partialControls ?? 0) || 0;
-  const controlsPending = Number(raw.controlsPending ?? raw.nonCompliantControls ?? 0) || 0;
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const controlsEffective = Number(src.controlsEffective ?? src.compliantControls ?? 0) || 0;
+  const controlsWithIssues = Number(src.controlsWithIssues ?? src.partialControls ?? 0) || 0;
+  const controlsPending = Number(src.controlsPending ?? src.nonCompliantControls ?? 0) || 0;
   const totalControls =
-    Number(raw.totalControls ?? controlsEffective + controlsWithIssues + controlsPending) || 0;
+    Number(src.totalControls ?? controlsEffective + controlsWithIssues + controlsPending) || 0;
 
   const compliancePercent =
-    raw.complianceScore !== undefined && raw.complianceScore !== null
-      ? Number(raw.complianceScore) || 0
+    src.complianceScore !== undefined && src.complianceScore !== null
+      ? Number(src.complianceScore) || 0
       : totalControls > 0
         ? Number(((controlsEffective / totalControls) * 100).toFixed(1))
         : 0;
 
-  const findings = Array.isArray(raw.findings)
-    ? raw.findings.map((item, idx) => normalizeComplianceFinding(item, idx))
+  const findings = Array.isArray(src.findings)
+    ? src.findings.map((item, idx) => normalizeComplianceFinding(item, idx))
     : [];
 
   return {
-    tenantId: pickFirstString(raw.tenantId, raw.tenant, fallbackTenant),
-    openRisks: Number(raw.openRisks ?? 0) || 0,
-    controlsTested: Number(raw.controlsTested ?? totalControls) || 0,
-    auditFindings: Number(raw.auditFindings ?? findings.length) || 0,
+    tenantId: pickFirstString(src.tenantId, src.tenant, fallbackTenant),
+    openRisks: Number(src.openRisks ?? 0) || 0,
+    controlsTested: Number(src.controlsTested ?? totalControls) || 0,
+    auditFindings: Number(src.auditFindings ?? findings.length) || 0,
     complianceScore: compliancePercent,
     controlsBreakdown: {
       total: totalControls,
@@ -390,47 +405,48 @@ export function normalizeGovernanceSummary(raw = {}, fallbackTenant = '') {
       withIssues: controlsWithIssues,
       pending: controlsPending
     },
-    trendSeries: Array.isArray(raw.trendSeries) ? raw.trendSeries : [],
-    riskMatrix: Array.isArray(raw.riskMatrix) ? raw.riskMatrix : [],
+    trendSeries: Array.isArray(src.trendSeries) ? src.trendSeries : [],
+    riskMatrix: Array.isArray(src.riskMatrix) ? src.riskMatrix : [],
     findings
   };
 }
 
 export function normalizeVerdictResponse(raw = {}, options = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
   const isSimulation = Boolean(options.simulation);
-  const enforcement = raw.enforcement && typeof raw.enforcement === 'object' ? raw.enforcement : {};
-  const inference = raw.inference && typeof raw.inference === 'object' ? raw.inference : {};
-  const sanitizedInRam = Boolean(enforcement.sanitizedInRam ?? raw.sanitizedInRam);
+  const enforcement = src.enforcement && typeof src.enforcement === 'object' ? src.enforcement : {};
+  const inference = src.inference && typeof src.inference === 'object' ? src.inference : {};
+  const sanitizedInRam = Boolean(enforcement.sanitizedInRam ?? src.sanitizedInRam);
 
   const verdict = normalizeVerdictCode(
-    enforcement.verdict || raw.decision || raw.verdict,
-    raw.decision === 'DENY' || raw.success === false,
+    enforcement.verdict || src.decision || src.verdict,
+    src.decision === 'DENY' || src.success === false,
     sanitizedInRam
   );
 
   const traceId = pickFirstString(
-    raw.trace_id,
-    raw.traceId,
-    raw.evidence_id,
+    src.trace_id,
+    src.traceId,
+    src.evidence_id,
     enforcement.traceId
   );
 
   const hash = pickFirstString(
     enforcement.ms3vIntegrityHash,
-    raw.hash,
-    raw.chainHash,
-    raw.evidence_hash
+    src.hash,
+    src.chainHash,
+    src.evidence_hash
   );
 
-  const rawVerdictUpper = String(raw.verdict || enforcement.verdict || '').trim().toUpperCase();
-  const httpStatus = Number(raw.httpStatus ?? raw.status ?? 0) || 0;
+  const rawVerdictUpper = String(src.verdict || enforcement.verdict || '').trim().toUpperCase();
+  const httpStatus = Number(src.httpStatus ?? src.status ?? 0) || 0;
   const isTransportOrAuthFailure =
     httpStatus === 401 ||
     httpStatus >= 500 ||
     rawVerdictUpper === 'UNAUTHORIZED_401' ||
     rawVerdictUpper === 'FAIL_CLOSED' ||
     rawVerdictUpper === 'LOCAL_SIDECAR_UNREACHABLE' ||
-    (Boolean(raw.error) && verdict === L7_VERDICTS.DENY && !traceId);
+    (Boolean(src.error) && verdict === L7_VERDICTS.DENY && !traceId);
 
   return {
     ok: !isTransportOrAuthFailure && verdict !== L7_VERDICTS.DENY,
@@ -438,30 +454,31 @@ export function normalizeVerdictResponse(raw = {}, options = {}) {
     executionStatus: isTransportOrAuthFailure ? EXECUTION_STATUS.FAILED : EXECUTION_STATUS.VERIFIED,
     httpStatus,
     verdict,
-    rawDecision: pickFirstString(raw.decision, enforcement.verdict, verdict),
+    rawDecision: pickFirstString(src.decision, enforcement.verdict, verdict),
     traceId,
-    evidenceId: pickFirstString(raw.evidence_id, raw.evidenceId, traceId),
-    tenantId: pickFirstString(raw.tenant, raw.tenant_id, options.tenantId),
+    evidenceId: pickFirstString(src.evidence_id, src.evidenceId, traceId),
+    tenantId: pickFirstString(src.tenant, src.tenant_id, options.tenantId),
     hash,
-    latencyMs: Number(enforcement.latencyMs ?? raw.latencyMs ?? raw.latency_ms ?? 0) || 0,
-    piiDetected: Boolean(enforcement.piiDetected ?? raw.piiDetected ?? raw.threat_detected),
+    latencyMs: Number(enforcement.latencyMs ?? src.latencyMs ?? src.latency_ms ?? 0) || 0,
+    piiDetected: Boolean(enforcement.piiDetected ?? src.piiDetected ?? src.threat_detected),
     sanitizedInRam,
-    provider: pickFirstString(inference.provider, raw.provider, isSimulation ? 'SIMULATOR_RAM' : ''),
-    responseContent: pickFirstString(inference.responseContent, raw.responseContent, raw.output),
-    rulesApplied: Array.isArray(raw.rulesApplied)
-      ? raw.rulesApplied
+    provider: pickFirstString(inference.provider, src.provider, isSimulation ? 'SIMULATOR_RAM' : ''),
+    responseContent: pickFirstString(inference.responseContent, src.responseContent, src.output),
+    rulesApplied: Array.isArray(src.rulesApplied)
+      ? src.rulesApplied
       : Array.isArray(enforcement.rulesApplied)
         ? enforcement.rulesApplied
         : [],
-    error: pickFirstString(raw.error, isTransportOrAuthFailure ? raw.message : ''),
-    message: pickFirstString(raw.message, raw.error)
+    error: pickFirstString(src.error, isTransportOrAuthFailure ? src.message : ''),
+    message: pickFirstString(src.message, src.error)
   };
 }
 
 export function normalizeBatchSealResponse(raw = {}, fallbackTenant = '') {
-  const batchId = pickFirstString(raw.batchId, raw.batch_id);
-  const merkleRoot = pickFirstString(raw.merkleRoot, raw.merkle_root, raw.root);
-  const tsaStatusRaw = String(raw.tsaStatus || raw.tsa_status || raw.tsaMode || '')
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const batchId = pickFirstString(src.batchId, src.batch_id, src.seal_id);
+  const merkleRoot = pickFirstString(src.merkleRoot, src.merkle_root, src.root, src.receipt_hash);
+  const tsaStatusRaw = String(src.tsaStatus || src.tsa_status || src.tsaMode || src.status || '')
     .trim()
     .toUpperCase();
 
@@ -489,38 +506,39 @@ export function normalizeBatchSealResponse(raw = {}, fallbackTenant = '') {
     lifecycle,
     lifecycleLabel: EVIDENCE_LIFECYCLE_LABELS[lifecycle] || lifecycle,
     batchId,
-    tenantId: pickFirstString(raw.tenantId, raw.tenant, fallbackTenant),
+    tenantId: pickFirstString(src.tenantId, src.tenant, fallbackTenant),
     merkleRoot,
-    leavesCount: Number(raw.leavesCount ?? raw.count ?? raw.totalLeaves ?? 0) || 0,
+    leavesCount: Number(src.leavesCount ?? src.count ?? src.totalLeaves ?? 0) || 0,
     tsaStatus: tsaStatusRaw || (batchId ? 'TSA_PENDING' : 'FAILED'),
-    tsaTokenRef: pickFirstString(raw.tsaTokenRef, raw.tsaReference, raw.rfc3161Token),
-    custodyQuorum: pickFirstString(raw.custodyQuorum, raw.custodyMode, '2-DE-3'),
-    sealedAt: pickFirstString(raw.sealedAt, raw.timestamp, new Date().toISOString()),
+    tsaTokenRef: pickFirstString(src.tsaTokenRef, src.tsaReference, src.rfc3161Token),
+    custodyQuorum: pickFirstString(src.custodyQuorum, src.custodyMode, '2-DE-3'),
+    sealedAt: pickFirstString(src.sealedAt, src.timestamp, src.timestamp_utc, new Date().toISOString()),
     error: ok
       ? ''
-      : pickFirstString(raw.error, raw.message, 'No se pudo completar el sellado del lote.'),
-    raw
+      : pickFirstString(src.error, src.message, 'No se pudo completar el sellado del lote.'),
+    raw: src
   };
 }
 
 export function normalizeSignatureVerifyResponse(raw = {}, targetHash = '') {
+  const src = raw && typeof raw === 'object' ? raw : {};
   const confirmed =
-    raw.verified === true ||
-    raw.valid === true ||
-    String(raw.status || '').toUpperCase() === 'VERIFIED';
+    src.verified === true ||
+    src.valid === true ||
+    String(src.status || '').toUpperCase() === 'VERIFIED';
 
   return {
-    operation: pickFirstString(raw.operation, 'VERIFY_ED25519'),
+    operation: pickFirstString(src.operation, 'VERIFY_ED25519'),
     status: confirmed ? EXECUTION_STATUS.VERIFIED : EXECUTION_STATUS.FAILED,
     verified: confirmed,
-    traceId: pickFirstString(raw.trace_id, raw.traceId),
-    keyId: pickFirstString(raw.key_id, raw.keyId),
-    payloadDigest: pickFirstString(raw.payload_digest, raw.leafHash, targetHash),
-    merkleRoot: pickFirstString(raw.merkleRoot, raw.merkle_root),
-    verificationMethod: pickFirstString(raw.verification_method, 'ED25519'),
-    verifiedAt: confirmed ? pickFirstString(raw.verified_at, new Date().toISOString()) : '',
+    traceId: pickFirstString(src.trace_id, src.traceId),
+    keyId: pickFirstString(src.key_id, src.keyId),
+    payloadDigest: pickFirstString(src.payload_digest, src.leafHash, targetHash),
+    merkleRoot: pickFirstString(src.merkleRoot, src.merkle_root),
+    verificationMethod: pickFirstString(src.verification_method, 'ED25519'),
+    verifiedAt: confirmed ? pickFirstString(src.verified_at, new Date().toISOString()) : '',
     error: confirmed
       ? ''
-      : pickFirstString(raw.error, raw.message, 'Verificación no confirmada por el servidor.')
+      : pickFirstString(src.error, src.message, 'Verificación no confirmada por el servidor.')
   };
 }

@@ -13,6 +13,7 @@ import { ReportExportModal } from './components/ReportExportModal';
 import SeatsManagementModal from './components/SeatsManagementModal';
 import { SubsidiesHub } from './features/SubsidiesHub';
 import { VolatileSessionPanel } from './components/VolatileSessionPanel';
+import { RamShieldPanel } from './components/ram-shield/RamShieldPanel';
 import Login from './Login';
 import { SAARE_CONFIG } from './config/saareState';
 import {
@@ -752,7 +753,11 @@ function SaareConsoleContent() {
 
       closeAllInternalModals();
       setShowSeatsModal(false);
-      try { if (window.history?.replaceState) window.history.replaceState({}, document.title, window.location.pathname); } catch {}
+      try {
+        if (window.history?.replaceState) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+      } catch {}
       setUserEmail(cleanEmail);
       setUserRole(cleanRole);
       setTenantId(cleanTenant);
@@ -885,6 +890,10 @@ function SaareConsoleContent() {
     setMasterCodeInput('');
     setAuthError('');
     setIsNodeLinked(false);
+    setEvidences([]);
+    setTestResult(null);
+    setSimulationResult(null);
+    setLastSealedBatch(null);
     triggerGovernance('Sesión cerrada.');
   }, [clearSession, triggerGovernance, closeAllInternalModals]);
 
@@ -1403,64 +1412,92 @@ function SaareConsoleContent() {
       )}
 
       {currentRouteId === 'runtime' && (
-        <RuntimeView
-          tenantId={normalizedTenant}
-          userEmail={userEmail}
-          userRole={userRole}
-          isNodeLinked={isNodeLinked}
-          onOpenDeployHub={openDeployHubWithTenant}
-          testPrompt={testPrompt}
-          setTestPrompt={setTestPrompt}
-          testResult={testResult}
-          simulationRunning={simulationRunning}
-          simulationResult={simulationResult}
-          onRunTestPrompt={async (promptOverride) => {
-            if (!ensureNodeLinkedOrPrompt()) return null;
-            const targetPrompt = String(promptOverride ?? testPrompt ?? '').trim();
-            if (!targetPrompt) return null;
-            setIsEvaluating(true);
-            try {
-              const res = await apiService.interceptPrompt(
-                {
-                  prompt: targetPrompt,
-                  tenant: normalizedTenant,
-                  user: userEmail,
-                  role: userRole
-                },
-                { tenant: normalizedTenant, user: userEmail, role: userRole }
-              );
-              setTestResult(res);
-              await fetchTelemetryOnce();
-              return res;
-            } finally {
-              setIsEvaluating(false);
-            }
-          }}
-          onRunSimulation={async (scenarioPayload = {}) => {
-            if (!ensureNodeLinkedOrPrompt()) return null;
-            setSimulationRunning(true);
-            try {
-              const res = await apiService.interceptPrompt(
-                {
-                  prompt:
-                    scenarioPayload.prompt ||
-                    'Simulación de guardia L7: verificar aislamiento multitenant y prevención PII.',
-                  scenario: scenarioPayload.scenario || 'SIMULATION_GUARD',
-                  simulation: true,
-                  tenant: normalizedTenant,
-                  user: userEmail,
-                  role: userRole
-                },
-                { tenant: normalizedTenant, user: userEmail, role: userRole }
-              );
-              setSimulationResult(res);
-              await fetchTelemetryOnce();
-              return res;
-            } finally {
-              setSimulationRunning(false);
-            }
-          }}
-        />
+        <>
+          <RamShieldPanel
+            promptText={testPrompt}
+            onSendBlindPayload={async (blindText) => {
+              if (!ensureNodeLinkedOrPrompt()) return null;
+              const targetPrompt = String(blindText ?? '').trim();
+              if (!targetPrompt) return null;
+              setTestPrompt(targetPrompt);
+              setIsEvaluating(true);
+              try {
+                const res = await apiService.interceptPrompt(
+                  {
+                    prompt: targetPrompt,
+                    tenant: normalizedTenant,
+                    user: userEmail,
+                    role: userRole
+                  },
+                  { tenant: normalizedTenant, user: userEmail, role: userRole }
+                );
+                setTestResult(res);
+                await fetchTelemetryOnce();
+                return res;
+              } finally {
+                setIsEvaluating(false);
+              }
+            }}
+          />
+          <RuntimeView
+            tenantId={normalizedTenant}
+            userEmail={userEmail}
+            userRole={userRole}
+            isNodeLinked={isNodeLinked}
+            onOpenDeployHub={openDeployHubWithTenant}
+            testPrompt={testPrompt}
+            setTestPrompt={setTestPrompt}
+            testResult={testResult}
+            simulationRunning={simulationRunning}
+            simulationResult={simulationResult}
+            onRunTestPrompt={async (promptOverride) => {
+              if (!ensureNodeLinkedOrPrompt()) return null;
+              const targetPrompt = String(promptOverride ?? testPrompt ?? '').trim();
+              if (!targetPrompt) return null;
+              setIsEvaluating(true);
+              try {
+                const res = await apiService.interceptPrompt(
+                  {
+                    prompt: targetPrompt,
+                    tenant: normalizedTenant,
+                    user: userEmail,
+                    role: userRole
+                  },
+                  { tenant: normalizedTenant, user: userEmail, role: userRole }
+                );
+                setTestResult(res);
+                await fetchTelemetryOnce();
+                return res;
+              } finally {
+                setIsEvaluating(false);
+              }
+            }}
+            onRunSimulation={async (scenarioPayload = {}) => {
+              if (!ensureNodeLinkedOrPrompt()) return null;
+              setSimulationRunning(true);
+              try {
+                const res = await apiService.interceptPrompt(
+                  {
+                    prompt:
+                      scenarioPayload.prompt ||
+                      'Simulación de guardia L7: verificar aislamiento multitenant y prevención PII.',
+                    scenario: scenarioPayload.scenario || 'SIMULATION_GUARD',
+                    simulation: true,
+                    tenant: normalizedTenant,
+                    user: userEmail,
+                    role: userRole
+                  },
+                  { tenant: normalizedTenant, user: userEmail, role: userRole }
+                );
+                setSimulationResult(res);
+                await fetchTelemetryOnce();
+                return res;
+              } finally {
+                setSimulationRunning(false);
+              }
+            }}
+          />
+        </>
       )}
 
       {currentRouteId === 'administration' && (

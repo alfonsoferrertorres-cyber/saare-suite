@@ -18,6 +18,7 @@ import { TelemetryServer } from "./src/api/services/telemetryServer.js";
 import { DeploymentManager } from "./src/core/engines/stateMachine.js";
 import { runChatGovernancePipeline } from "./src/core/pipeline/chatGovernance.js";
 import { DistributedRateLimiter } from "./src/security/middleware/rateLimiter.js";
+import { handleAuditSealRequest } from "./src/api/auditSeal.ts";
 
 const rateLimiter = new DistributedRateLimiter(60000, 100);
 
@@ -4298,6 +4299,23 @@ export default {
             description
           }
         }, 201, corsHeaders);
+      }
+
+      if ((path === "/api/v1/audit/seal" || path === "/v1/audit/seal" || path === "/audit/seal") && method === "POST") {
+        if (env?.DB) {
+          await ensureD1TablesExist(env.DB);
+        }
+        const sealRes = await handleAuditSealRequest(request, {
+          DB: env?.DB,
+          SAARE_VAULT_KV: kv
+        });
+        const headers = new Headers(sealRes.headers);
+        Object.entries(corsHeaders).forEach(([k, v]) => headers.set(k, v));
+        return new Response(sealRes.body, {
+          status: sealRes.status,
+          statusText: sealRes.statusText,
+          headers
+        });
       }
 
       return jsonResponse({ error: "NOT_FOUND", message: `Ruta no encontrada: ${path}` }, 404, corsHeaders);

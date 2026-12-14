@@ -198,7 +198,11 @@ importers:
         specifier: 4.168.0
         version: 4.168.0(@cloudflare/workers-types@5.20261123.1)(@types/node@26.6.7)
 
-  apps/l7-proxy-extension: {}
+  apps/l7-proxy-extension:
+    dependencies:
+      '@saare/l7-core-ts':
+        specifier: workspace:*
+        version: link:../../packages/saare-l7-core-ts
 
   apps/saare-console:
     dependencies:
@@ -214,6 +218,9 @@ importers:
       '@saare/entitlements':
         specifier: workspace:*
         version: link:../../packages/entitlements
+      '@saare/l7-core-ts':
+        specifier: workspace:*
+        version: link:../../packages/saare-l7-core-ts
       '@saare/tenant-context':
         specifier: workspace:*
         version: link:../../packages/tenant-context
@@ -344,6 +351,8 @@ importers:
         version: link:../tenant-context
 
   packages/entitlements: {}
+
+  packages/saare-l7-core-ts: {}
 
   packages/tenant-context: {}
 

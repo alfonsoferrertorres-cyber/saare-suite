@@ -1,50 +1,51 @@
 {
-  "name": "saare-console",
-  "private": true,
-  "version": "1.0.0",
-  "type": "module",
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "cf:types": "wrangler types",
-    "cf:build": "npm run build",
-    "cf:deploy:preview": "npm run build && wrangler pages deploy dist --branch preview",
-    "cf:deploy:prod": "npm run build && wrangler pages deploy dist --branch main",
-    "deps:master": "npm ci && bash ./scripts/master-deps.sh"
-  },
-  "dependencies": {
-    "@saare/ai-orchestrator": "workspace:*",
-    "@saare/audit-ledger": "workspace:*",
-    "@saare/boundary-validator": "workspace:*",
-    "@saare/entitlements": "workspace:*",
-    "@saare/tenant-context": "workspace:*",
-    "@tanstack/react-table": "^8.20.5",
-    "clsx": "^2.1.1",
-    "dompurify": "^3.4.17",
-    "jspdf": "^2.5.2",
-    "jspdf-autotable": "^3.8.4",
-    "lucide-react": "^0.460.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "tailwind-merge": "^2.5.4",
-    "zod": "^3.23.8"
-  },
-  "devDependencies": {
-    "@types/dompurify": "^3.0.5",
-    "@types/node": "^22.10.2",
-    "@types/react": "^18.3.1",
-    "@types/react-dom": "^18.3.1",
-    "@vitejs/plugin-react": "^4.3.4",
-    "autoprefixer": "^10.4.20",
-    "postcss": "^8.4.49",
-    "tailwindcss": "^3.4.17",
-    "typescript": "^5.7.2",
-    "vite": "^5.4.11",
-    "wrangler": "^3.99.0"
-  },
-  "engines": {
-    "node": ">=20.0.0"
-  }
+    "name":  "saare-console",
+    "private":  true,
+    "version":  "1.0.0",
+    "type":  "module",
+    "scripts":  {
+                    "dev":  "vite",
+                    "build":  "vite build",
+                    "preview":  "vite preview",
+                    "typecheck":  "tsc --noEmit",
+                    "cf:types":  "wrangler types",
+                    "cf:build":  "npm run build",
+                    "cf:deploy:preview":  "npm run build \u0026\u0026 wrangler pages deploy dist --branch preview",
+                    "cf:deploy:prod":  "npm run build \u0026\u0026 wrangler pages deploy dist --branch main",
+                    "deps:master":  "npm ci \u0026\u0026 bash ./scripts/master-deps.sh"
+                },
+    "dependencies":  {
+                         "@saare/ai-orchestrator":  "workspace:*",
+                         "@saare/audit-ledger":  "workspace:*",
+                         "@saare/boundary-validator":  "workspace:*",
+                         "@saare/entitlements":  "workspace:*",
+                         "@saare/tenant-context":  "workspace:*",
+                         "@tanstack/react-table":  "^8.20.5",
+                         "clsx":  "^2.1.1",
+                         "dompurify":  "^3.4.17",
+                         "jspdf":  "^2.5.2",
+                         "jspdf-autotable":  "^3.8.4",
+                         "lucide-react":  "^0.460.0",
+                         "react":  "^18.3.1",
+                         "react-dom":  "^18.3.1",
+                         "tailwind-merge":  "^2.5.4",
+                         "zod":  "^3.23.8",
+                         "@saare/l7-core-ts":  "workspace:*"
+                     },
+    "devDependencies":  {
+                            "@types/dompurify":  "^3.0.5",
+                            "@types/node":  "^22.10.2",
+                            "@types/react":  "^18.3.1",
+                            "@types/react-dom":  "^18.3.1",
+                            "@vitejs/plugin-react":  "^4.3.4",
+                            "autoprefixer":  "^10.4.20",
+                            "postcss":  "^8.4.49",
+                            "tailwindcss":  "^3.4.17",
+                            "typescript":  "^5.7.2",
+                            "vite":  "^5.4.11",
+                            "wrangler":  "^3.99.0"
+                        },
+    "engines":  {
+                    "node":  "\u003e=20.0.0"
+                }
 }
