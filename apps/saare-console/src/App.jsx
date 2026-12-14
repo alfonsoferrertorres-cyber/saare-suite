@@ -266,19 +266,31 @@ function SaareConsoleContent() {
         sessionStorage.getItem('saare_explicit_logout') === '1' ||
         localStorage.getItem('saare_explicit_logout') === '1';
       if (loggedOut) return false;
-      const hasToken = Boolean(
+
+      const rawToken = String(
         sessionStorage.getItem('saare_token') ||
           sessionStorage.getItem('saare_auth_token') ||
           localStorage.getItem('saare_token') ||
           localStorage.getItem('saare_auth_token') ||
-          initialSession?.token
-      );
-      return (
-        hasToken &&
-        localStorage.getItem('saare_consent_accepted') === 'true' &&
-        Boolean(initialTenant) &&
-        Boolean(ctxUserEmail || initialSession?.email)
-      );
+          initialSession?.token ||
+          ''
+      ).trim();
+
+      const rawEmail = String(
+        ctxUserEmail ||
+          initialSession?.email ||
+          sessionStorage.getItem('saare_user_email') ||
+          localStorage.getItem('saare_user_email') ||
+          ''
+      )
+        .trim()
+        .toLowerCase();
+
+      const hasValidToken = rawToken.length >= 8;
+      const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail);
+      const hasConsent = localStorage.getItem('saare_consent_accepted') === 'true';
+
+      return hasValidToken && hasValidEmail && hasConsent && Boolean(initialTenant);
     } catch {
       return false;
     }
