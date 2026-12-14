@@ -14,6 +14,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let previousLoadedTenant = '';
   let currentSource = 'DEFAULT';
+  let isUserEditing = false;
+  let pendingRemoteConfig = null;
 
   const sanitizeTenant = (id = '') =>
     String(id || '')
@@ -90,10 +92,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const populateFields = (cfg) => {
     if (!cfg || typeof cfg !== 'object') return;
+    if (isUserEditing) {
+      pendingRemoteConfig = cfg;
+      return;
+    }
+
     currentSource = cfg.configSource || currentSource;
 
-    const urlVal = cfg.gatewayUrl || cfg.gateway || cfg.apiUrl;
-    if (urlVal && gatewayInput) gatewayInput.value = urlVal;
+    const urlVal = String(cfg.gatewayUrl || cfg.gateway || cfg.apiUrl || '').trim();
+    if (urlVal && gatewayInput) {
+      gatewayInput.value = urlVal;
+    }
 
     const cleanTenant = sanitizeTenant(cfg.tenantId);
     if (cleanTenant) {
@@ -101,11 +110,34 @@ document.addEventListener('DOMContentLoaded', () => {
       previousLoadedTenant = cleanTenant;
     }
 
-    if (cfg.browserProfile && browserProfileInput) browserProfileInput.value = cfg.browserProfile;
-    if (cfg.clientProfile && clientProfileInput) clientProfileInput.value = cfg.clientProfile;
-    if (typeof cfg.apiKey === 'string' && apiKeyInput) apiKeyInput.value = cfg.apiKey;
-    if (typeof cfg.userEmail === 'string' && userEmailInput) userEmailInput.value = cfg.userEmail;
-    if (typeof cfg.failClosed === 'boolean' && failClosedInput) failClosedInput.checked = cfg.failClosed;
+    const bProf = String(cfg.browserProfile || '').trim();
+    if (bProf && browserProfileInput) {
+      browserProfileInput.value = bProf;
+    }
+
+    const cProf = String(cfg.clientProfile || '').trim();
+    if (cProf && clientProfileInput) {
+      clientProfileInput.value = cProf;
+    }
+
+    // Solo rellena apiKey / userEmail si vienen no vacíos, o si el campo está vacío y explícitamente se limpia
+    if (typeof cfg.apiKey === 'string' && apiKeyInput) {
+      const incomingKey = cfg.apiKey.trim();
+      if (incomingKey || !apiKeyInput.value.trim()) {
+        apiKeyInput.value = incomingKey;
+      }
+    }
+
+    if (typeof cfg.userEmail === 'string' && userEmailInput) {
+      const incomingEmail = cfg.userEmail.trim();
+      if (incomingEmail || !userEmailInput.value.trim()) {
+        userEmailInput.value = incomingEmail;
+      }
+    }
+
+    if (typeof cfg.failClosed === 'boolean' && failClosedInput) {
+      failClosedInput.checked = cfg.failClosed;
+    }
 
     if (cleanTenant && syncStatusEl) {
       const isSynced = Boolean(cfg.synced || cfg.hasLicenseKey || cfg.hasManagedPolicy);
@@ -120,6 +152,28 @@ document.addEventListener('DOMContentLoaded', () => {
       refreshTenantTelemetry(cleanTenant);
     }
   };
+
+  [
+    gatewayInput,
+    tenantInput,
+    browserProfileInput,
+    clientProfileInput,
+    apiKeyInput,
+    userEmailInput
+  ].forEach((el) => {
+    if (!el) return;
+    el.addEventListener('focus', () => {
+      isUserEditing = true;
+    });
+    el.addEventListener('blur', () => {
+      isUserEditing = false;
+      if (pendingRemoteConfig) {
+        const nextCfg = pendingRemoteConfig;
+        pendingRemoteConfig = null;
+        populateFields(nextCfg);
+      }
+    });
+  });
 
   const readLocalStorageFallback = () => {
     if (!chrome?.storage?.local?.get) return;
@@ -206,6 +260,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   form?.addEventListener('submit', (e) => {
     e.preventDefault();
+    isUserEditing = false;
+    pendingRemoteConfig = null;
 
     const cleanTenant = sanitizeTenant(tenantInput?.value || '');
     if (!cleanTenant) {
@@ -250,7 +306,14 @@ document.addEventListener('DOMContentLoaded', () => {
         },
         (resp) => {
           if (!chrome.runtime?.lastError && resp?.success && resp.config) {
-            populateFields(resp.config);
+            const mergedResp = {
+              ...finalConfig,
+              ...resp.config,
+              apiKey: resp.config.apiKey || finalConfig.apiKey,
+              userEmail: resp.config.userEmail || finalConfig.userEmail,
+              tenantId: sanitizeTenant(resp.config.tenantId || finalConfig.tenantId)
+            };
+            populateFields(mergedResp);
             if (syncStatusEl) {
               syncStatusEl.textContent = `Nodo L7 sincronizado con [${cleanTenant}] a las ${syncedAt}.`;
               syncStatusEl.style.color = '#34D399';

@@ -218,7 +218,6 @@
       }
     });
 
-  // Doble check: si la primera llamada falla por suspensión del worker o red transitoria, despierta config y reintenta una vez más
   const inspectExAnte = async (text, userAction) => {
     const clean = normalizeText(text).trim();
     if (!clean || clean.length < 2) {
