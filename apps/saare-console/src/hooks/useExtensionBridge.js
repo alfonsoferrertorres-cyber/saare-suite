@@ -10,6 +10,56 @@ function normalizeTenant(raw) {
     .slice(0, 32);
 }
 
+function isAuditableBridgeTrace(item) {
+  if (!item || typeof item !== 'object') return false;
+
+  const rawVerdict = String(
+    item.verdict || item.final_decision || item.decision || item.status || ''
+  )
+    .trim()
+    .toUpperCase();
+
+  const hashVal = String(
+    item.hash ||
+      item.ms3v_hash ||
+      item.canonical_jcs_sha256 ||
+      item.sha256 ||
+      item.merkleRoot ||
+      item.merkle_root ||
+      item.leafHash ||
+      item.evidenceHash ||
+      ''
+  ).trim();
+
+  const inputVal = String(
+    item.input ??
+      item.prompt ??
+      item.sanitizedPrompt ??
+      item.sanitized_payload ??
+      item.payload?.prompt ??
+      ''
+  ).trim();
+
+  const outputVal = String(
+    item.output ??
+      item.responseOutput ??
+      item.response ??
+      item.reason ??
+      item.error ??
+      ''
+  ).trim();
+
+  const isEmptySyncStatus =
+    ['NODE_SYNCED', 'NODO_SINCRONIZADO', 'NODE_LINKED', 'NODE_DISCONNECTED', 'SYNCED'].includes(
+      rawVerdict
+    ) &&
+    !hashVal &&
+    !inputVal &&
+    !outputVal;
+
+  return !isEmptySyncStatus;
+}
+
 export function useExtensionBridge(tenantId) {
   const [extensionConnected, setExtensionConnected] = useState(false);
   const [bridgeTraces, setBridgeTraces] = useState([]);
@@ -55,14 +105,14 @@ export function useExtensionBridge(tenantId) {
       setLastSyncAt(new Date().toISOString());
 
       if (Array.isArray(payload.traces)) {
-        const scoped = normalizedTenant
-          ? payload.traces.filter((t) => {
-              const tTenant = normalizeTenant(
-                t?.tenantId || t?.tenant_id || t?.tenant || ''
-              );
-              return tTenant === normalizedTenant;
-            })
-          : payload.traces;
+        const scoped = payload.traces.filter((t) => {
+          if (!isAuditableBridgeTrace(t)) return false;
+          if (!normalizedTenant) return true;
+          const tTenant = normalizeTenant(
+            t?.tenantId || t?.tenant_id || t?.tenant || ''
+          );
+          return tTenant === normalizedTenant;
+        });
         setBridgeTraces(scoped);
       }
     };

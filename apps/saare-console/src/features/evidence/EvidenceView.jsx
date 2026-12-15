@@ -180,7 +180,22 @@ export default function EvidenceView({
       }
 
       const ts = resolveTraceTimestamp(item);
-      const hash = resolveTraceHash(item);
+      const hash = String(resolveTraceHash(item) || '').trim();
+      const inputVal = String(resolveTraceInput(item) || '').trim();
+      const outputVal = String(resolveTraceOutput(item) || '').trim();
+      const rawVerdict = String(item?.verdict || item?.status || '').trim().toUpperCase();
+
+      // Excluir eventos repetidos de estado de sincronización sin payload auditado ni hash
+      const isEmptySyncEvent =
+        ['NODE_SYNCED', 'NODO_SINCRONIZADO', 'NODE_LINKED', 'NODE_DISCONNECTED', 'SYNCED'].includes(rawVerdict) &&
+        !hash &&
+        !inputVal &&
+        !outputVal;
+
+      if (isEmptySyncEvent) {
+        return;
+      }
+
       const target = resolveTraceTarget(item);
       const key =
         item.evidenceId ||
