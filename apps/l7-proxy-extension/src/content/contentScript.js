@@ -253,7 +253,7 @@ function saareLocalIsoRedact(text) {
 
   const triggerAlarmUi = (verdict = {}, originalPrompt = '') => {
     const localFindings = saareLocalIsoScan(originalPrompt);
-    const mergedVerdict = {
+    verdict = {
       ...verdict,
       sanitizedPrompt: verdict?.sanitizedPrompt || (localFindings.length ? saareLocalIsoRedact(originalPrompt) : ''),
       alarm: {
@@ -270,7 +270,6 @@ function saareLocalIsoRedact(text) {
         ]
       }
     };
-    verdict = mergedVerdict;
     if (typeof window.SAARE_L7_ALARM?.show === 'function') {
       try {
         window.SAARE_L7_ALARM.show(verdict, { originalPrompt });
@@ -475,6 +474,7 @@ function saareLocalIsoRedact(text) {
   const handleUiSendInterception = async (event, userAction) => {
     const editor = findPromptEditor(event.target);
     if (!editor || replayingElements.has(editor)) return;
+
     const activeEl = document.activeElement;
     const rawPrompt = readElementValue(editor) || readElementValue(activeEl) || String(activeEl?.innerText || activeEl?.value || '');
     const localFindings = saareLocalIsoScan(rawPrompt);
@@ -483,13 +483,8 @@ function saareLocalIsoRedact(text) {
       if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
       event.stopPropagation();
     }
-    if (!localFindings.length && wasRecentlyInspected(rawPrompt)) return;
-    const editor = findPromptEditor(event.target);
-    if (!editor || replayingElements.has(editor)) return;
-
-    const rawPrompt = readElementValue(editor);
     if (!rawPrompt.trim() || rawPrompt.trim().length < 2) return;
-    if (wasRecentlyInspected(rawPrompt)) return;
+    if (!localFindings.length && wasRecentlyInspected(rawPrompt)) return;
 
     event.preventDefault();
     event.stopImmediatePropagation();
