@@ -5,6 +5,62 @@
   window.__SAARE_L7_CONTENT_SCRIPT_INSTALLED__ = true;
 
   const EXT_SOURCE = 'SAARE_L7_AGNOSTIC_INTERCEPTOR';
+  window.addEventListener('message', (event) => {
+    try {
+      if (event.source !== window) return;
+      if (event.origin && event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.source !== 'SAARE_CONSOLE_WEB' || data.type !== 'SAARE_INJECT_L7_NODE_CONFIG') return;
+
+      const cfgPayload = data.payload && typeof data.payload === 'object' ? data.payload : data;
+      const resolvedKey = String(cfgPayload.apiKey ?? cfgPayload.licenseKey ?? data.apiKey ?? data.licenseKey ?? '').trim();
+      const resolvedTenant = String(cfgPayload.tenantId ?? data.tenantId ?? '').trim();
+      const resolvedEmail = String(cfgPayload.userEmail ?? data.userEmail ?? '').trim();
+      const resolvedGateway = String(cfgPayload.gatewayUrl ?? cfgPayload.apiUrl ?? data.gatewayUrl ?? '').trim();
+
+      if (!chrome?.runtime?.sendMessage) return;
+
+      chrome.runtime.sendMessage(
+        {
+          source: EXT_SOURCE,
+          action: 'SYNC_NODE_CONFIG',
+          type: 'SAARE_INJECT_L7_NODE_CONFIG',
+          payload: {
+            ...cfgPayload,
+            tenantId: resolvedTenant,
+            apiKey: resolvedKey,
+            licenseKey: resolvedKey,
+            userEmail: resolvedEmail,
+            ...(resolvedGateway ? { gatewayUrl: resolvedGateway, apiUrl: resolvedGateway } : {}),
+            synced: true,
+            linkedFromConsole: true,
+            syncedAt: cfgPayload.syncedAt || new Date().toISOString()
+          }
+        },
+        (resp) => {
+          if (chrome.runtime?.lastError) return;
+          try {
+            window.postMessage(
+              {
+                source: 'SAARE_L7_EXTENSION',
+                type: 'SAARE_INJECT_L7_NODE_CONFIG_ACK',
+                tenantId: resolvedTenant,
+                synced: Boolean(resp?.success !== false),
+                config: resp?.config || {
+                  tenantId: resolvedTenant,
+                  userEmail: resolvedEmail,
+                  synced: true
+                }
+              },
+              window.location.origin
+            );
+          } catch {}
+        }
+      );
+    } catch {}
+  });
+
   const inspectedSignatures = new Map();
   const bypassedBodiesSet = new Set();
   const replayingElements = new WeakSet();
