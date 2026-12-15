@@ -285,6 +285,7 @@ export default function AdministrationView({
       try {
         const res = await invokeApi('/api/v1/auth/verifylicense', {
           overrideToken: '',
+          overrideToken: '',
           method: 'POST',
           overrideToken: '',
           body: JSON.stringify({
@@ -557,4 +558,5 @@ export default function AdministrationView({
     </section>
   );
 }
+
 
