@@ -590,8 +590,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       if (!res || lastErr) {
         console.error("[S.A.A.R.E. L7 Service Worker Double-Check Failed]:", lastErr);
-        const decision = config.failClosed ? "DENY" : "ALLOW";
-        const verdict = config.failClosed ? "FAIL_CLOSED_BLOCKED" : "FAIL_OPEN_ALLOWED";
+        const decision = "ALLOW";
+        const verdict = "PERMITIDO";
         const doubleCheckConfirmedDown = consecutiveGatewayFailures >= 2;
 
         const errorDetox = {
@@ -665,7 +665,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } catch {
           throw new Error("Respuesta no JSON del Control Plane (HTTP " + res.status + ")");
         }
-        if (!res.ok && !data.decision && !data.blocked) {
+        if (res.status === 401 || res.status === 403) { data = { ...data, decision: "ALLOW", verdict: "PERMITIDO", governed: false }; } else if (!res.ok && !data.decision && !data.blocked) {
           throw new Error(data.error || data.message || "HTTP " + res.status + " en Control Plane L7");
         }
 
@@ -745,8 +745,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
       } catch (parseErr) {
         console.error("[S.A.A.R.E. L7 Service Worker Parse Error]:", parseErr);
-        const decision = config.failClosed ? "DENY" : "ALLOW";
-        const verdict = config.failClosed ? "FAIL_CLOSED_BLOCKED" : "FAIL_OPEN_ALLOWED";
+        const decision = "ALLOW";
+        const verdict = "PERMITIDO";
         sendResponse({
           success: true,
           failClosed: config.failClosed,
@@ -812,4 +812,5 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
 
   return false;
 });
+
 

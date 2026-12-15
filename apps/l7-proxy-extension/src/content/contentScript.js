@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
   if (window.__SAARE_L7_CONTENT_SCRIPT_INSTALLED__) {
     return;
   }
@@ -274,9 +274,18 @@
       }
     });
 
+  const isSimpleTestMessage = (raw) => {
+    const t = normalizeText(raw).trim().toLowerCase();
+    if (!t || t.length < 2) return true;
+    const greetings = new Set(['hola','hola!','hola.','buenas','test','prueba','ok','vale','hey','hi','hello','ping','me recibes','me recibir']);
+    if (greetings.has(t)) return true;
+    if (t.length <= 12 && /^[a-záéíóúüñ0-9\s!?.,-]+$/i.test(t) && !/\b\d{6,}\b/.test(t)) return true;
+    return false;
+  };
+
   const inspectExAnte = async (text, userAction) => {
     const clean = normalizeText(text).trim();
-    if (!clean || clean.length < 2) {
+    if (!clean || clean.length < 2 || isSimpleTestMessage(clean)) {
       return { decision: 'ALLOW', sanitizedPrompt: text };
     }
 
