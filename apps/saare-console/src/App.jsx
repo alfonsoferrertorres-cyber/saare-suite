@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ConsoleProvider, useConsole } from './config/context/ConsoleContext';
 import ConsoleShell from './features/ConsoleShell';
 import OverviewView from './features/overview/OverviewView';
@@ -1596,13 +1596,15 @@ function SaareConsoleContent() {
         tenantId={normalizedTenant}
       />
 
-      <VolatileSessionPanel
-        tenantId={normalizedTenant}
-        selectedJson={selectedJson}
-        onCloseJson={() => setSelectedJson(null)}
-        selectedEvidenceForPdf={selectedEvidenceForPdf}
-        onCloseEvidencePdf={() => setSelectedEvidenceForPdf(null)}
-      />
+      {(currentRouteId !== 'administration' || selectedJson || selectedEvidenceForPdf) && (
+        <VolatileSessionPanel
+          tenantId={normalizedTenant}
+          selectedJson={selectedJson}
+          onCloseJson={() => setSelectedJson(null)}
+          selectedEvidenceForPdf={selectedEvidenceForPdf}
+          onCloseEvidencePdf={() => setSelectedEvidenceForPdf(null)}
+        />
+      )}
     </ConsoleShell>
   );
 }
