@@ -1,4 +1,4 @@
-// saare-suite/src/components/PricingSection.jsx
+﻿// saare-suite/src/components/PricingSection.jsx
 import React, { useState } from 'react';
 import { API_HOST } from '../api/api';
 
@@ -6,73 +6,55 @@ const B2B_PLANS = [
   {
     id: 'SANDBOX_FREE',
     name: 'Acceso Inicial',
-    price: '0',
+    price: '0 €',
     period: ' / gratis',
-    description: 'Entorno inicial sin tarjeta de crédito para evaluación técnica y operativa.',
-    badge: 'GRATIS · SIN TARJETA',
+    description: 'Entorno inicial sin tarjeta de crédito para probar la gobernanza L7 en tu organización.',
+    badge: '2 ASIENTOS INCLUIDOS · SIN TARJETA',
     isSandbox: true,
     features: [
-      '2 asientos incluidos',
-      'Acceso a los módulos de gobernanza y control de flujo',
-      'Hasta 1.000 evaluaciones preventivas al mes',
-      'Registro aislado de evidencias y credencial API',
+      '2 asientos incluidos de partida (2 / 2)',
+      'Emisión de tenant_id y credenciales sk_saare_...',
+      'Evaluación preventiva L7 y tratamiento de datos sensibles',
+      'Registro aislado de evidencias por organización',
       'Configuración de políticas y despliegue de agente'
     ],
     ctaText: 'Activar Acceso (2 Asientos)',
     stripePaymentLink: ''
   },
   {
-    id: 'STARTER_199',
-    name: 'Equipo',
-    price: '199',
-    period: '/mes',
-    description: 'Control preventivo esencial para equipos que operan sistemas de IA.',
-    badge: null,
+    id: 'SEAT_ADDON_19',
+    name: 'Asiento Adicional',
+    price: '19 €',
+    period: '/asiento/mes + IVA',
+    description: 'Suma los asientos que necesite tu equipo a partir del 3.er asiento manteniendo tu tenant.',
+    badge: 'ESCALA POR PUESTO · PYMES',
+    highlighted: true,
     features: [
-      'Hasta 10 asientos operativos',
-      'Control en origen para navegadores compatibles',
-      'Detección y tratamiento de datos sensibles en memoria',
-      'Hasta 10.000 evaluaciones preventivas al mes',
-      'Registro de evidencias aislado por organización'
+      'Cada asiento extra habilita un nuevo puesto/operador',
+      'Mismo tenant_id, políticas y aislamiento de trazas',
+      'Control preventivo en origen y evidencias verificables',
+      'Alta progresiva sin cambiar de plataforma ni de flujo',
+      'Ideal para equipos, despachos y pymes en crecimiento'
     ],
-    ctaText: 'Contratar Plan Equipo',
+    ctaText: 'Solicitar Asientos Extra',
     stripePaymentLink: import.meta.env.VITE_STRIPE_LINK_STARTER || ''
   },
   {
-    id: 'PROFESSIONAL_649',
-    name: 'Corporate',
-    price: '649',
-    period: '/mes',
-    description: 'Gobernanza y trazabilidad verificable para entornos con mayores requisitos de control.',
-    badge: 'MÁS DEMANDADO',
-    highlighted: true,
+    id: 'ENTERPRISE_CUSTOM',
+    name: 'Corporativo / A Medida',
+    price: 'A medida',
+    period: '',
+    description: 'Para organizaciones con despliegues amplios, requisitos específicos de auditoría o soporte dedicado.',
+    badge: 'SOBERANÍA Y SOPORTE',
+    isCustom: true,
     features: [
-      'Hasta 50 asientos ejecutivos y de revisión',
-      'Despliegue centralizado en puestos de trabajo',
-      'Hasta 100.000 evaluaciones preventivas al mes',
-      'Verificación de integridad y sellado de registros',
-      'Generación de informes estructurados y exportación PDF',
-      'Políticas de protección de datos personalizadas'
-    ],
-    ctaText: 'Activar Plan Corporate',
-    stripePaymentLink: import.meta.env.VITE_STRIPE_LINK_PRO || ''
-  },
-  {
-    id: 'ENTERPRISE_1990',
-    name: 'Enterprise',
-    price: '1.990',
-    period: '/mes',
-    description: 'Infraestructura dedicada, integración con sistemas corporativos y soporte continuo.',
-    badge: 'SOBERANÍA TOTAL',
-    features: [
-      'Asientos y volumen de registros adaptados a la operación',
+      'Dimensionamiento de asientos y volumen adaptado',
       'Enrutamiento hacia modelos externos o despliegues propios',
-      'Exportación hacia sistemas de monitorización y SIEM',
-      'Notificaciones y alertas configurables',
-      'Documentación técnica para procesos de auditoría',
-      'Acuerdo de nivel de servicio y soporte dedicado'
+      'Integración con sistemas de monitorización y auditoría',
+      'Políticas y flujos de revisión ajustados a tu operativa',
+      'Acompañamiento técnico y evaluación de encaje'
     ],
-    ctaText: 'Activar Plan Enterprise',
+    ctaText: 'Solicitar Evaluación',
     stripePaymentLink: import.meta.env.VITE_STRIPE_LINK_ENTERPRISE || ''
   }
 ];
@@ -88,6 +70,7 @@ export const PricingPlans = ({ onSelectPlan }) => {
   const [selectedPlan, setSelectedPlan] = useState(null);
   const [companyName, setCompanyName] = useState('');
   const [corporateEmail, setCorporateEmail] = useState('');
+  const [extraSeats, setExtraSeats] = useState(1);
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
@@ -101,6 +84,7 @@ export const PricingPlans = ({ onSelectPlan }) => {
       return;
     }
     setSelectedPlan(plan);
+    setExtraSeats(1);
     setStatusMessage('');
   };
 
@@ -133,6 +117,7 @@ export const PricingPlans = ({ onSelectPlan }) => {
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
         body: JSON.stringify({
           planId: selectedPlan.id,
+          seatsCount: selectedPlan.isCustom ? undefined : Number(extraSeats) || 1,
           companyName: companyName.trim(),
           email: corporateEmail.trim().toLowerCase()
         })
@@ -157,7 +142,7 @@ export const PricingPlans = ({ onSelectPlan }) => {
 
   return (
     <div className="w-full text-white">
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 items-stretch">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
         {B2B_PLANS.map((plan) => (
           <div
             key={plan.id}
@@ -185,13 +170,13 @@ export const PricingPlans = ({ onSelectPlan }) => {
               <h3 className="text-xl font-bold text-white">{plan.name}</h3>
               <p className="mt-2 text-xs text-slate-400 min-h-[44px] leading-relaxed">{plan.description}</p>
 
-              <div className="mt-5 flex items-baseline gap-1">
+              <div className="mt-5 flex items-baseline gap-1.5 flex-wrap">
                 <span className="text-4xl font-extrabold text-white">
-                  {plan.price} €
+                  {plan.price}
                 </span>
                 {plan.period && (
                   <span className="text-xs text-slate-400">
-                    {plan.period}{!plan.isSandbox ? ' + IVA' : ''}
+                    {plan.period}
                   </span>
                 )}
               </div>
@@ -240,7 +225,7 @@ export const PricingPlans = ({ onSelectPlan }) => {
             </div>
 
             <p className="text-xs text-slate-400 mb-5">
-              Introduce los datos de tu organización para reservar tu identificador aislado antes de continuar con el proceso de contratación.
+              Introduce los datos de tu organización para vincular la ampliación de asientos o evaluación sobre tu entorno aislado.
             </p>
 
             <form onSubmit={handleCheckoutSubmit} className="space-y-4">
@@ -269,6 +254,23 @@ export const PricingPlans = ({ onSelectPlan }) => {
                   className="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-cyan-500"
                 />
               </div>
+
+              {!selectedPlan.isCustom && (
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-300 mb-1">
+                    Asientos adicionales (19 € / asiento / mes)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="500"
+                    required
+                    value={extraSeats}
+                    onChange={(e) => setExtraSeats(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+              )}
 
               {statusMessage && (
                 <div className="p-3 rounded-lg bg-rose-950/60 border border-rose-500/40 text-rose-300 text-xs">
