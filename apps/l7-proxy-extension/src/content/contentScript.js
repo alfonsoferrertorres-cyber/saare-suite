@@ -337,7 +337,17 @@ function saareLocalIsoRedact(text) {
       return true;
     }
     return false;
+  };  const saareCollectEditablesDeep = (rootNode, out = []) => {
+    if (!rootNode) return out;
+    const nodes = rootNode.querySelectorAll ? rootNode.querySelectorAll('textarea, input[type="text"], [contenteditable="true"]') : [];
+    for (const el of nodes) out.push(el);
+    const all = rootNode.querySelectorAll ? rootNode.querySelectorAll('*') : [];
+    for (const host of all) {
+      if (host && host.shadowRoot) saareCollectEditablesDeep(host.shadowRoot, out);
+    }
+    return out;
   };
+
 
   const findPromptEditor = (target) => {
     const pathNodes = typeof target?.composedPath === 'function' ? target.composedPath() : [];
@@ -371,7 +381,7 @@ function saareLocalIsoRedact(text) {
     ) {
       return document.activeElement;
     }
-    const allEditables = document.querySelectorAll('textarea, [contenteditable="true"]');
+    const allEditables = saareCollectEditablesDeep(document);
     for (let i = allEditables.length - 1; i >= 0; i -= 1) {
       if (readElementValue(allEditables[i]).trim()) return allEditables[i];
     }
@@ -488,11 +498,26 @@ function saareLocalIsoRedact(text) {
 
     const activeEl = document.activeElement;
     const rawPrompt = readElementValue(editor) || readElementValue(activeEl) || String(activeEl?.innerText || activeEl?.value || '');
-    const localFindings = saareLocalIsoScan(rawPrompt);
+    const deepFallbackPrompt = rawPrompt || saareCollectEditablesDeep(document).map((el) => readElementValue(el)).find((t) => saareLocalIsoScan(t).length > 0) || '';
+    const effectivePrompt = deepFallbackPrompt || rawPrompt;
+    const localFindings = saareLocalIsoScan(effectivePrompt);
     if (localFindings.length > 0) {
       event.preventDefault();
       if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
       event.stopPropagation();
+      try {
+        window.SAARE_L7_ALARM?.show?.({
+          decision: 'BLOCK',
+          verdict: 'RECHAZADO',
+          alarm: {
+            triggered: true,
+            severity: 'HIGH',
+            findings: localFindings,
+            iso42001_controls: localFindings.map((f) => f.iso42001_control)
+          },
+          sanitizedPrompt: saareIsoSanitizeText(effectivePrompt)
+        }, { originalPrompt: effectivePrompt });
+      } catch {}
     }
     if (!rawPrompt.trim() || rawPrompt.trim().length < 2) return;
     if (!localFindings.length && wasRecentlyInspected(rawPrompt)) return;
@@ -751,5 +776,6 @@ function saareLocalIsoRedact(text) {
     },
     true
   );
+
 
 
