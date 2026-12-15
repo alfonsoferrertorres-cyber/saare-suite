@@ -15,7 +15,7 @@ const ALLOWED_HEADERS = ["Content-Type",
   "x-saare-profile-email",
   "x-saare-signature",
   "x-saare-credential-proof",
-  "x-saare-node-id", "x-saare-sanitization-mode", "x-saare-role", "x-saare-conversation-id", "x-saare-upstream-hash"];
+  "x-saare-node-id", "X-API-Key", "x-saare-api-key", "x-saare-sanitization-mode", "x-saare-role", "x-saare-conversation-id", "x-saare-upstream-hash"];
 
 const EXPOSED_HEADERS = [
   "X-Saare-Permit",
