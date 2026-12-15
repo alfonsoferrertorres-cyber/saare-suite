@@ -611,16 +611,37 @@ function saareLocalIsoRedact(text) {
       void handleUiSendInterception(event, 'AGNOSTIC_FORM_SUBMIT');
     },
     true
-  );
+  );  const saareFindSendButtonDeep = (event) => {
+    const selectors = 'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]';
+    const direct = event.target?.closest?.(selectors);
+    if (direct) return direct;
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    for (const node of path) {
+      if (node && typeof node.matches === 'function' && node.matches(selectors)) return node;
+      if (node && typeof node.closest === 'function') {
+        const found = node.closest(selectors);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
 
   window.addEventListener(
     'click',
     (event) => {
-      const sendBtn = event.target?.closest?.(
-        'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]'
-      );
+      const sendBtn = saareFindSendButtonDeep(event);
       if (!sendBtn) return;
       void handleUiSendInterception(event, 'AGNOSTIC_SEND_CLICK');
+    },
+    true
+  );
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      const sendBtn = saareFindSendButtonDeep(event);
+      if (!sendBtn) return;
+      void handleUiSendInterception(event, 'AGNOSTIC_SEND_POINTERDOWN');
     },
     true
   );
@@ -776,6 +797,7 @@ function saareLocalIsoRedact(text) {
     },
     true
   );
+
 
 
 
