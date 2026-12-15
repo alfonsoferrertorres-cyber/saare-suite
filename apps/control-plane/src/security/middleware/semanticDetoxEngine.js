@@ -153,9 +153,12 @@ export function evaluateMahalanobisL7(
   const quasiIdDensity = Number(featureVector[4]);
   const estimatedKAnonymity = Math.max(1, Math.round(10 / (1 + quasiIdDensity)));
   const kAnonymitySatisfied = quasiIdDensity === 0 ? true : estimatedKAnonymity >= MAHALANOBIS_K_MIN;
+  const hasRiskSignal =
+    safeRules.length > 0 || quasiIdCount > 0 || Boolean(hasMediaAttachment) || len >= 20;
   const divergenceDelta = Number((distance * 0.00005).toFixed(6));
   const triggerGateFired =
-    divergenceDelta > MAHALANOBIS_DELTA_THRESHOLD || (!kAnonymitySatisfied && quasiIdDensity > 0);
+    (hasRiskSignal && divergenceDelta > MAHALANOBIS_DELTA_THRESHOLD) ||
+    (!kAnonymitySatisfied && quasiIdDensity > 0);
 
   return {
     metric: "MAHALANOBIS_D_X_MU",
