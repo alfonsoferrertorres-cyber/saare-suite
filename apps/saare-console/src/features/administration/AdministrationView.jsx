@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { StatusPill, ProgressBar } from '../../components/SharedUI';
 import {
   sanitizeTenantCode,
@@ -285,6 +285,7 @@ export default function AdministrationView({
       try {
         const res = await invokeApi('/api/v1/auth/verifylicense', {
           method: 'POST',
+          overrideToken: '',
           body: JSON.stringify({
             tenantId: normalizedTenant,
             licenseKey: trimmedKey,
