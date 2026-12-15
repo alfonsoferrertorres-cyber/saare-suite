@@ -567,8 +567,7 @@ export async function runChatGovernancePipeline(ctxObj = {}) {
 
     const isBlocked = Boolean(
       detoxResult.jailbreakDetected ||
-        detoxResult.highRiskDetected ||
-        mahalanobis?.triggerGateFired
+        detoxResult.highRiskDetected
     );
 
     const isGoverned = Boolean(rulesEnabled);

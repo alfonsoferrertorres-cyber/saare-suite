@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
   if (window.__SAARE_L7_ALARM_OVERLAY_INSTALLED__) {
     return;
   }
@@ -51,6 +51,73 @@
     return span;
   }
 
+  function applySanitizedDraftToComposer(draftText) {
+    if (typeof document === 'undefined' || !draftText) return false;
+    const active = document.activeElement;
+    const isEditable = (el) => {
+      if (!el || el === document.body) return false;
+      if (el.tagName === 'TEXTAREA') return !el.disabled && !el.readOnly;
+      if (el.tagName === 'INPUT') {
+        const t = String(el.type || 'text').toLowerCase();
+        return ['text', 'search', 'email', 'url', ''].includes(t) && !el.disabled && !el.readOnly;
+      }
+      return Boolean(el.isContentEditable);
+    };
+
+    const target =
+      isEditable(active)
+        ? active
+        : document.querySelector(
+            'textarea:not([disabled]):not([readonly]), [contenteditable="true"], input[type="text"]:not([disabled]):not([readonly])'
+          );
+
+    if (!target) return false;
+
+    try {
+      target.focus();
+      if (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT') {
+        const proto = target.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) {
+          setter.call(target, draftText);
+        } else {
+          target.value = draftText;
+        }
+      } else if (target.isContentEditable) {
+        target.textContent = draftText;
+      }
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function copyDraftToClipboard(draftText) {
+    if (!draftText) return false;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(draftText);
+        return true;
+      }
+    } catch {
+      // Fallback a textarea temporal
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = draftText;
+      ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+
   function showSaareAlarm(verdict = {}, meta = {}) {
     if (typeof document === 'undefined' || !document.body) return;
 
@@ -72,27 +139,32 @@
 
     const sanitizedPrompt =
       typeof verdict?.sanitizedPrompt === 'string' ? verdict.sanitizedPrompt : '';
+    const rawDraft =
+      sanitizedPrompt.trim()
+        ? sanitizedPrompt
+        : typeof detox?.sanitizedPayload === 'string' && detox.sanitizedPayload.trim()
+          ? detox.sanitizedPayload
+          : '';
     const originalPrompt =
       typeof meta?.originalPrompt === 'string' ? meta.originalPrompt : '';
-    const wasSanitized =
-      Boolean(sanitizedPrompt && originalPrompt && sanitizedPrompt !== originalPrompt) ||
-      Boolean(detox?.sanitizedPayload);
+    const hasDraft =
+      Boolean(rawDraft) && (!originalPrompt || rawDraft !== originalPrompt);
 
     const isDenied = decision === 'DENY' || decision === 'BLOCK';
     const isRetryPending =
       verdict?.doubleCheckConfirmedDown === false ||
       String(detox?.status || '').toUpperCase() === 'RETRY_PENDING';
-    const triggered = Boolean(alarm.triggered) || isDenied || wasSanitized || rules.length > 0;
+    const triggered = Boolean(alarm.triggered) || isDenied || hasDraft || rules.length > 0;
 
     if (!triggered) return;
 
     removeExistingOverlay();
 
     const severity = String(
-      alarm.severity || (isDenied ? 'HIGH' : wasSanitized ? 'MEDIUM' : 'INFO')
+      alarm.severity || (isDenied ? 'HIGH' : hasDraft ? 'MEDIUM' : 'INFO')
     ).toUpperCase();
     const tenant = String(verdict?.tenant_id || alarm?.tenant || meta?.tenantId || '').trim();
-    const verdictCode = String(verdict?.verdict || (isDenied ? 'RECHAZADO' : 'SANEADO')).trim();
+    const verdictCode = String(verdict?.verdict || (isDenied ? 'RECHAZADO' : hasDraft ? 'SANEADO' : 'AVISO')).trim();
     const checkTag = isRetryPending
       ? ' · Doble check: RETRY_PENDING'
       : verdict?.doubleCheckConfirmedDown === true
@@ -132,7 +204,7 @@
     card.setAttribute('aria-live', 'assertive');
     card.style.cssText = [
       'pointer-events:auto',
-      'width:min(430px,calc(100vw - 36px))',
+      'width:min(440px,calc(100vw - 36px))',
       'background:#0B1120',
       'color:#F8FAFC',
       `border:1.5px solid ${borderAccent}`,
@@ -141,6 +213,13 @@
       'overflow:hidden',
       'font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif'
     ].join(';');
+
+    card.addEventListener('pointerdown', () => {
+      if (dismissTimer) {
+        clearTimeout(dismissTimer);
+        dismissTimer = null;
+      }
+    });
 
     const header = document.createElement('div');
     header.style.cssText = [
@@ -223,14 +302,75 @@
       body.appendChild(rulesSection);
     }
 
-    if (wasSanitized && sanitizedPrompt) {
+    if (hasDraft) {
       const sanSection = document.createElement('div');
+      const sanHeaderRow = document.createElement('div');
+      sanHeaderRow.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;';
+
       const sanLabel = document.createElement('div');
       sanLabel.textContent = 'BORRADOR SANEADO EN RAM';
       sanLabel.style.cssText =
-        'font-size:10px;font-weight:700;letter-spacing:0.05em;color:#34D399;margin-bottom:4px;';
+        'font-size:10px;font-weight:700;letter-spacing:0.05em;color:#34D399;';
+
+      const actionsRow = document.createElement('div');
+      actionsRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.textContent = 'Aplicar borrador';
+      applyBtn.style.cssText = [
+        'background:#065F46',
+        'color:#ECFDF5',
+        'border:1px solid #34D399',
+        'border-radius:6px',
+        'padding:3px 8px',
+        'font-size:11px',
+        'font-weight:700',
+        'cursor:pointer'
+      ].join(';');
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.textContent = 'Copiar';
+      copyBtn.style.cssText = [
+        'background:#0F172A',
+        'color:#E2E8F0',
+        'border:1px solid #475569',
+        'border-radius:6px',
+        'padding:3px 8px',
+        'font-size:11px',
+        'font-weight:700',
+        'cursor:pointer'
+      ].join(';');
+
+      const statusNote = document.createElement('div');
+      statusNote.style.cssText = 'font-size:11px;color:#34D399;margin-top:4px;min-height:14px;';
+
+      applyBtn.addEventListener('click', () => {
+        const applied = applySanitizedDraftToComposer(rawDraft);
+        if (applied) {
+          statusNote.textContent = 'Borrador saneado aplicado al cuadro de entrada.';
+          setTimeout(() => removeExistingOverlay(), 900);
+        } else {
+          statusNote.textContent = 'No se encontró cuadro de entrada editable; usa "Copiar".';
+        }
+      });
+
+      copyBtn.addEventListener('click', async () => {
+        const copied = await copyDraftToClipboard(rawDraft);
+        statusNote.textContent = copied
+          ? 'Borrador saneado copiado al portapapeles.'
+          : 'No se pudo copiar automáticamente.';
+      });
+
+      actionsRow.appendChild(applyBtn);
+      actionsRow.appendChild(copyBtn);
+      sanHeaderRow.appendChild(sanLabel);
+      sanHeaderRow.appendChild(actionsRow);
+
       const sanBox = document.createElement('pre');
-      sanBox.textContent = sanitizedPrompt;
+      sanBox.textContent = rawDraft;
       sanBox.style.cssText = [
         'margin:0',
         'padding:8px',
@@ -244,8 +384,10 @@
         'max-height:110px',
         'overflow:auto'
       ].join(';');
-      sanSection.appendChild(sanLabel);
+
+      sanSection.appendChild(sanHeaderRow);
       sanSection.appendChild(sanBox);
+      sanSection.appendChild(statusNote);
       body.appendChild(sanSection);
     }
 
@@ -253,7 +395,7 @@
     shadow.appendChild(backdrop);
     document.body.appendChild(host);
 
-    if (!isDenied) {
+    if (!isDenied && !hasDraft) {
       dismissTimer = setTimeout(() => {
         removeExistingOverlay();
       }, 8000);
