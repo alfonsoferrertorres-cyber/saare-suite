@@ -85,8 +85,11 @@ export default function ConsoleShell({ sanitizationMode, onChangeSanitizationMod
   onLinkNode,
   onLogout,
   headerActions = null,
-  logoSrc = defaultSaareLogo
-}) {
+  logoSrc = defaultSaareLogo,
+    deployNodeActions = [],
+    showDeployHubModal = false,
+    onCloseDeployHub = null
+  }) {
   const {
     tenantId,
     userEmail,
@@ -764,6 +767,117 @@ export default function ConsoleShell({ sanitizationMode, onChangeSanitizationMod
           </aside>
         )}
       </div>
+      {showDeployHubModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Despliegue Nodo L7"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(15, 23, 42, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+          onClick={() => {
+            if (typeof onCloseDeployHub === 'function') onCloseDeployHub();
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '580px',
+              background: SHELL_PALETTE.panelBg,
+              color: SHELL_PALETTE.textPrimary,
+              border: `1px solid ${SHELL_PALETTE.border}`,
+              borderRadius: '12px',
+              padding: '20px',
+              boxShadow: '0 20px 45px rgba(0, 0, 0, 0.35)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                borderBottom: `1px solid ${SHELL_PALETTE.borderSubtle}`,
+                paddingBottom: '12px',
+                marginBottom: '16px'
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>
+                  Despliegue Nodo L7 y Descarga de Artefactos
+                </h3>
+                <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: SHELL_PALETTE.textSecondary }}>
+                  Descarga la extension L7 (.ZIP), el sidecar Python (.ZIP) o los archivos de configuracion del tenant.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof onCloseDeployHub === 'function') onCloseDeployHub();
+                }}
+                style={{
+                  border: `1px solid ${SHELL_PALETTE.border}`,
+                  background: SHELL_PALETTE.insetBg,
+                  color: SHELL_PALETTE.textPrimary,
+                  borderRadius: '8px',
+                  padding: '6px 12px',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Cerrar
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {Array.isArray(deployNodeActions) && deployNodeActions.length > 0 ? (
+                deployNodeActions.map((act, idx) => (
+                  <button
+                    key={act?.id || idx}
+                    type="button"
+                    onClick={() => {
+                      if (typeof act?.onClick === 'function') act.onClick();
+                    }}
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      border: `1px solid ${SHELL_PALETTE.border}`,
+                      background:
+                        act?.variant === 'primary'
+                          ? SHELL_PALETTE.activeBg
+                          : SHELL_PALETTE.insetBg,
+                      color:
+                        act?.variant === 'primary'
+                          ? SHELL_PALETTE.activeText
+                          : SHELL_PALETTE.textPrimary,
+                      borderRadius: '8px',
+                      padding: '10px 14px',
+                      fontSize: '0.84rem',
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {act?.label || ('Accion ' + (idx + 1))}
+                  </button>
+                ))
+              ) : (
+                <p style={{ margin: 0, fontSize: '0.85rem', color: SHELL_PALETTE.textSecondary }}>
+                  No hay acciones de despliegue configuradas para este tenant.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
