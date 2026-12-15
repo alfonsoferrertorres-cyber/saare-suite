@@ -229,6 +229,10 @@ document.addEventListener('DOMContentLoaded', () => {
         loadInitialConfig(true);
         return;
       }
+      if (areaName === 'local' && (changes?.saareL7NodeConfig || changes?.saareConfig)) {
+        readLocalStorageFallback();
+        return;
+      }
       if (areaName !== 'local') return;
       if (changes.saareL7NodeConfig?.newValue) {
         populateFields(changes.saareL7NodeConfig.newValue);

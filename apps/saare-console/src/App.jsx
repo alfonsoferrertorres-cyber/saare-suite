@@ -448,8 +448,31 @@ function SaareConsoleContent() {
     const cleanTenant = sanitizeTenantCode(tenantId);
     if (!cleanTenant) return;
     const cleanRoot = getCleanControlPlaneRoot();
+    let resolvedApiKey = '';
+    try {
+      const storageKeys = ['saare_api_key', 'saareApiKey', 'saare_license_key', 'saareLicenseKey'];
+      for (const k of storageKeys) {
+        const v1 = window.localStorage?.getItem(k) || window.sessionStorage?.getItem(k) || '';
+        if (String(v1).trim()) {
+          resolvedApiKey = String(v1).trim();
+          break;
+        }
+      }
+      if (!resolvedApiKey) {
+        const rawReg = window.localStorage?.getItem('saare_sk_registry_v1') || window.sessionStorage?.getItem('saare_sk_registry_v1') || '';
+        if (rawReg) {
+          const parsed = JSON.parse(rawReg);
+          const entry = parsed?.[cleanTenant];
+          const firstKey = Array.isArray(entry?.keys) && entry.keys.length > 0 ? entry.keys[0]?.key : '';
+          if (String(firstKey || '').trim()) {
+            resolvedApiKey = String(firstKey).trim();
+          }
+        }
+      }
+    } catch {}
     postBridgeMessage('SAARE_INJECT_L7_NODE_CONFIG', {
       tenantId: cleanTenant,
+      ...(resolvedApiKey ? { apiKey: resolvedApiKey, licenseKey: resolvedApiKey } : {}),
       gatewayUrl: `${cleanRoot}/api/v1/chat/completions`,
       apiUrl: `${cleanRoot}/api/v1/chat/completions`,
       browserProfile: `NODO_${cleanTenant}`,

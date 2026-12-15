@@ -3,9 +3,11 @@ import * as CryptoModule from '../services/cryptoService';
 import { saareFetch } from '../services/api/apiService';
 import { api } from '../services/api/legacyApi';
 
-export const SubsidiesHub = ({ tenantId, currentEvidences = [] }) => {
+export const SubsidiesHub = ({ tenantId, currentEvidences = [], isOpen = false }) => {
   const currentUser = api?.getCurrentUser?.() || {};
   const activeTenant = String(tenantId || currentUser.tenantId || '').trim();
+
+  if (!isOpen) return null;
 
   const [verifying, setVerifying] = useState(false);
   const [verificationResult, setVerificationResult] = useState(null);
