@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+﻿import React, { useState, useEffect, useCallback } from 'react';
 import { saareFetch, apiService } from '../services/api/apiService';
 import { useConsole } from '../config/context/ConsoleContext';
 
@@ -163,7 +163,28 @@ export default function SeatsManagementModal({ isOpen = false, onClose, tenantId
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [onClose]);  const isMasterFreeMode = () => {
+    try {
+      const raw =
+        sessionStorage.getItem('saare_master_session_v1') ||
+        localStorage.getItem('saare_master_session_v1') ||
+        sessionStorage.getItem('saare_auth_session') ||
+        localStorage.getItem('saare_auth_session') ||
+        '';
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(
+        parsed?.isMasterLogin === true ||
+          parsed?.unrestrictedAccess === true ||
+          parsed?.user?.isMasterLogin === true ||
+          parsed?.user?.unrestrictedAccess === true
+      );
+    } catch {
+      return false;
+    }
+  };
+
+
 
   const handleAssignSeat = async (e) => {
     e.preventDefault();
@@ -175,7 +196,7 @@ export default function SeatsManagementModal({ isOpen = false, onClose, tenantId
       return;
     }
     if (!cleanEmail) return;
-    if (seatsData.usedSeats >= seatsData.maxSeats) {
+    const masterMaxSeats = isMasterFreeMode() ? Math.max(100, Number(seatsData.maxSeats) || 100) : seatsData.maxSeats; if (seatsData.usedSeats >= masterMaxSeats) {
       setMsg({
         text: 'Se ha alcanzado el límite de asientos activos para este tenant.',
         type: 'error'
@@ -246,8 +267,8 @@ export default function SeatsManagementModal({ isOpen = false, onClose, tenantId
 
   if (!isOpen) return null;
 
-  const isSeatLimitReached = seatsData.usedSeats >= seatsData.maxSeats;
-  const occupancyPct = Math.min(100, (seatsData.usedSeats / (seatsData.maxSeats || 1)) * 100);
+  const effectiveMax = isMasterFreeMode() ? Math.max(100, Number(seatsData.maxSeats) || 100) : seatsData.maxSeats; const isSeatLimitReached = seatsData.usedSeats >= effectiveMax;
+  const occupancyPct = Math.min(100, (seatsData.usedSeats / (effectiveMax || 1)) * 100);
 
   return (
     <div

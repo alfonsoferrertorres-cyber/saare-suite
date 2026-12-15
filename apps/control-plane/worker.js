@@ -3732,7 +3732,7 @@ export default {
           tenantId,
           companyName: tenantRow?.name || tenantId,
           planId: activePlan,
-          baseSeats: entitlements?.maxSeats || 2, extraSeats: parseExtraSeatsFromConfig(tenantRow?.config_json), maxSeats: isMasterSession ? 10000 : ((entitlements?.maxSeats || 2) + parseExtraSeatsFromConfig(tenantRow?.config_json)),
+          baseSeats: entitlements?.maxSeats || 2, extraSeats: parseExtraSeatsFromConfig(tenantRow?.config_json), maxSeats: isMasterSession ? 100 : ((entitlements?.maxSeats || 2) + parseExtraSeatsFromConfig(tenantRow?.config_json)),
           subscriptionStatus: tenantRow?.status || "ACTIVE",
           billingPeriod: getCurrentBillingPeriod(),
           usage: {
@@ -4158,7 +4158,7 @@ export default {
           tenantId: targetTenant,
           plan: activePlan,
           planId: activePlan,
-          baseSeats: entitlements?.maxSeats || 2, extraSeats: parseExtraSeatsFromConfig(tenantRow?.config_json), maxSeats: isMasterSession ? 10000 : ((entitlements?.maxSeats || 2) + parseExtraSeatsFromConfig(tenantRow?.config_json)),
+          baseSeats: entitlements?.maxSeats || 2, extraSeats: parseExtraSeatsFromConfig(tenantRow?.config_json), maxSeats: isMasterSession ? 100 : ((entitlements?.maxSeats || 2) + parseExtraSeatsFromConfig(tenantRow?.config_json)),
           usage: {
             verdictsConsumed: used,
             monthlyQuota: quota,
@@ -4391,4 +4391,5 @@ export default {
     }
   }
 };
+
 
