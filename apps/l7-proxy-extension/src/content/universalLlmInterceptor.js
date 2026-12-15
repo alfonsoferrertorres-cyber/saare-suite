@@ -1,3 +1,72 @@
+﻿const SAARE_U_DNI_MAP = "TRWAGMYFPDXBNJZSQVHLCKE";
+function saareVerifySpanishIdU(token) {
+  const clean = String(token || "").trim().toUpperCase().replace(/[\s-]/g, "");
+  const dniMatch = /^(\d{8})([A-Z])$/.exec(clean);
+  if (dniMatch) {
+    return SAARE_U_DNI_MAP[Number.parseInt(dniMatch[1], 10) % 23] === dniMatch[2];
+  }
+  const nieMatch = /^([XYZ])(\d{7})([A-Z])$/.exec(clean);
+  if (nieMatch) {
+    const mapPrefix = { X: "0", Y: "1", Z: "2" };
+    const full = Number.parseInt(`${mapPrefix[nieMatch[1]]}${nieMatch[2]}`, 10);
+    return SAARE_U_DNI_MAP[full % 23] === nieMatch[3];
+  }
+  return false;
+}
+function saareLocalIsoScanU(text) {
+  const src = String(text || "");
+  const findings = [];
+  for (const m of src.matchAll(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g)) {
+    findings.push({
+      type: /^[XYZxyz]/i.test(m[0]) ? "NIE" : "DNI",
+      value: m[0],
+      isoValid: saareVerifySpanishIdU(m[0]),
+      iso42001_control: "A.6.2.6 / ISO-27701-PII",
+      rule: "DLP_PII_ID_ES"
+    });
+  }
+  for (const m of src.matchAll(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g)) {
+    findings.push({
+      type: "IBAN",
+      value: m[0],
+      isoValid: true,
+      iso42001_control: "A.6.2.6 / ISO-27001-A8.12",
+      rule: "DLP_PII_IBAN"
+    });
+  }
+  return findings;
+}
+function saareLocalIsoRedactU(text) {
+  return String(text || "")
+    .replace(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g, "[ID_SANITIZADO_ISO]")
+    .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, "[IBAN_SANITIZADO_ISO]")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[EMAIL_SANITIZADO_ISO]")
+    .replace(/\b(?:\+34[\s-]?)?[6789]\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/g, "[TEL_SANITIZADO_ISO]");
+}
+function saareCollectEditablesDeepU(rootNode, out = []) {
+  if (!rootNode) return out;
+  const nodes = rootNode.querySelectorAll ? rootNode.querySelectorAll('textarea, input[type="text"], [contenteditable="true"]') : [];
+  for (const el of nodes) out.push(el);
+  const all = rootNode.querySelectorAll ? rootNode.querySelectorAll('*') : [];
+  for (const host of all) {
+    if (host && host.shadowRoot) saareCollectEditablesDeepU(host.shadowRoot, out);
+  }
+  return out;
+}
+function saareFindSendButtonDeepU(event) {
+  const selectors = 'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]';
+  const direct = event.target?.closest?.(selectors);
+  if (direct) return direct;
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+  for (const node of path) {
+    if (node && typeof node.matches === 'function' && node.matches(selectors)) return node;
+    if (node && typeof node.closest === 'function') {
+      const found = node.closest(selectors);
+      if (found) return found;
+    }
+  }
+  return null;
+}
 (() => {
   if (window.__SAARE_UNIVERSAL_LLM_INTERCEPTOR_INSTALLED__) {
     return;
@@ -152,7 +221,25 @@
     }
   };
 
-  const triggerAlarmUi = (verdict, originalPrompt) => {
+  const triggerAlarmUi = (verdict = {}, originalPrompt = '') => {
+    const localFindings = saareLocalIsoScanU(originalPrompt);
+    verdict = {
+      ...verdict,
+      sanitizedPrompt: verdict?.sanitizedPrompt || (localFindings.length ? saareLocalIsoRedactU(originalPrompt) : ''),
+      alarm: {
+        ...(verdict?.alarm || {}),
+        triggered: Boolean(verdict?.alarm?.triggered) || localFindings.length > 0,
+        severity: localFindings.length > 0 ? 'HIGH' : (verdict?.alarm?.severity || 'MEDIUM'),
+        iso42001_controls: Array.from(new Set([
+          ...((verdict?.alarm?.iso42001_controls) || []),
+          ...localFindings.map((f) => f.iso42001_control)
+        ])),
+        findings: [
+          ...((verdict?.alarm?.findings) || []),
+          ...localFindings
+        ]
+      }
+    };
     if (typeof window.SAARE_L7_ALARM?.show === 'function') {
       try {
         window.SAARE_L7_ALARM.show(verdict, {
@@ -359,7 +446,28 @@
     const editor = findPromptEditor(event.target);
     if (!editor || replayingElements.has(editor)) return;
 
-    const rawPrompt = readElementValue(editor);
+    const activeEl = document.activeElement;
+    const rawPrompt = readElementValue(editor) || readElementValue(activeEl) || saareCollectEditablesDeepU(document).map((el) => readElementValue(el)).find((t) => saareLocalIsoScanU(t).length > 0) || '';
+    const localFindings = saareLocalIsoScanU(rawPrompt);
+    if (localFindings.length > 0) {
+      event.preventDefault();
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+      event.stopPropagation();
+      try {
+        window.SAARE_L7_ALARM?.show?.({
+          decision: 'BLOCK',
+          verdict: 'RECHAZADO',
+          alarm: {
+            triggered: true,
+            severity: 'HIGH',
+            findings: localFindings,
+            iso42001_controls: localFindings.map((f) => f.iso42001_control)
+          },
+          sanitizedPrompt: saareLocalIsoRedactU(rawPrompt)
+        }, { originalPrompt: rawPrompt, tenantId: activeNodeConfig.tenantId });
+      } catch {}
+      return;
+    }
     if (!rawPrompt.trim() || rawPrompt.trim().length < 2) return;
     if (wasRecentlyInspected(rawPrompt)) return;
 
@@ -447,11 +555,18 @@
   window.addEventListener(
     'click',
     (event) => {
-      const sendBtn = event.target?.closest?.(
-        'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]'
-      );
+      const sendBtn = saareFindSendButtonDeepU(event);
       if (!sendBtn) return;
       void handleUiSendInterception(event, 'LLM_SEND_CLICK');
+    },
+    true
+  );
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      const sendBtn = saareFindSendButtonDeepU(event);
+      if (!sendBtn) return;
+      void handleUiSendInterception(event, 'LLM_SEND_POINTERDOWN');
     },
     true
   );
