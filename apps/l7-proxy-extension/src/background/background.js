@@ -1,4 +1,4 @@
-// S.A.A.R.E. Enterprise L7 Service Worker (SGP 1.0 Multi-Tenant Production + Semantic Detox + ISO 42001 Alarms + Multi-Profile + Node Link)
+﻿// S.A.A.R.E. Enterprise L7 Service Worker (SGP 1.0 Multi-Tenant Production + Semantic Detox + ISO 42001 Alarms + Multi-Profile + Node Link)
 
 const DEFAULT_GATEWAY = "https://api.saare.es/api/v1/chat/completions";
 const DEFAULT_TRUST_ANCHOR = "https://vault.saare.es";
@@ -405,24 +405,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const rawPayload = msg.payload && typeof msg.payload === "object" ? msg.payload : msg;
         const stored = await chrome.storage.local.get(["saareL7NodeConfig", "saareConfig"]);
         const current = { ...(stored?.saareConfig || {}), ...(stored?.saareL7NodeConfig || {}) };
-        const cleanKey = String(
-          rawPayload.apiKey ?? rawPayload.licenseKey ?? msg.apiKey ?? msg.licenseKey ?? current.apiKey ?? ""
-        ).trim();
-        const cleanTenant = String(rawPayload.tenantId ?? msg.tenantId ?? current.tenantId ?? "").trim();
-        const cleanEmail = String(rawPayload.userEmail ?? msg.userEmail ?? current.userEmail ?? "").trim();
-        const cleanGateway = String(
-          rawPayload.gatewayUrl ?? rawPayload.apiUrl ?? rawPayload.gateway ?? current.gatewayUrl ?? current.gateway ?? "https://api.saare.es/api/v1/chat/completions"
-        ).trim();
+        const incomingKey = cleanSecret(
+          rawPayload.apiKey ?? rawPayload.licenseKey ?? msg.apiKey ?? msg.licenseKey ?? ""
+        );
+        const cleanKey = incomingKey || cleanSecret(current.apiKey);
+        const incomingTenant = sanitizeTenant(
+          rawPayload.tenantId ?? rawPayload.tenant ?? msg.tenantId ?? msg.tenant ?? ""
+        );
+        const cleanTenant = incomingTenant || sanitizeTenant(current.tenantId);
+        const cleanEmail = String(
+          rawPayload.userEmail ?? rawPayload.email ?? msg.userEmail ?? current.userEmail ?? ""
+        )
+          .trim()
+          .toLowerCase();
+        const cleanGateway = normalizeGatewayUrl(
+          rawPayload.gatewayUrl ??
+            rawPayload.apiUrl ??
+            rawPayload.gateway ??
+            current.gatewayUrl ??
+            current.gateway ??
+            DEFAULT_GATEWAY
+        );
 
         const nextCfg = {
           ...current,
           ...rawPayload,
-          tenantId: cleanTenant,
-          apiKey: cleanKey,
-          licenseKey: cleanKey,
-          userEmail: cleanEmail,
+          ...(cleanTenant ? { tenantId: cleanTenant } : {}),
+          ...(cleanKey ? { apiKey: cleanKey, licenseKey: cleanKey } : {}),
+          ...(cleanEmail ? { userEmail: cleanEmail } : {}),
           gatewayUrl: cleanGateway,
           gateway: cleanGateway,
+          apiUrl: cleanGateway,
           synced: true,
           linkedFromConsole: true,
           syncedAt: rawPayload.syncedAt || new Date().toISOString()
