@@ -98,7 +98,121 @@
       const oldestKey = inspectedSignatures.keys().next().value;
       inspectedSignatures.delete(oldestKey);
     }
+  };  const detectSensitiveData = (raw) => {
+    const txt = String(raw || '');
+    if (!txt.trim()) return false;
+    return (
+      /\b\d{8}[A-Z]\b/i.test(txt) ||
+      /\b[XYZ]\d{7}[A-Z]\b/i.test(txt) ||
+      /\b(?:\d[ -]*?){13,16}\b/.test(txt) ||
+      /\bES\d{2}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{2}[\s-]?\d{10}\b/i.test(txt) ||
+      /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(txt) ||
+      /\b(?:\+34[\s-]?)?[6789]\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/.test(txt)
+    );
   };
+
+  const maskSensitiveText = (raw, mode = 'SANITIZE') => {
+    let out = String(raw || '');
+    const replacer = (match) => {
+      if (mode === 'ENCRYPT') {
+        let h = 0;
+        for (let i = 0; i < match.length; i += 1) {
+          h = ((h << 5) - h + match.charCodeAt(i)) | 0;
+        }
+        return `[ENC_${Math.abs(h).toString(16).toUpperCase().padStart(8, '0')}]`;
+      }
+      return '[DATO_SENSIBLE_SANITIZADO]';
+    };
+    out = out.replace(/\b\d{8}[A-Z]\b/gi, replacer);
+    out = out.replace(/\b[XYZ]\d{7}[A-Z]\b/gi, replacer);
+    out = out.replace(/\b(?:\d[ -]*?){13,16}\b/g, (m) => (m.replace(/\D/g, '').length >= 13 ? replacer(m) : m));
+    out = out.replace(/\bES\d{2}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{2}[\s-]?\d{10}\b/gi, replacer);
+    out = out.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, replacer);
+    out = out.replace(/\b(?:\+34[\s-]?)?[6789]\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/g, replacer);
+    return out;
+  };
+
+  const openSensitiveDecisionModal = (originalText, verdict = {}) =>
+    new Promise((resolve) => {
+      try {
+        const existing = document.getElementById('saare-l7-sensitive-modal');
+        if (existing) existing.remove();
+
+        const overlay = document.createElement('div');
+        overlay.id = 'saare-l7-sensitive-modal';
+        overlay.style.cssText =
+          'position:fixed;inset:0;z-index:2147483647;background:rgba(2,6,23,0.78);display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,-apple-system,sans-serif;';
+
+        const card = document.createElement('div');
+        card.style.cssText =
+          'width:100%;max-width:440px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:12px;padding:18px;box-shadow:0 20px 50px rgba(0,0,0,0.6);';
+
+        const title = document.createElement('div');
+        title.textContent = 'Dato sensible detectado en traza (S.A.A.R.E. L7)';
+        title.style.cssText = 'font-size:14px;font-weight:700;color:#fca5a5;margin-bottom:6px;';
+
+        const desc = document.createElement('div');
+        desc.textContent = 'Elige como proteger la traza antes de que salga:';
+        desc.style.cssText = 'font-size:12px;color:#cbd5e1;margin-bottom:10px;';
+
+        const preview = document.createElement('pre');
+        preview.textContent = String(originalText || '').slice(0, 220);
+        preview.style.cssText =
+          'margin:0 0 14px 0;padding:10px;border-radius:8px;background:#020617;border:1px solid #1e293b;color:#e2e8f0;font-size:11px;white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;';
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;';
+
+        const cleanup = (choice) => {
+          try { overlay.remove(); } catch {}
+          resolve(choice);
+        };
+
+        const btnCancel = document.createElement('button');
+        btnCancel.type = 'button';
+        btnCancel.textContent = 'Cancelar envio';
+        btnCancel.style.cssText =
+          'padding:8px 12px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;';
+        btnCancel.onclick = () => cleanup({ action: 'CANCEL', text: originalText });
+
+        const btnEncrypt = document.createElement('button');
+        btnEncrypt.type = 'button';
+        btnEncrypt.textContent = 'Encriptar';
+        btnEncrypt.style.cssText =
+          'padding:8px 12px;border-radius:8px;border:1px solid #0284c7;background:#0369a1;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;';
+        btnEncrypt.onclick = () =>
+          cleanup({ action: 'ENCRYPT', text: maskSensitiveText(originalText, 'ENCRYPT') });
+
+        const btnSanitize = document.createElement('button');
+        btnSanitize.type = 'button';
+        btnSanitize.textContent = 'Sanitizar';
+        btnSanitize.style.cssText =
+          'padding:8px 12px;border-radius:8px;border:1px solid #059669;background:#10b981;color:#052e16;font-size:12px;font-weight:700;cursor:pointer;';
+        btnSanitize.onclick = () => {
+          const serverSanitized =
+            typeof verdict?.sanitizedPrompt === 'string' &&
+            verdict.sanitizedPrompt.trim() &&
+            verdict.sanitizedPrompt !== originalText
+              ? verdict.sanitizedPrompt
+              : maskSensitiveText(originalText, 'SANITIZE');
+          cleanup({ action: 'SANITIZE', text: serverSanitized });
+        };
+
+        actions.appendChild(btnCancel);
+        actions.appendChild(btnEncrypt);
+        actions.appendChild(btnSanitize);
+        card.appendChild(title);
+        card.appendChild(desc);
+        card.appendChild(preview);
+        card.appendChild(actions);
+        overlay.appendChild(card);
+        (document.body || document.documentElement).appendChild(overlay);
+      } catch {
+        resolve({ action: 'SANITIZE', text: maskSensitiveText(originalText, 'SANITIZE') });
+      }
+    });
+
+
 
   const triggerAlarmUi = (verdict, originalPrompt = '') => {
     if (typeof window.SAARE_L7_ALARM?.show === 'function') {
@@ -315,23 +429,32 @@
     markInspected(rawPrompt);
 
     const verdict = await inspectExAnte(rawPrompt, userAction);
-    const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
-    const sanitized =
+    let decision = String(verdict?.decision || 'ALLOW').toUpperCase();
+    let sanitized =
       typeof verdict?.sanitizedPrompt === 'string' && verdict.sanitizedPrompt.trim()
         ? verdict.sanitizedPrompt
         : rawPrompt;
 
-    if (
+    const hasSensitive =
+      detectSensitiveData(rawPrompt) ||
       Boolean(verdict?.alarm?.triggered) ||
       decision === 'DENY' ||
       decision === 'BLOCK' ||
-      sanitized !== rawPrompt
-    ) {
+      sanitized !== rawPrompt;
+
+    if (hasSensitive) {
       triggerAlarmUi(verdict, rawPrompt);
+      const chosen = await openSensitiveDecisionModal(rawPrompt, verdict);
+      if (chosen.action === 'CANCEL') {
+        console.warn('[S.A.A.R.E. L7] Envio cancelado por el usuario.');
+        return;
+      }
+      sanitized = chosen.text;
+      decision = 'ALLOW';
     }
 
     if (decision === 'DENY' || decision === 'BLOCK' || decision === 'CANCEL') {
-      console.warn('[S.A.A.R.E. L7] Envío bloqueado ex-ante:', verdict?.verdict || decision);
+      console.warn('[S.A.A.R.E. L7] Envio bloqueado ex-ante:', verdict?.verdict || decision);
       return;
     }
 
@@ -527,3 +650,4 @@
     return nativeXhrSend.apply(this, arguments);
   };
 })();
+
