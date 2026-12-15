@@ -111,7 +111,7 @@
     );
   };
 
-  const maskSensitiveText = (raw, mode = 'SANITIZE') => {
+  const maskSensitiveText = (raw, mode = 'ENCRYPT') => {
     let out = String(raw || '');
     const replacer = (match) => {
       if (mode === 'ENCRYPT') {
@@ -121,7 +121,7 @@
         }
         return `[ENC_${Math.abs(h).toString(16).toUpperCase().padStart(8, '0')}]`;
       }
-      return '[DATO_SENSIBLE_SANITIZADO]';
+      let h = 0; for (let i = 0; i < match.length; i += 1) { h = ((h << 5) - h + match.charCodeAt(i)) | 0; } return '[ENC_' + Math.abs(h).toString(16).toUpperCase().padStart(8, '0') + ']';
     };
     out = out.replace(/\b\d{8}[A-Z]\b/gi, replacer);
     out = out.replace(/\b[XYZ]\d{7}[A-Z]\b/gi, replacer);
@@ -189,13 +189,7 @@
         btnSanitize.style.cssText =
           'padding:8px 12px;border-radius:8px;border:1px solid #059669;background:#10b981;color:#052e16;font-size:12px;font-weight:700;cursor:pointer;';
         btnSanitize.onclick = () => {
-          const serverSanitized =
-            typeof verdict?.sanitizedPrompt === 'string' &&
-            verdict.sanitizedPrompt.trim() &&
-            verdict.sanitizedPrompt !== originalText
-              ? verdict.sanitizedPrompt
-              : maskSensitiveText(originalText, 'SANITIZE');
-          cleanup({ action: 'SANITIZE', text: serverSanitized });
+          cleanup({ action: 'ENCRYPT', text: maskSensitiveText(originalText, 'ENCRYPT') });
         };
 
         actions.appendChild(btnCancel);
@@ -651,3 +645,30 @@
   };
 })();
 
+
+  document.addEventListener(
+    'change',
+    async (e) => {
+      const input = e?.target;
+      if (!input || input.type !== 'file' || !input.files?.length) return;
+      const file = input.files[0];
+      if (!file || file.size > 512000) return;
+      if (!/\.(txt|csv|json|md|log|xml|yaml|yml)$/i.test(file.name || '')) return;
+      try {
+        const content = await file.text();
+        if (detectSensitiveData(content)) {
+          const chosen = await openSensitiveDecisionModal(content, { verdict: 'FILE_SENSITIVE' });
+          if (chosen.action === 'CANCEL') {
+            input.value = '';
+            console.warn('[S.A.A.R.E. L7] Carga de archivo cancelada por dato sensible.');
+            return;
+          }
+          const editor = findActiveEditor();
+          if (editor && chosen.text) {
+            writeElementValue(editor, chosen.text);
+          }
+        }
+      } catch {}
+    },
+    true
+  );
