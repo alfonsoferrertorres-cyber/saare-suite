@@ -120,7 +120,6 @@ document.addEventListener('DOMContentLoaded', () => {
       clientProfileInput.value = cProf;
     }
 
-    // Solo rellena apiKey / userEmail si vienen no vacíos, o si el campo está vacío y explícitamente se limpia
     if (typeof cfg.apiKey === 'string' && apiKeyInput) {
       const incomingKey = cfg.apiKey.trim();
       if (incomingKey || !apiKeyInput.value.trim()) {
@@ -315,7 +314,11 @@ document.addEventListener('DOMContentLoaded', () => {
               ...resp.config,
               apiKey: resp.config.apiKey || finalConfig.apiKey,
               userEmail: resp.config.userEmail || finalConfig.userEmail,
-              tenantId: sanitizeTenant(resp.config.tenantId || finalConfig.tenantId)
+              tenantId: sanitizeTenant(resp.config.tenantId || finalConfig.tenantId),
+              failClosed:
+                typeof resp.config.failClosed === 'boolean'
+                  ? resp.config.failClosed
+                  : finalConfig.failClosed
             };
             populateFields(mergedResp);
             if (syncStatusEl) {
