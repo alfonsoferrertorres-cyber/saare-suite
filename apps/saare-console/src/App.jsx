@@ -690,8 +690,8 @@ function SaareConsoleContent() {
   const fetchTelemetryOnce = useCallback(async () => {
     const cleanTenant = sanitizeTenantCode(tenantId);
     if (!cleanTenant) return;
-    const authCtx = typeof getAuthContext === 'function' ? getAuthContext() : {};
-    if (!authCtx?.token) return;
+    const __tracesAuth = typeof getAuthContext === 'function' ? getAuthContext() : {};
+    if (!__tracesAuth?.token) return;
     try {
       const rawRes = await saareFetch(
         `/api/v1/traces?tenant=${encodeURIComponent(cleanTenant)}&limit=50&t=${Date.now()}`,
@@ -723,7 +723,8 @@ function SaareConsoleContent() {
         }
       }
     } catch {}
-    if (!authCtx?.token) return;
+    const __licAuth = typeof getAuthContext === 'function' ? getAuthContext() : {};
+    if (!__licAuth?.token) return;
     try {
       const rawLic = await saareFetch(
         `/api/v1/license/status?tenant=${encodeURIComponent(cleanTenant)}`,
