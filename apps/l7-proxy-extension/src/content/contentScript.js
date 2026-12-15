@@ -152,7 +152,15 @@ function saareLocalIsoRedact(text) {
       /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(txt) ||
       /\b(?:\+34[\s-]?)?[6789]\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/.test(txt)
     );
-  };
+  };const saareIsoSanitizeText = (raw) => {
+  let out = String(raw || '');
+  out = out.replace(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g, '[ID_SANITIZADO_ISO]');
+  out = out.replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, '[IBAN_SANITIZADO_ISO]');
+  out = out.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[EMAIL_SANITIZADO_ISO]');
+  out = out.replace(/\b(?:\+34[\s-]?)?[6789]\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/g, '[TEL_SANITIZADO_ISO]');
+  return out;
+};
+
 
   const maskSensitiveText = (raw, mode = 'ENCRYPT') => {
     let out = String(raw || '');
@@ -332,6 +340,9 @@ function saareLocalIsoRedact(text) {
   };
 
   const findPromptEditor = (target) => {
+    const pathNodes = typeof target?.composedPath === 'function' ? target.composedPath() : [];
+    const seed = pathNodes.find((n) => n && (n.tagName === 'TEXTAREA' || n.tagName === 'INPUT' || n.isContentEditable || n.getAttribute?.('contenteditable') === 'true')) || target;
+    target = seed;
     if (!target) return null;
     if (
       target.tagName === 'TEXTAREA' ||
@@ -740,4 +751,5 @@ function saareLocalIsoRedact(text) {
     },
     true
   );
+
 
