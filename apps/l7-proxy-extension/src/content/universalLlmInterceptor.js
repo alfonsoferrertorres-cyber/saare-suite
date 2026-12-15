@@ -333,7 +333,7 @@ function saareFindSendButtonDeepU(event) {
     ) {
       return document.activeElement;
     }
-    const allEditables = document.querySelectorAll('textarea, [contenteditable="true"]');
+    const allEditables = saareCollectEditablesDeepU(document);
     for (let i = allEditables.length - 1; i >= 0; i -= 1) {
       if (readElementValue(allEditables[i]).trim()) return allEditables[i];
     }
@@ -444,10 +444,14 @@ function saareFindSendButtonDeepU(event) {
 
   const handleUiSendInterception = async (event, userAction) => {
     const editor = findPromptEditor(event.target);
-    if (!editor || replayingElements.has(editor)) return;
+    if (editor && replayingElements.has(editor)) return;
 
     const activeEl = document.activeElement;
-    const rawPrompt = readElementValue(editor) || readElementValue(activeEl) || saareCollectEditablesDeepU(document).map((el) => readElementValue(el)).find((t) => saareLocalIsoScanU(t).length > 0) || '';
+    const rawPrompt =
+      (editor ? readElementValue(editor) : '') ||
+      readElementValue(activeEl) ||
+      saareCollectEditablesDeepU(document).map((el) => readElementValue(el)).find((t) => saareLocalIsoScanU(t).length > 0) ||
+      '';
     const localFindings = saareLocalIsoScanU(rawPrompt);
     if (localFindings.length > 0) {
       event.preventDefault();
@@ -468,6 +472,8 @@ function saareFindSendButtonDeepU(event) {
       } catch {}
       return;
     }
+
+    if (!editor) return;
     if (!rawPrompt.trim() || rawPrompt.trim().length < 2) return;
     if (wasRecentlyInspected(rawPrompt)) return;
 
@@ -691,3 +697,4 @@ function saareFindSendButtonDeepU(event) {
     };
   }
 })();
+
