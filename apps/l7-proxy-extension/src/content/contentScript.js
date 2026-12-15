@@ -1,4 +1,47 @@
-﻿(() => {
+﻿const SAARE_ISO_DNI_MAP = "TRWAGMYFPDXBNJZSQVHLCKE";
+function saareVerifySpanishId(token) {
+  const clean = String(token || "").trim().toUpperCase().replace(/[\s-]/g, "");
+  const dniMatch = /^(\d{8})([A-Z])$/.exec(clean);
+  if (dniMatch) {
+    return SAARE_ISO_DNI_MAP[Number.parseInt(dniMatch[1], 10) % 23] === dniMatch[2];
+  }
+  const nieMatch = /^([XYZ])(\d{7})([A-Z])$/.exec(clean);
+  if (nieMatch) {
+    const mapPrefix = { X: "0", Y: "1", Z: "2" };
+    const full = Number.parseInt(`${mapPrefix[nieMatch[1]]}${nieMatch[2]}`, 10);
+    return SAARE_ISO_DNI_MAP[full % 23] === nieMatch[3];
+  }
+  return false;
+}
+function saareLocalIsoScan(text) {
+  const src = String(text || "");
+  const findings = [];
+  for (const m of src.matchAll(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g)) {
+    findings.push({
+      type: /^[XYZxyz]/i.test(m[0]) ? "NIE" : "DNI",
+      value: m[0],
+      isoValid: saareVerifySpanishId(m[0]),
+      iso42001_control: "A.6.2.6 / ISO-27701-PII",
+      rule: "DLP_PII_ID_ES"
+    });
+  }
+  for (const m of src.matchAll(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g)) {
+    findings.push({
+      type: "IBAN",
+      value: m[0],
+      isoValid: true,
+      iso42001_control: "A.6.2.6 / ISO-27001-A8.12",
+      rule: "DLP_PII_IBAN"
+    });
+  }
+  return findings;
+}
+function saareLocalIsoRedact(text) {
+  return String(text || "")
+    .replace(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g, "[ID_SANITIZADO_ISO]")
+    .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, "[IBAN_SANITIZADO_ISO]");
+}
+(() => {
   if (window.__SAARE_L7_CONTENT_SCRIPT_INSTALLED__) {
     return;
   }
@@ -208,7 +251,26 @@
 
 
 
-  const triggerAlarmUi = (verdict, originalPrompt = '') => {
+  const triggerAlarmUi = (verdict = {}, originalPrompt = '') => {
+    const localFindings = saareLocalIsoScan(originalPrompt);
+    const mergedVerdict = {
+      ...verdict,
+      sanitizedPrompt: verdict?.sanitizedPrompt || (localFindings.length ? saareLocalIsoRedact(originalPrompt) : ''),
+      alarm: {
+        ...(verdict?.alarm || {}),
+        triggered: Boolean(verdict?.alarm?.triggered) || localFindings.length > 0,
+        severity: localFindings.length > 0 ? 'HIGH' : (verdict?.alarm?.severity || 'MEDIUM'),
+        iso42001_controls: Array.from(new Set([
+          ...((verdict?.alarm?.iso42001_controls) || []),
+          ...localFindings.map((f) => f.iso42001_control)
+        ])),
+        findings: [
+          ...((verdict?.alarm?.findings) || []),
+          ...localFindings
+        ]
+      }
+    };
+    verdict = mergedVerdict;
     if (typeof window.SAARE_L7_ALARM?.show === 'function') {
       try {
         window.SAARE_L7_ALARM.show(verdict, { originalPrompt });
@@ -411,6 +473,17 @@
   };
 
   const handleUiSendInterception = async (event, userAction) => {
+    const editor = findPromptEditor(event.target);
+    if (!editor || replayingElements.has(editor)) return;
+    const activeEl = document.activeElement;
+    const rawPrompt = readElementValue(editor) || readElementValue(activeEl) || String(activeEl?.innerText || activeEl?.value || '');
+    const localFindings = saareLocalIsoScan(rawPrompt);
+    if (localFindings.length > 0) {
+      event.preventDefault();
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+      event.stopPropagation();
+    }
+    if (!localFindings.length && wasRecentlyInspected(rawPrompt)) return;
     const editor = findPromptEditor(event.target);
     if (!editor || replayingElements.has(editor)) return;
 
@@ -672,3 +745,4 @@
     },
     true
   );
+
