@@ -192,11 +192,17 @@ async function resolveExistingTenantId(
   return normalizeTenantId(`TNT_${cleanCompany}_${Date.now().toString(36).toUpperCase()}`);
 }
 
+function parseExtraSeats(raw) {
+  const n = Math.floor(Number(raw ?? 0));
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 500) : 0;
+}
+
 export async function provisionTenantFromBilling({
   tenantId,
   companyName,
   adminEmail,
   planId,
+  extraSeats = 0,
   stripeCustomerId,
   stripeSubscriptionId,
   env
@@ -204,7 +210,7 @@ export async function provisionTenantFromBilling({
   const cleanPlan = sanitizePlanId(planId);
   const entitlements = getPlanEntitlements(cleanPlan);
   const monthlyQuota = entitlements.monthlyVerdicts;
-  const maxSeats = entitlements.maxSeats;
+  const baseSeats = entitlements.maxSeats || 2;
   const cleanTenant = normalizeTenantId(tenantId);
   if (!cleanTenant) {
     throw new Error("[StripeWebhook] tenantId invÃ¡lido para aprovisionamiento.");
@@ -224,6 +230,22 @@ export async function provisionTenantFromBilling({
     await computeSha256(`${cleanEmail}:${Date.now()}`)
   ).slice(0, 10)}!`;
   const passwordHash = await hashPasswordPbkdf2(tempPassword);
+
+  let effectiveExtraSeats = parseExtraSeats(extraSeats);
+  if (env?.DB) {
+    const existingTenant = await env.DB
+      .prepare("SELECT config_json FROM tenants WHERE tenant_id = ? LIMIT 1")
+      .bind(cleanTenant)
+      .first()
+      .catch(() => null);
+    let prevExtra = 0;
+    try {
+      const prevCfg = existingTenant?.config_json ? JSON.parse(existingTenant.config_json) : {};
+      prevExtra = parseExtraSeats(prevCfg?.extraSeats);
+    } catch {}
+    effectiveExtraSeats = Math.max(prevExtra, effectiveExtraSeats);
+  }
+  const maxSeats = baseSeats + effectiveExtraSeats;
 
   if (env?.DB) {
     const statements = [
@@ -248,6 +270,9 @@ export async function provisionTenantFromBilling({
         JSON.stringify({
           stripeCustomerId: stripeCustomerId || null,
           stripeSubscriptionId: stripeSubscriptionId || null,
+          baseSeats,
+          extraSeats: effectiveExtraSeats,
+          seatUnitPriceEur: 19,
           maxSeats,
           isSandbox: false,
           sgpVersion: "SGP-1.0"
@@ -290,6 +315,9 @@ export async function provisionTenantFromBilling({
         tenantId: cleanTenant,
         planId: cleanPlan,
         quota: monthlyQuota,
+        baseSeats,
+        extraSeats: effectiveExtraSeats,
+        seatUnitPriceEur: 19,
         maxSeats,
         status: "ACTIVE",
         stripeCustomerId: stripeCustomerId || null,
@@ -363,7 +391,12 @@ export async function handleStripeWebhook(request, env) {
       adminEmail: email,
       fallbackCompany: company
     });
-    const planId = meta.planId || "PROFESSIONAL_649";
+    const rawMetaPlan = String(meta.planId || "").trim().toUpperCase();
+    const isSeatAddon = rawMetaPlan === "SEAT_ADDON_19" || rawMetaPlan === "SEAT_ADDON" || rawMetaPlan === "EXTRA_SEAT";
+    const planId = !rawMetaPlan || isSeatAddon ? "SANDBOX_FREE" : rawMetaPlan;
+    const extraSeatsFromMeta = parseExtraSeats(
+      meta.extraSeats ?? meta.seatsCount ?? (isSeatAddon ? (obj.amount_total ? Math.max(1, Math.round(Number(obj.amount_total) / 1900)) : 1) : 0)
+    );
 
     if (email) {
       const provisioned = await provisionTenantFromBilling({
@@ -371,6 +404,7 @@ export async function handleStripeWebhook(request, env) {
         companyName: company,
         adminEmail: email,
         planId,
+        extraSeats: extraSeatsFromMeta,
         stripeCustomerId: obj.customer,
         stripeSubscriptionId: obj.subscription,
         env

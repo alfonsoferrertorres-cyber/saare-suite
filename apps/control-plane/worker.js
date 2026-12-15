@@ -1,4 +1,4 @@
-import { handleCors } from "./src/security/middleware/corsHandler.js";
+﻿import { handleCors } from "./src/security/middleware/corsHandler.js";
 import { verifyKillswitch } from "./src/security/modules/killswitch.js";
 import { AuthMiddleware } from "./src/security/middleware/authMiddleware.js";
 import { ZeroTrustMiddleware } from "./src/security/middleware/zeroTrustMiddleware.js";
@@ -265,10 +265,28 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
 
 function mapCheckoutPlanId(rawPlan = "") {
   const upper = String(rawPlan || "").trim().toUpperCase();
-  if (!upper) return PLAN_IDS.PROFESSIONAL_649;
+  if (!upper) return PLAN_IDS.SANDBOX_FREE;
+  if (upper === "SEAT_ADDON_19" || upper === "SEAT_ADDON" || upper === "EXTRA_SEAT") return PLAN_IDS.SANDBOX_FREE;
   if (upper === "STARTER_249") return PLAN_IDS.COMPLIANCE_249;
   if (upper === "ENTERPRISE_CUSTOM") return PLAN_IDS.ENTERPRISE_1990;
   return sanitizePlanId(upper);
+}
+
+function parseExtraSeatsCount(body = {}) {
+  const raw = body?.seatsCount ?? body?.extraSeats ?? body?.seats ?? 0;
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 500) : 0;
+}
+
+function parseExtraSeatsFromConfig(configJson) {
+  if (!configJson) return 0;
+  try {
+    const cfg = typeof configJson === "string" ? JSON.parse(configJson) : configJson;
+    const n = Math.floor(Number(cfg?.extraSeats ?? cfg?.paidExtraSeats ?? 0));
+    return Number.isFinite(n) && n > 0 ? Math.min(n, 500) : 0;
+  } catch {
+    return 0;
+  }
 }
 
 function jsonResponse(payload, status = 200, corsHeaders = {}, extraHeaders = {}) {
@@ -1718,8 +1736,10 @@ async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthen
   const body = await request.json().catch(() => ({}));
   const email = sanitizeEmail(body.email);
   const companyName = String(body.companyName || body.company || "").trim();
-  const rawPlan = String(body.planId || PLAN_IDS.PROFESSIONAL_649).trim().toUpperCase();
+  const rawPlan = String(body.planId || PLAN_IDS.SANDBOX_FREE).trim().toUpperCase();
   const planId = mapCheckoutPlanId(rawPlan);
+  const isSeatAddon = rawPlan === "SEAT_ADDON_19" || rawPlan === "SEAT_ADDON" || rawPlan === "EXTRA_SEAT";
+  const extraSeatsRequested = isSeatAddon ? Math.max(1, parseExtraSeatsCount(body)) : parseExtraSeatsCount(body);
 
   if (!isValidEmail(email) || !companyName) {
     return jsonResponse({ error: "BAD_REQUEST", message: "Los campos 'email' y 'companyName' son obligatorios." }, 400, corsHeaders);
@@ -1731,21 +1751,34 @@ async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthen
     `TNT_${companyName.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 20)}_${Date.now().toString(36).toUpperCase()}`
   );
   const entitlements = getPlanEntitlements(planId);
-  const quota = entitlements?.monthlyVerdicts || 1000000;
+  const baseSeats = entitlements?.maxSeats || 2;
+  const quota = entitlements?.monthlyVerdicts || 1000;
   const priceMap = {
+    SEAT_ADDON_19: env?.STRIPE_PRICE_SEAT_ADDON || env?.STRIPE_PRICE_STARTER,
     STARTER_199: env?.STRIPE_PRICE_STARTER,
     COMPLIANCE_249: env?.STRIPE_PRICE_STARTER || env?.STRIPE_PRICE_COMPLIANCE,
     PROFESSIONAL_649: env?.STRIPE_PRICE_PRO,
     ENTERPRISE_1500: env?.STRIPE_PRICE_ENTERPRISE,
     ENTERPRISE_1990: env?.STRIPE_PRICE_ENTERPRISE
   };
-  const stripePriceId = body.priceId || priceMap[planId] || env?.STRIPE_PRICE_PRO;
+  const stripePriceId = body.priceId || (isSeatAddon ? priceMap.SEAT_ADDON_19 : priceMap[planId]);
   const consoleBaseUrl = env?.CONSOLE_BASE_URL || `${urlObj.origin}`;
   const hasStripeCheckout = Boolean(env?.STRIPE_SECRET_KEY && stripePriceId);
 
+  let previousExtraSeats = 0;
   if (env?.DB) {
     try {
       await ensureD1TablesExist(env.DB);
+      const existingRow = await env.DB
+        .prepare("SELECT config_json FROM tenants WHERE tenant_id = ? LIMIT 1")
+        .bind(cleanTenant)
+        .first()
+        .catch(() => null);
+      previousExtraSeats = parseExtraSeatsFromConfig(existingRow?.config_json);
+      const nextExtraSeats = isSeatAddon
+        ? previousExtraSeats + extraSeatsRequested
+        : Math.max(previousExtraSeats, extraSeatsRequested);
+
       await upsertTenantRecord(env.DB, {
         tenantId: cleanTenant,
         name: companyName,
@@ -1754,12 +1787,23 @@ async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthen
         quota,
         expiresAt: null,
         ownerEmail: email,
-        configJson: canonicalizeRfc8785({ adminEmail: email, requestedPlan: rawPlan })
+        configJson: canonicalizeRfc8785({
+          adminEmail: email,
+          requestedPlan: rawPlan,
+          baseSeats,
+          extraSeats: nextExtraSeats,
+          seatUnitPriceEur: 19
+        })
       });
     } catch (dbTenantErr) {
       console.error("[billing/checkout] Error reservando tenant en D1:", dbTenantErr?.message || dbTenantErr);
     }
   }
+
+  const effectiveExtraSeats = isSeatAddon
+    ? previousExtraSeats + extraSeatsRequested
+    : Math.max(previousExtraSeats, extraSeatsRequested);
+  const effectiveMaxSeats = baseSeats + effectiveExtraSeats;
 
   if (!hasStripeCheckout) {
     const licenseKey = isAuthenticated ? await getOrCreateTenantLicenseKey(cleanTenant, env) : null;
@@ -1768,12 +1812,17 @@ async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthen
       simulated: true,
       tenantId: cleanTenant,
       planId,
+      baseSeats,
+      extraSeats: effectiveExtraSeats,
+      maxSeats: effectiveMaxSeats,
+      seatUnitPriceEur: 19,
       ...(licenseKey ? { licenseKey } : {}),
       checkoutUrl: `${consoleBaseUrl}/?checkout=simulated&tenant=${encodeURIComponent(cleanTenant)}`,
       message: "Stripe no configurado en entorno. Tenant registrado en modo resiliente."
     }, 200, corsHeaders);
   }
 
+  const quantity = String(Math.max(1, extraSeatsRequested || 1));
   const form = new URLSearchParams({
     mode: "subscription",
     customer_email: email,
@@ -1781,13 +1830,15 @@ async function handleBillingCheckout(request, env, urlObj, corsHeaders, isAuthen
     success_url: body.successUrl || `${consoleBaseUrl}/?checkout=success&tenant=${encodeURIComponent(cleanTenant)}`,
     cancel_url: body.cancelUrl || `${consoleBaseUrl}/?checkout=cancelled&tenant=${encodeURIComponent(cleanTenant)}`,
     "line_items[0][price]": stripePriceId,
-    "line_items[0][quantity]": "1",
+    "line_items[0][quantity]": quantity,
     "metadata[tenantId]": cleanTenant,
     "metadata[companyName]": companyName,
     "metadata[adminEmail]": email,
     "metadata[planId]": planId,
+    "metadata[extraSeats]": String(effectiveExtraSeats),
     "subscription_data[metadata][tenantId]": cleanTenant,
-    "subscription_data[metadata][planId]": planId
+    "subscription_data[metadata][planId]": planId,
+    "subscription_data[metadata][extraSeats]": String(effectiveExtraSeats)
   });
 
   const stripeRes = await fetchWithTimeout(
@@ -3681,7 +3732,7 @@ export default {
           tenantId,
           companyName: tenantRow?.name || tenantId,
           planId: activePlan,
-          maxSeats: isMasterSession ? 10000 : (entitlements?.maxSeats || 500),
+          baseSeats: entitlements?.maxSeats || 2, extraSeats: parseExtraSeatsFromConfig(tenantRow?.config_json), maxSeats: isMasterSession ? 10000 : ((entitlements?.maxSeats || 2) + parseExtraSeatsFromConfig(tenantRow?.config_json)),
           subscriptionStatus: tenantRow?.status || "ACTIVE",
           billingPeriod: getCurrentBillingPeriod(),
           usage: {
@@ -4107,7 +4158,7 @@ export default {
           tenantId: targetTenant,
           plan: activePlan,
           planId: activePlan,
-          maxSeats: isMasterSession ? 10000 : (entitlements?.maxSeats || 500),
+          baseSeats: entitlements?.maxSeats || 2, extraSeats: parseExtraSeatsFromConfig(tenantRow?.config_json), maxSeats: isMasterSession ? 10000 : ((entitlements?.maxSeats || 2) + parseExtraSeatsFromConfig(tenantRow?.config_json)),
           usage: {
             verdictsConsumed: used,
             monthlyQuota: quota,
@@ -4340,3 +4391,4 @@ export default {
     }
   }
 };
+
