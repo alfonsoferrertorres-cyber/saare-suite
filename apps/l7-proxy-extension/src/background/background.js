@@ -399,6 +399,46 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onStartup) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && (msg.action === "SYNC_NODE_CONFIG" || msg.type === "SAARE_INJECT_L7_NODE_CONFIG")) {
+    (async () => {
+      try {
+        const rawPayload = msg.payload && typeof msg.payload === "object" ? msg.payload : msg;
+        const stored = await chrome.storage.local.get(["saareL7NodeConfig", "saareConfig"]);
+        const current = { ...(stored?.saareConfig || {}), ...(stored?.saareL7NodeConfig || {}) };
+        const cleanKey = String(
+          rawPayload.apiKey ?? rawPayload.licenseKey ?? msg.apiKey ?? msg.licenseKey ?? current.apiKey ?? ""
+        ).trim();
+        const cleanTenant = String(rawPayload.tenantId ?? msg.tenantId ?? current.tenantId ?? "").trim();
+        const cleanEmail = String(rawPayload.userEmail ?? msg.userEmail ?? current.userEmail ?? "").trim();
+        const cleanGateway = String(
+          rawPayload.gatewayUrl ?? rawPayload.apiUrl ?? rawPayload.gateway ?? current.gatewayUrl ?? current.gateway ?? "https://api.saare.es/api/v1/chat/completions"
+        ).trim();
+
+        const nextCfg = {
+          ...current,
+          ...rawPayload,
+          tenantId: cleanTenant,
+          apiKey: cleanKey,
+          licenseKey: cleanKey,
+          userEmail: cleanEmail,
+          gatewayUrl: cleanGateway,
+          gateway: cleanGateway,
+          synced: true,
+          linkedFromConsole: true,
+          syncedAt: rawPayload.syncedAt || new Date().toISOString()
+        };
+
+        await chrome.storage.local.set({
+          saareL7NodeConfig: nextCfg,
+          saareConfig: nextCfg
+        });
+        sendResponse({ success: true, config: { ...nextCfg, apiKey: undefined, licenseKey: undefined } });
+      } catch (err) {
+        sendResponse({ success: false, error: err?.message || "Error sincronizando config L7" });
+      }
+    })();
+    return true;
+  }
   if (!msg || typeof msg !== "object") return false;
 
   if (msg.action === "GET_NODE_CONFIG") {
