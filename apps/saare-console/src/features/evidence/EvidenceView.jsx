@@ -333,9 +333,9 @@ export default function EvidenceView({
           <h2 className="text-xl font-bold text-white">Evidencias Forenses Capa 7</h2>
           <p className="text-sm text-slate-700">
             Trazas inmutables de{' '}
-            <span className="font-mono text-zinc-200">{normalizedTenant || 'SIN_TENANT'}</span> (
+            <span className="font-mono font-semibold text-slate-900">{normalizedTenant || 'SIN_TENANT'}</span> (
             {filteredTraces.length} registros) · Volcado:{' '}
-            <span className="font-mono text-zinc-300">
+            <span className="font-mono font-medium text-slate-800">
               {exportScheduleMode === 'MANUAL' ? 'Bajo demanda (Manual)' : 'Programado'}
             </span>
           </p>
