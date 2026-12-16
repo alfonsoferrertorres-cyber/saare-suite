@@ -668,6 +668,7 @@ try {
                 "schema.json",
                 "src/background/background.js",
                 "src/content/alarmOverlay.js",
+                "src/content/ModalAlarmView.js",
                 $contentScriptRel,
                 "src/content/universalLlmInterceptor.js",
                 "src/popup/popup.html",

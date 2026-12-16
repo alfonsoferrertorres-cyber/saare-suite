@@ -1,0 +1,11 @@
+﻿Fecha UTC: 20261216T183151Z
+Hostname: DESKTOP-UU6HJ31
+Sistema Operativo: Microsoft Windows 10 Pro (Build 19045)
+Arquitectura: 64 bits
+CPU Modelo: Intel(R) Core(TM) i7-2600 CPU @ 3.40GHz
+NÃºcleos FÃ­sicos: 4 | Procesadores LÃ³gicos: 8
+Frecuencia MÃ¡xima (MHz): 3401
+Memoria RAM Total (GB): 7.96
+--- Nota sobre Large Pages (Equivalente a HugePages en Windows) ---
+Privilegio SeLockMemoryPrivilege (Lock Pages in Memory):
+

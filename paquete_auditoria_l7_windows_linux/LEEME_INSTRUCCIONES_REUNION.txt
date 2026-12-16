@@ -1,0 +1,54 @@
+================================================================================
+PAQUETE DE AUDITORÍA DE RENDIMIENTO L7 (500 RPS / 4096 TOKENS)
+SOPORTE MULTIPLATAFORMA: WINDOWS Y LINUX
+================================================================================
+
+1. CONTENIDO DE ESTE PAQUETE
+----------------------------
+- load_test_l7.js         : Script de inyección de carga (500 RPS, ~4096 tokens).
+                            Es idéntico y válido tanto para Windows como para Linux.
+- run_audit_windows.ps1   : Orquestador automatizado para Windows (PowerShell).
+- run_audit_linux.sh      : Orquestador automatizado para Linux (Bash).
+
+2. NOTA CLAVE SOBRE WINDOWS VS. LINUX (HUGEPAGES / LARGE PAGES)
+---------------------------------------------------------------
+La especificación técnica original solicita "HugePages de 2MB activas en el
+kernel Linux".
+- En Linux: Se denominan HugePages (2 MB) y se verifican en /proc/meminfo.
+- En Windows: El equivalente exacto de arquitectura x86_64 se denomina
+  "Large Pages" (2 MB) y requiere asignar el permiso "Lock Pages in Memory"
+  (SeLockMemoryPrivilege) en las directivas locales de seguridad (secpol.msc)
+  al usuario que ejecuta el servicio. El script de Windows audita este permiso.
+
+3. REQUISITOS PREVIOS EN LA MÁQUINA DE PRUEBAS
+----------------------------------------------
+- Tener instalado 'k6' (herramienta open-source de pruebas de carga).
+  * En Windows: winget install k6 --source winget
+  * En Linux:   sudo apt install k6  (o descarga binaria oficial de Grafana k6)
+- Tener levantado el servicio/middleware local que recibe los prompts JSON.
+
+4. CÓMO EJECUTAR LA PRUEBA EN WINDOWS (POWERSHELL)
+--------------------------------------------------
+1. Abrir PowerShell en esta carpeta.
+2. Definir la URL real del servicio local y ejecutar:
+   $env:TARGET_URL="http://127.0.0.1:8080/v1/filter"
+   $env:TEST_DURATION="60s"
+   .un_audit_windows.ps1
+
+5. CÓMO EJECUTAR LA PRUEBA EN LINUX (BASH)
+------------------------------------------
+1. Abrir terminal en esta carpeta y dar permisos:
+   chmod +x run_audit_linux.sh
+2. Definir la URL real del servicio local y ejecutar:
+   TARGET_URL="http://127.0.0.1:8080/v1/filter" TEST_DURATION="60s" ./run_audit_linux.sh
+
+6. QUÉ ENTREGAR AL AUDITOR TRAS LA EJECUCIÓN
+--------------------------------------------
+Al finalizar, el script crea automáticamente una carpeta con fecha y hora
+(ej. auditoria_windows_20261203T072000Z) que contiene:
+- Evidencia de hardware y sistema operativo.
+- Telemetría de CPU y RAM durante la prueba.
+- Métricas estadísticas oficiales (p50, p95, p99) y trazas crudas en CSV.
+- MANIFIESTO_SHA256.txt: Huellas digitales que garantizan que los resultados
+  no han sido manipulados.
+================================================================================

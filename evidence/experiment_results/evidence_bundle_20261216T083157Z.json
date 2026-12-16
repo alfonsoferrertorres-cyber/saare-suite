@@ -1,0 +1,83 @@
+{
+  "protocol": "SAARE",
+  "protocol_version": "5.0",
+  "sealed_at_utc": "2026-12-16T08:31:57.061Z",
+  "entries": [
+    {
+      "file": "reports/empirical_validation_report.json",
+      "bytes": 2381,
+      "file_sha256": "86b45224ff3709a626acfe8615aaaa3fd159a04dccd11de4cbf89a15a5d3618d",
+      "summary": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0
+      },
+      "experiments": [
+        {
+          "experiment_id": "EXP-INTEGRITY-SHA256",
+          "verdict": "PASS",
+          "result_sha256": "f8f2a270ea0f635713f49faae88ea7b21a072353545665dc5fa11a1ca8a257a5"
+        }
+      ]
+    },
+    {
+      "file": "reports/empirical_isolation_report.json",
+      "bytes": 1349,
+      "file_sha256": "dc28898cfa68cbd177d37bbfa8e2fc795289941d6ae7052e017887dd8fc15b6b",
+      "summary": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0
+      },
+      "experiments": [
+        {
+          "experiment_id": "EXP-ISOLATION-TENANT-BOUNDARY",
+          "verdict": "PASS",
+          "result_sha256": "82ee78a3a9652444379e488db96a4943a602bc11aa12062feafb57925c3597ee"
+        }
+      ]
+    },
+    {
+      "file": "reports/empirical_latency_report.json",
+      "bytes": 1314,
+      "file_sha256": "2622ddf8001aee552e8b158117bc0204dd13f3314d32695794ecc015778c2ab0",
+      "summary": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0
+      },
+      "experiments": [
+        {
+          "experiment_id": "EXP-LATENCY-HASH-LOCAL",
+          "verdict": "PASS",
+          "result_sha256": "e0bf53d3b999cd58e373abca45a566be9dcd24f6db5ebaaf521e046a8c2e5e4a"
+        }
+      ]
+    },
+    {
+      "file": "reports/empirical_fail_closed_report.json",
+      "bytes": 1413,
+      "file_sha256": "b758d5a3ac612c197b6776926350bf8e58a192de0ae22c78ca72c40ca09e3196",
+      "summary": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0
+      },
+      "experiments": [
+        {
+          "experiment_id": "EXP-FAIL-CLOSED-KILLSWITCH",
+          "verdict": "PASS",
+          "result_sha256": "bdfc8f893aca687b2d0dab490a179bf6f400b816e4c43c25f775cb09309de10f"
+        }
+      ]
+    }
+  ],
+  "signer": {
+    "algorithm": "Ed25519",
+    "public_key_path": "C:/Users/alfon/Desktop/CLOUD_ISV_DESARROLLO_AGOSTO/evidence/keys/empirical_ed25519_public.pem",
+    "public_key_sha256": "3966be77451c3a8cbd93ec4eda8d3aaeb3b2c78dc9175966ca190fad192d65df"
+  },
+  "bundle_sha256": "112ab2089196199810708ac8a729d8d32d2041fb9f13fa54712e7fc61fc3770f",
+  "signature_ed25519_b64": "SeeJnJIgBHw5vWL8GX86l/EDA/AplyMKFZ3jZw9c50oGwZDbCUIo4FpUweYGJl1a17g4tIx0SpNllNs4uHBqDg==",
+  "signature_verified_on_creation": true
+}
