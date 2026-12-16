@@ -1,4 +1,4 @@
-﻿import { buildEmpiricalDossier, sha256Hex, writeEmpiricalReport } from "./empirical_validation_engine.js";
+﻿import { buildEmpiricalDossier, sha256Hex, writeEmpiricalReport } from "../src/empirical_validation_engine.js";
 
 export async function runIntegrityExperiment(iterations = 1000) {
   const samples = [];
