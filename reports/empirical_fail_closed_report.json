@@ -1,0 +1,44 @@
+{
+  "generatedAtUtc": "2026-12-16T03:25:44.311Z",
+  "summary": {
+    "total": 1,
+    "passed": 1,
+    "failed": 0
+  },
+  "experiments": [
+    {
+      "experiment_id": "EXP-FAIL-CLOSED-KILLSWITCH",
+      "hypothesis": "Ante activación de kill-switch o error de evaluación de política, la decisión deniega el paso (permit=false, BLOCK).",
+      "code_version": "d6db7dce3132d4efe668d5d0e1e1c036db2b55ab",
+      "environment": {
+        "timestampUtc": "2026-12-16T03:25:44.310Z",
+        "hostname": "DESKTOP-UU6HJ31",
+        "platform": "win32 10.0.19045 (x64)",
+        "nodeVersion": "v24.18.1",
+        "cwd": "C:\\Users\\alfon\\Desktop\\CLOUD_ISV_DESARROLLO_AGOSTO"
+      },
+      "input_summary": {
+        "iterations": 200,
+        "scenarios": [
+          "KILL_SWITCH_ACTIVE",
+          "FAIL_CLOSED_ON_ERROR",
+          "NOMINAL"
+        ]
+      },
+      "metrics": {
+        "totalRuns": 200,
+        "blockedKillSwitch": 200,
+        "blockedOnError": 200,
+        "allowedNominal": 200,
+        "totalElapsedMs": 3.571
+      },
+      "accepted": true,
+      "verdict": "PASS",
+      "limitations": [
+        "Valida la lógica determinista de decisión en condiciones simuladas; no prueba fallos de disponibilidad de red ni de servicios externos en producción."
+      ],
+      "artifacts": [],
+      "result_sha256": "bdfc8f893aca687b2d0dab490a179bf6f400b816e4c43c25f775cb09309de10f"
+    }
+  ]
+}

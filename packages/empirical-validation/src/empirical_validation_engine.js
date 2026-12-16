@@ -1,11 +1,11 @@
-﻿import hashlib from "node:crypto";
+﻿import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
 export function sha256Hex(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input ?? ""), "utf-8");
-  return crypto.createHash("sha256").update(buf).digest("hex");
+  return createHash("sha256").update(buf).digest("hex");
 }
 
 export function collectReproducibilityMeta(extra = {}) {

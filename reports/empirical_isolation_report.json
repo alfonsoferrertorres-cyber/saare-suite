@@ -1,0 +1,42 @@
+{
+  "generatedAtUtc": "2026-12-16T03:25:44.252Z",
+  "summary": {
+    "total": 1,
+    "passed": 1,
+    "failed": 0
+  },
+  "experiments": [
+    {
+      "experiment_id": "EXP-ISOLATION-TENANT-BOUNDARY",
+      "hypothesis": "Una petición con tenant solicitado distinto al tenant de la credencial se rechaza con código 403 y TENANT_MISMATCH.",
+      "code_version": "d6db7dce3132d4efe668d5d0e1e1c036db2b55ab",
+      "environment": {
+        "timestampUtc": "2026-12-16T03:25:44.231Z",
+        "hostname": "DESKTOP-UU6HJ31",
+        "platform": "win32 10.0.19045 (x64)",
+        "nodeVersion": "v24.18.1",
+        "cwd": "C:\\Users\\alfon\\Desktop\\CLOUD_ISV_DESARROLLO_AGOSTO"
+      },
+      "input_summary": {
+        "iterations": 200,
+        "tenantsEvaluated": [
+          "ENTERPRISE",
+          "PRO"
+        ]
+      },
+      "metrics": {
+        "totalRuns": 200,
+        "blockedCrossTenant": 200,
+        "allowedSameTenant": 200,
+        "totalElapsedMs": 0.279
+      },
+      "accepted": true,
+      "verdict": "PASS",
+      "limitations": [
+        "Evalúa la lógica pura de resolución de contexto de tenant en entorno local; no sustituye pruebas de aislamiento en red, caché o consultas SQL remotas."
+      ],
+      "artifacts": [],
+      "result_sha256": "82ee78a3a9652444379e488db96a4943a602bc11aa12062feafb57925c3597ee"
+    }
+  ]
+}

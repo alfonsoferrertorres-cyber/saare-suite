@@ -1,0 +1,42 @@
+{
+  "generatedAtUtc": "2026-12-16T03:25:44.302Z",
+  "summary": {
+    "total": 1,
+    "passed": 1,
+    "failed": 0
+  },
+  "experiments": [
+    {
+      "experiment_id": "EXP-LATENCY-HASH-LOCAL",
+      "hypothesis": "El cómputo local de digestión SHA-256 sobre cargas de prueba mantiene su percentil p95 por debajo del umbral fijado.",
+      "code_version": "d6db7dce3132d4efe668d5d0e1e1c036db2b55ab",
+      "environment": {
+        "timestampUtc": "2026-12-16T03:25:44.302Z",
+        "hostname": "DESKTOP-UU6HJ31",
+        "platform": "win32 10.0.19045 (x64)",
+        "nodeVersion": "v24.18.1",
+        "cwd": "C:\\Users\\alfon\\Desktop\\CLOUD_ISV_DESARROLLO_AGOSTO"
+      },
+      "input_summary": {
+        "iterations": 500,
+        "thresholdP95Ms": 5
+      },
+      "metrics": {
+        "totalRuns": 500,
+        "avgMs": 0.037,
+        "p50Ms": 0.0244,
+        "p95Ms": 0.0722,
+        "p99Ms": 0.1605,
+        "maxMs": 0.4118,
+        "thresholdP95Ms": 5
+      },
+      "accepted": true,
+      "verdict": "PASS",
+      "limitations": [
+        "Mide ejecución local en el equipo actual; no incluye latencia de red, TLS ni tiempo de ejecución en Cloudflare Workers o D1."
+      ],
+      "artifacts": [],
+      "result_sha256": "e0bf53d3b999cd58e373abca45a566be9dcd24f6db5ebaaf521e046a8c2e5e4a"
+    }
+  ]
+}

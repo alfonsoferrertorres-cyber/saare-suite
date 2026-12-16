@@ -1,0 +1,65 @@
+{
+  "generatedAtUtc": "2026-12-16T03:26:41.657Z",
+  "summary": {
+    "total": 1,
+    "passed": 1,
+    "failed": 0
+  },
+  "experiments": [
+    {
+      "experiment_id": "EXP-INTEGRITY-SHA256",
+      "hypothesis": "Cualquier alteración de byte en la muestra de prueba produce un hash SHA-256 distinto.",
+      "code_version": "d6db7dce3132d4efe668d5d0e1e1c036db2b55ab",
+      "environment": {
+        "timestampUtc": "2026-12-16T03:26:41.643Z",
+        "hostname": "DESKTOP-UU6HJ31",
+        "platform": "win32 10.0.19045 (x64)",
+        "nodeVersion": "v24.18.1",
+        "cwd": "C:\\Users\\alfon\\Desktop\\CLOUD_ISV_DESARROLLO_AGOSTO"
+      },
+      "input_summary": {
+        "iterations": 1000,
+        "samplePreview": [
+          {
+            "index": 0,
+            "hBase": "af57ccd78759cea2ea61ee18c3973b7128e5dcde3c8b4f166f0441565e224809",
+            "hMut": "a3b8b5bed3953870f8117b96d3d5912d62c757964a6e58a8c5a2640cefcfaa33"
+          },
+          {
+            "index": 1,
+            "hBase": "3c2c09e06581f21f518127f2dcd6ea944e0e0eeaeefe8781431abee3d992f376",
+            "hMut": "1c67d350f881bcefcbb38536f450808c3f8ac191d9b96288f866bb64c44cf50f"
+          },
+          {
+            "index": 2,
+            "hBase": "1e6b8f25822a0f8491dd0c8fd31d90183bdb0a25b92af476f56763b0084569a4",
+            "hMut": "85152881347baf6dadfb635bd1401f766435be9643a63a33a7c1aa13c1a76119"
+          },
+          {
+            "index": 3,
+            "hBase": "ee69bc9ef997effc6d4ca279395c0f2bd2271ecfedf6faeb3da92fd51cace3f0",
+            "hMut": "41b5dafe35570f6ec1a44120a775014fff0e75bd7d228eb4e1eaeb7d90046624"
+          },
+          {
+            "index": 4,
+            "hBase": "71e26943cc3b6e8655e510c0d41f43b580ea5856d2d87c505b62afd9de4bea3a",
+            "hMut": "5ba6de8e180386d083595c4a153e864486630c5dd4821b7767f81354fd638bb1"
+          }
+        ]
+      },
+      "metrics": {
+        "totalRuns": 1000,
+        "detectedChanges": 1000,
+        "detectionRatePercent": 100,
+        "totalElapsedMs": 40.907
+      },
+      "accepted": true,
+      "verdict": "PASS",
+      "limitations": [
+        "Valida unicidad de hash en el conjunto de prueba sintético; no garantiza ausencia de colisiones teóricas ni audita almacenamiento externo."
+      ],
+      "artifacts": [],
+      "result_sha256": "f8f2a270ea0f635713f49faae88ea7b21a072353545665dc5fa11a1ca8a257a5"
+    }
+  ]
+}
