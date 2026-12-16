@@ -15,6 +15,10 @@ param(
     [int]$PropagationWaitSeconds = 4,
     [int]$MaxHealthRetries = 8,
     [int]$HealthRetryIntervalSeconds = 2,
+    [int]$EmpiricalIterations = 200,
+    [double]$EmpiricalLatencyThresholdMs = 5.0,
+    [switch]$SealEmpiricalBundle,
+    [switch]$SkipEmpiricalValidation,
     [switch]$DryRun,
     [switch]$RotateEd25519Keys,
     [switch]$VerifyEd25519Signature,
@@ -403,6 +407,105 @@ try {
     }
 }
 
+function Invoke-EmpiricalValidationSuite {
+    param(
+        [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
+        [Parameter(Mandatory = $true)][string[]]$Tenants,
+        [int]$Iterations = 200,
+        [double]$LatencyThresholdMs = 5.0,
+        [bool]$SealBundle = $false
+    )
+
+    $expDir = Join-Path $WorkspaceRoot "packages/empirical-validation/experiments"
+    $integrityScript  = Join-Path $expDir "test_integrity.js"
+    $isolationScript  = Join-Path $expDir "test_isolation.js"
+    $latencyScript    = Join-Path $expDir "test_latency.js"
+    $failClosedScript = Join-Path $expDir "test_fail_closed.js"
+    $generatorScript  = Join-Path $WorkspaceRoot "packages/empirical-validation/src/evidence_generator.js"
+
+    foreach ($reqPath in @($integrityScript, $isolationScript, $latencyScript, $failClosedScript)) {
+        if (-not (Test-Path $reqPath)) {
+            throw "Falta experimento empirico requerido: $reqPath"
+        }
+    }
+
+    $gitCommit = ""
+    try {
+        $gitCommit = ((& git rev-parse HEAD 2>$null) -join "").Trim()
+    } catch {}
+    if ([string]::IsNullOrWhiteSpace($gitCommit)) {
+        $gitCommit = "v9.5.0-local"
+    }
+
+    $prevCommitEnv = $env:SAARE_GIT_COMMIT
+    $prevTenantEnv = $env:SAARE_TENANT
+
+    try {
+        $env:SAARE_GIT_COMMIT = $gitCommit
+        foreach ($tId in $Tenants) {
+            $env:SAARE_TENANT = $tId
+            Write-Host " -> Ejecutando validacion empirica V5.0 para tenant [$tId] (iteraciones=$Iterations)..." -ForegroundColor Cyan
+
+            & node $integrityScript $Iterations
+            Assert-LastExitCode -FailureMessage "Fallo en test_integrity.js para tenant [$tId]"
+
+            & node $isolationScript $Iterations
+            Assert-LastExitCode -FailureMessage "Fallo en test_isolation.js para tenant [$tId]"
+
+            & node $latencyScript $Iterations $LatencyThresholdMs
+            Assert-LastExitCode -FailureMessage "Fallo en test_latency.js para tenant [$tId]"
+
+            & node $failClosedScript $Iterations
+            Assert-LastExitCode -FailureMessage "Fallo en test_fail_closed.js para tenant [$tId]"
+
+            Write-Host " -> [OK] Validacion empirica V5.0 verificada para tenant [$tId]." -ForegroundColor Green
+        }
+
+        if ($SealBundle -and (Test-Path $generatorScript)) {
+            $generatorUrl = ([System.Uri]$generatorScript).AbsoluteUri
+            $reportsJson  = (@(
+                "reports/empirical_validation_report.json",
+                "reports/empirical_isolation_report.json",
+                "reports/empirical_latency_report.json",
+                "reports/empirical_fail_closed_report.json"
+            ) | ConvertTo-Json -Compress)
+
+            $sealRunner = Join-Path $env:TEMP ("saare_seal_empirical_" + [guid]::NewGuid().ToString("N") + ".mjs")
+            $sealCode = @'
+const { sealEvidenceBundle } = await import(process.env.SAARE_EVIDENCE_GEN_URL);
+const reportFiles = JSON.parse(process.env.SAARE_REPORT_FILES_JSON);
+const { bundleFile, bundleRecord } = sealEvidenceBundle({ reportFiles });
+console.log(JSON.stringify({
+  bundleFile,
+  bundle_sha256: bundleRecord.bundle_sha256,
+  signature_verified_on_creation: bundleRecord.signature_verified_on_creation
+}));
+'@
+            Set-Content -Path $sealRunner -Value $sealCode -Encoding utf8
+            $prevGenUrl = $env:SAARE_EVIDENCE_GEN_URL
+            $prevReportsJson = $env:SAARE_REPORT_FILES_JSON
+            try {
+                $env:SAARE_EVIDENCE_GEN_URL = $generatorUrl
+                $env:SAARE_REPORT_FILES_JSON = $reportsJson
+                Push-Location $WorkspaceRoot
+                try {
+                    $sealOut = Format-NativeOutput -RawOutput (& node $sealRunner 2>&1)
+                    Assert-LastExitCode -FailureMessage "Fallo al sellar paquete de evidencias empiricas"
+                    Write-Host " -> [OK] Paquete empirico sellado y firmado: $sealOut" -ForegroundColor Green
+                } finally {
+                    Pop-Location
+                }
+            } finally {
+                if ($null -ne $prevGenUrl) { $env:SAARE_EVIDENCE_GEN_URL = $prevGenUrl } else { Remove-Item Env:\SAARE_EVIDENCE_GEN_URL -ErrorAction SilentlyContinue }
+                if ($null -ne $prevReportsJson) { $env:SAARE_REPORT_FILES_JSON = $prevReportsJson } else { Remove-Item Env:\SAARE_REPORT_FILES_JSON -ErrorAction SilentlyContinue }
+                Remove-Item $sealRunner -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } finally {
+        if ($null -ne $prevCommitEnv) { $env:SAARE_GIT_COMMIT = $prevCommitEnv } else { Remove-Item Env:\SAARE_GIT_COMMIT -ErrorAction SilentlyContinue }
+        if ($null -ne $prevTenantEnv) { $env:SAARE_TENANT = $prevTenantEnv } else { Remove-Item Env:\SAARE_TENANT -ErrorAction SilentlyContinue }
+    }
+}
 function Invoke-TenantChatProbe {
     param(
         [Parameter(Mandatory = $true)][string]$Endpoint,
@@ -827,7 +930,7 @@ try {
         Pop-Location
     }
 
-    Write-Host "`n==> [6/8] Verificando sellos, salud, artefactos, CORS, humo, forense 2-of-3 y multitenant..." -ForegroundColor Cyan
+    Write-Host "`n==> [6/8] Verificando sellos, salud, artefactos, CORS, humo, forense 2-of-3, multitenant y empirica..." -ForegroundColor Cyan
     if ($PropagationWaitSeconds -gt 0) {
         Start-Sleep -Seconds $PropagationWaitSeconds
     }
@@ -1073,6 +1176,20 @@ try {
         }
     }
 
+    if (-not $SkipEmpiricalValidation) {
+        try {
+            Invoke-EmpiricalValidationSuite `
+                -WorkspaceRoot $workspaceRoot `
+                -Tenants $tenantsToRun `
+                -Iterations $EmpiricalIterations `
+                -LatencyThresholdMs $EmpiricalLatencyThresholdMs `
+                -SealBundle ([bool]$SealEmpiricalBundle)
+        } catch {
+            Write-Host " -> [FALLO] Validacion empirica V5.0: $($_.Exception.Message)" -ForegroundColor Red
+            $testFailureCount++
+        }
+    }
+
     if (-not $SkipSmokeTests -and -not $SkipEd25519Verify -and $VerifyEd25519Signature) {
         $sigTenant = $tenantsToRun[0]
         $sigProbe = Invoke-TenantChatProbe -Endpoint $chatEndpoint -HeaderTenant $sigTenant -BodyTenant $sigTenant -Token $effectiveToken -RoleHeader "PLATFORM_ADMIN" -PromptText "Validacion Ed25519 [$sigTenant]."
@@ -1232,6 +1349,14 @@ try {
     if ($testFailureCount -gt 0) {
         throw "Verificacion completada con $testFailureCount fallo(s)."
     }
+
+$empiricalPriv = Join-Path $workspaceRoot "evidence\keys\empirical_ed25519_private.pem"
+if (Test-Path $empiricalPriv) {
+    $safeKeyDir = Join-Path $env:USERPROFILE ".saare-keys"
+    New-Item -ItemType Directory -Force -Path $safeKeyDir | Out-Null
+    Move-Item -Path $empiricalPriv -Destination (Join-Path $safeKeyDir "empirical_ed25519_private.pem") -Force
+    Write-Host " -> [OK] Clave privada empirica reubicada fuera del repo en $safeKeyDir." -ForegroundColor DarkYellow
+}
 
     Write-Host "`n==> [7/8] Sincronizando repositorio con Git..." -ForegroundColor Cyan
     $privateKeyLeaks = Get-ChildItem -Path $workspaceRoot -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
