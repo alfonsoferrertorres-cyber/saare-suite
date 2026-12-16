@@ -1,7 +1,9 @@
 async function sha256Hex(input) {
   const data = typeof input === "string" ? new TextEncoder().encode(input) : input;
   const digest = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 export async function buildMerkleBatch(evidences = []) {
@@ -25,7 +27,7 @@ export async function buildMerkleBatch(evidences = []) {
         ? String(ev.evidence_id || ev.evidenceId || ev.trace_id || ev.id || `EV-${i}`)
         : `EV-${i}`;
     const raw = typeof ev === "string" ? ev : JSON.stringify(ev ?? {});
-    const leafHash = await sha256Hex(`${i}:${raw}`);
+    const leafHash = await sha256Hex(raw);
     leafNodes.push({ index: i, evidenceId, leafHash, proof: [] });
   }
 
@@ -92,7 +94,8 @@ export async function verifyMerkleProof(leafHash, proof = [], merkleRoot = "") {
   let current = cleanLeaf;
   for (const step of steps) {
     const sibling = typeof step === "string" ? step : step?.hash;
-    const position = typeof step === "object" ? step?.position : "right";
+    const rawPos = typeof step === "object" ? step?.position : "right";
+    const position = String(rawPos || "right").trim().toLowerCase();
     if (!sibling) continue;
     const cleanSibling = String(sibling).trim().toLowerCase();
     current =

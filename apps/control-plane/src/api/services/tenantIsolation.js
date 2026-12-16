@@ -1,4 +1,4 @@
-﻿// control-plane/src/api/services/tenantIsolation.js
+// control-plane/src/api/services/tenantIsolation.js
 // Adaptador HTTP/Worker de aislamiento multitenant sobre @saare/tenant-context
 
 import {

@@ -9,6 +9,8 @@ export interface OutboundAlertPayload {
   tenantId?: string;
   decision: "ALLOW" | "DENY" | "SANITIZED" | "DRY_RUN";
   protectedEntities: number;
+  encryptedTokensCount?: number;
+  sanitizedPayloadHash?: string;
   alarm?: {
     triggered: boolean;
     severity?: string;
@@ -22,8 +24,11 @@ export interface OutboundAlertPayload {
 export interface InstallVolatileFetchOptions {
   manager: VolatileExtensionSessionManager;
   tenantId?: string;
+  apiKey?: string;
+  controlPlaneBaseUrl?: string;
   dryRun?: boolean;
   sessionId?: string;
+  encryptSensitive?: boolean;
   onAlert?: (alert: OutboundAlertPayload) => void;
   nativeFetch?: typeof fetch;
 }
@@ -35,54 +40,71 @@ function resolveRequestUrl(input: RequestInfo | URL): string {
   return "";
 }
 
-function sanitizeJsonStrings(
+async function sanitizeJsonStrings(
   value: unknown,
   sanitizeFn: (text: string) => Promise<OutboundInterceptResult>
-): Promise<{ value: unknown; totalProtected: number; anySanitized: boolean }> {
-  return (async () => {
-    let totalProtected = 0;
-    let anySanitized = false;
+): Promise<{
+  value: unknown;
+  totalProtected: number;
+  totalEncrypted: number;
+  anySanitized: boolean;
+  lastHash: string;
+}> {
+  let totalProtected = 0;
+  let totalEncrypted = 0;
+  let anySanitized = false;
+  let lastHash = "";
 
-    async function walk(node: unknown): Promise<unknown> {
-      if (typeof node === "string") {
-        if (!node.trim()) return node;
-        const res = await sanitizeFn(node);
-        totalProtected += res.protectedEntities;
-        if (res.sanitizedBody !== node) {
-          anySanitized = true;
-          return res.sanitizedBody;
-        }
-        return node;
-      }
-      if (Array.isArray(node)) {
-        const nextArr = [];
-        for (const item of node) {
-          nextArr.push(await walk(item));
-        }
-        return nextArr;
-      }
-      if (node && typeof node === "object") {
-        const entries = Object.entries(node as Record<string, unknown>);
-        const nextObj: Record<string, unknown> = {};
-        for (const [k, v] of entries) {
-          nextObj[k] = await walk(v);
-        }
-        return nextObj;
+  async function walk(node: unknown): Promise<unknown> {
+    if (typeof node === "string") {
+      if (!node.trim()) return node;
+      const res = await sanitizeFn(node);
+      totalProtected += res.protectedEntities;
+      totalEncrypted += res.encryptedTokensCount;
+      if (res.sanitizedPayloadHash) lastHash = res.sanitizedPayloadHash;
+      if (res.sanitizedBody !== node) {
+        anySanitized = true;
+        return res.sanitizedBody;
       }
       return node;
     }
+    if (Array.isArray(node)) {
+      const nextArr = [];
+      for (const item of node) {
+        nextArr.push(await walk(item));
+      }
+      return nextArr;
+    }
+    if (node && typeof node === "object") {
+      const entries = Object.entries(node as Record<string, unknown>);
+      const nextObj: Record<string, unknown> = {};
+      for (const [k, v] of entries) {
+        nextObj[k] = await walk(v);
+      }
+      return nextObj;
+    }
+    return node;
+  }
 
-    const nextValue = await walk(value);
-    return { value: nextValue, totalProtected, anySanitized };
-  })();
+  const nextValue = await walk(value);
+  return {
+    value: nextValue,
+    totalProtected,
+    totalEncrypted,
+    anySanitized,
+    lastHash,
+  };
 }
 
 export function installVolatileFetchHook(options: InstallVolatileFetchOptions): () => void {
   const {
     manager,
     tenantId,
+    apiKey,
+    controlPlaneBaseUrl = "https://api.saare.es",
     dryRun = false,
     sessionId,
+    encryptSensitive = true,
     onAlert,
     nativeFetch = globalThis.fetch?.bind(globalThis),
   } = options;
@@ -90,6 +112,39 @@ export function installVolatileFetchHook(options: InstallVolatileFetchOptions): 
   if (typeof nativeFetch !== "function") {
     return () => {};
   }
+
+  const routeSealToD1 = async (payload: {
+    sessionId: string;
+    sanitizedPayloadHash: string;
+    protectedEntities: number;
+  }) => {
+    if (!tenantId || !payload.sanitizedPayloadHash) return;
+    try {
+      const base = String(controlPlaneBaseUrl || "https://api.saare.es").replace(/\/+$/, "");
+      const sealUrl = `${base}/api/v1/audit/seal`;
+      const headers = new Headers({
+        "Content-Type": "application/json",
+        "x-saare-tenant": tenantId,
+      });
+      if (apiKey) {
+        headers.set("Authorization", `Bearer ${apiKey}`);
+      }
+      await nativeFetch(sealUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          session_ephemeral_id: payload.sessionId,
+          sanitized_payload_hash: payload.sanitizedPayloadHash,
+          entities_shielded_count: payload.protectedEntities,
+          exfiltration_blocks: payload.protectedEntities > 0 ? 1 : 0,
+          timestamp_utc: new Date().toISOString(),
+        }),
+      });
+    } catch {
+      // No bloquear la petición principal si falla el envío del recibo
+    }
+  };
 
   const emitAlert = (payload: Omit<OutboundAlertPayload, "timestamp">) => {
     if (typeof onAlert !== "function") return;
@@ -120,7 +175,9 @@ export function installVolatileFetchHook(options: InstallVolatileFetchOptions): 
     if (governsUrl && typeof nextInit.body === "string" && nextInit.body.length > 0) {
       let bodyToSend = nextInit.body;
       let protectedCount = 0;
+      let encryptedCount = 0;
       let wasSanitized = false;
+      let payloadHash = "";
 
       const trimmed = bodyToSend.trim();
       const looksLikeJson =
@@ -131,41 +188,62 @@ export function installVolatileFetchHook(options: InstallVolatileFetchOptions): 
         try {
           const parsed = JSON.parse(bodyToSend);
           const jsonRes = await sanitizeJsonStrings(parsed, (txt) =>
-            manager.sanitizeOutboundText(txt, sessionId)
+            manager.sanitizeOutboundText(txt, sessionId, encryptSensitive)
           );
           protectedCount = jsonRes.totalProtected;
+          encryptedCount = jsonRes.totalEncrypted;
           wasSanitized = jsonRes.anySanitized;
+          payloadHash = jsonRes.lastHash || (await manager.computeSha256Hex(JSON.stringify(jsonRes.value)));
           if (wasSanitized) {
             bodyToSend = JSON.stringify(jsonRes.value);
           }
         } catch {
-          const out = await manager.sanitizeOutboundText(bodyToSend, sessionId);
+          const out = await manager.sanitizeOutboundText(bodyToSend, sessionId, encryptSensitive);
           protectedCount = out.protectedEntities;
+          encryptedCount = out.encryptedTokensCount;
           wasSanitized = out.sanitizedBody !== bodyToSend;
+          payloadHash = out.sanitizedPayloadHash;
           bodyToSend = out.sanitizedBody;
         }
       } else {
-        const out = await manager.sanitizeOutboundText(bodyToSend, sessionId);
+        const out = await manager.sanitizeOutboundText(bodyToSend, sessionId, encryptSensitive);
         protectedCount = out.protectedEntities;
+        encryptedCount = out.encryptedTokensCount;
         wasSanitized = out.sanitizedBody !== bodyToSend;
+        payloadHash = out.sanitizedPayloadHash;
         bodyToSend = out.sanitizedBody;
       }
 
       nextInit.body = bodyToSend;
 
       const meta = manager.getSessionMeta();
-      if (wasSanitized || protectedCount > 0 || dryRun) {
+      const activeSessionId = meta.sessionId || sessionId || "ses_volatile_ram";
+
+      if (wasSanitized || protectedCount > 0 || encryptedCount > 0 || dryRun) {
+        void routeSealToD1({
+          sessionId: activeSessionId,
+          sanitizedPayloadHash: payloadHash,
+          protectedEntities: Math.max(protectedCount, encryptedCount),
+        });
+
         emitAlert({
-          sessionId: meta.sessionId || sessionId || "VOLATILE_RAM",
+          sessionId: activeSessionId,
           url,
           tenantId,
           decision: dryRun ? "DRY_RUN" : wasSanitized ? "SANITIZED" : "ALLOW",
-          protectedEntities: protectedCount,
+          protectedEntities: Math.max(protectedCount, encryptedCount),
+          encryptedTokensCount: encryptedCount,
+          sanitizedPayloadHash: payloadHash,
           alarm: {
-            triggered: wasSanitized,
-            severity: wasSanitized ? "MEDIUM" : "INFO",
-            iso42001_controls: wasSanitized ? ["A.6.2", "A.8.2"] : [],
-            rulesTriggered: wasSanitized ? ["RAM_OUTBOUND_SANITIZED"] : [],
+            triggered: wasSanitized || encryptedCount > 0,
+            severity: wasSanitized || encryptedCount > 0 ? "MEDIUM" : "INFO",
+            iso42001_controls: wasSanitized || encryptedCount > 0 ? ["A.6.2", "A.8.24"] : [],
+            rulesTriggered:
+              encryptedCount > 0
+                ? ["RAM_OUTBOUND_ENCRYPTED_GCM"]
+                : wasSanitized
+                  ? ["RAM_OUTBOUND_SANITIZED"]
+                  : [],
           },
         });
       }

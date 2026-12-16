@@ -25,7 +25,8 @@ export async function registerEvidenceInSafeCreative(anchorData = {}, env = {}, 
 
   const localSeal = await engine.sealTransaction(
     safeAnchor,
-    env?.SAFE_CREATIVE_TSA_HASH || null
+    env?.SAFE_CREATIVE_TSA_HASH || null,
+    { qualified: false }
   );
 
   try {
@@ -79,7 +80,9 @@ export async function registerEvidenceInSafeCreative(anchorData = {}, env = {}, 
       resData.code ||
       `TSA_QUALIFIED_SAFE_CREATIVE_${localSeal.rootHash.slice(0, 12).toUpperCase()}`;
 
-    const finalSeal = await engine.sealTransaction(safeAnchor, tsaHash);
+    const finalSeal = await engine.sealTransaction(safeAnchor, tsaHash, {
+      qualified: true
+    });
 
     return {
       success: true,

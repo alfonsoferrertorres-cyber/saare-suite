@@ -7,9 +7,12 @@
 export interface AuditSealEnv {
   DB?: unknown;
   SAARE_VAULT_KV?: unknown;
+  tenantId?: string | null;
 }
 
 interface AuditSealPayload {
+  tenant_id?: string;
+  tenantId?: string;
   session_ephemeral_id: string;
   sanitized_payload_hash: string;
   entities_shielded_count: number;
@@ -19,6 +22,19 @@ interface AuditSealPayload {
 
 const SHA256_HEX_REGEX = /^[a-f0-9]{64}$/i;
 const SESSION_ID_REGEX = /^ses_[a-zA-Z0-9_-]{4,64}$/;
+const TENANT_ID_REGEX = /^[A-Z0-9_-]{2,32}$/;
+
+function normalizeTenant(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 32);
+  return TENANT_ID_REGEX.test(cleaned) ? cleaned : '';
+}
 
 async function sha256Hex(text: string): Promise<string> {
   const data = new TextEncoder().encode(text);
@@ -44,6 +60,25 @@ export async function handleAuditSealRequest(
     body = await request.json();
   } catch {
     return new Response(JSON.stringify({ error: 'Invalid JSON body' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+
+  const headerTenant = normalizeTenant(request.headers.get('x-saare-tenant'));
+  const bodyTenant = normalizeTenant(body.tenant_id || body.tenantId || '');
+  const envTenant = normalizeTenant(env?.tenantId || '');
+
+  if (headerTenant && bodyTenant && headerTenant !== bodyTenant) {
+    return new Response(JSON.stringify({ error: 'TENANT_MISMATCH' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+
+  const resolvedTenant = bodyTenant || headerTenant || envTenant;
+  if (!resolvedTenant) {
+    return new Response(JSON.stringify({ error: 'TENANT_REQUIRED' }), {
       status: 400,
       headers: { 'Content-Type': 'application/json' }
     });
@@ -79,6 +114,7 @@ export async function handleAuditSealRequest(
   const sealId = `seal_${crypto.randomUUID()}`;
   const canonicalRecord = JSON.stringify({
     seal_id: sealId,
+    tenant_id: resolvedTenant,
     session_ephemeral_id: body.session_ephemeral_id,
     sanitized_payload_hash: body.sanitized_payload_hash.toLowerCase(),
     entities_shielded_count: entitiesCount,
@@ -87,47 +123,23 @@ export async function handleAuditSealRequest(
   });
 
   const receiptHash = await sha256Hex(canonicalRecord);
+  let persisted = false;
 
   const kv = env?.SAARE_VAULT_KV as { put?: (k: string, v: string) => Promise<void> } | undefined;
   if (kv && typeof kv.put === 'function') {
-    await kv.put(
-      `audit_seal:${sealId}`,
-      JSON.stringify({
-        seal_id: sealId,
-        receipt_hash: receiptHash,
-        session_ephemeral_id: body.session_ephemeral_id,
-        sanitized_payload_hash: body.sanitized_payload_hash.toLowerCase(),
-        entities_shielded_count: entitiesCount,
-        exfiltration_blocks: exfilBlocks,
-        timestamp_utc: timestampUtc
-      })
-    );
+    await kv.put(`audit_seal:${resolvedTenant}:${sealId}`, canonicalRecord);
+    persisted = true;
   }
 
   const db = env?.DB as
     | {
         prepare: (sql: string) => {
-          run: () => Promise<unknown>;
           bind: (...args: unknown[]) => { run: () => Promise<unknown> };
         };
       }
     | undefined;
 
   if (db && typeof db.prepare === 'function') {
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS saare_audit_seals (
-          seal_id TEXT PRIMARY KEY,
-          receipt_hash TEXT NOT NULL,
-          session_ephemeral_id TEXT NOT NULL,
-          sanitized_payload_hash TEXT NOT NULL,
-          entities_shielded_count INTEGER NOT NULL,
-          exfiltration_blocks INTEGER NOT NULL,
-          timestamp_utc TEXT NOT NULL
-        )`
-      )
-      .run();
-
     await db
       .prepare(
         `INSERT INTO saare_audit_seals (
@@ -150,11 +162,20 @@ export async function handleAuditSealRequest(
         timestampUtc
       )
       .run();
+    persisted = true;
+  }
+
+  if (!persisted) {
+    return new Response(
+      JSON.stringify({ error: 'AUDIT_VAULT_UNAVAILABLE' }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } }
+    );
   }
 
   return new Response(
     JSON.stringify({
       status: 'SEALED_ZERO_DISK',
+      tenant_id: resolvedTenant,
       seal_id: sealId,
       receipt_hash: receiptHash,
       timestamp_utc: timestampUtc

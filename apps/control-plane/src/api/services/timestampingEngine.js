@@ -38,11 +38,12 @@ export class TimestampingEngine {
       timestamp: new Date().toISOString(),
       hash: hashHex,
       spec: "SGP-1.0",
-      status: "SEALED"
+      status: "SEALED",
+      qualified: false
     });
   }
 
-  async sealTransaction(payload, externalTsaHash = null) {
+  async sealTransaction(payload, externalTsaHash = null, options = {}) {
     const timestampUtc = new Date().toISOString();
     const payloadHash = await this.computeSha256(payload);
     const rootHash = await this.computeSha256({
@@ -51,8 +52,11 @@ export class TimestampingEngine {
       timestampUtc
     });
 
-    const tsaHash =
-      externalTsaHash || `TSA-RFC3161-${rootHash.substring(0, 16).toUpperCase()}`;
+    const hasExternalSeal = typeof externalTsaHash === "string" && externalTsaHash.trim().length > 0;
+    const tsaHash = hasExternalSeal
+      ? externalTsaHash.trim()
+      : `TSA-RFC3161-${rootHash.substring(0, 16).toUpperCase()}`;
+    const qualified = Boolean(options?.qualified && hasExternalSeal);
 
     return Object.freeze({
       expediente: this.expedienteId,
@@ -61,7 +65,8 @@ export class TimestampingEngine {
       tsaHash,
       timestampUtc,
       spec: "SGP-1.0",
-      status: "SEALED"
+      status: "SEALED",
+      qualified
     });
   }
 }

@@ -1,4 +1,4 @@
-﻿// control-plane/src/api/services/proofBundle.js â€” MÃ³dulo Generador de Evidencias CriptogrÃ¡ficas SGP 1.0
+// control-plane/src/api/services/proofBundle.js — Módulo Generador de Evidencias Criptográficas SGP 1.0
 import { EnterpriseKeyManager, computeSha256 } from "./keyManager.js";
 import { TimestampingEngine } from "./timestampingEngine.js";
 
@@ -42,7 +42,7 @@ function resolveStrictTenant(rawEvidence = {}) {
   const resolved = cleanPrimary || cleanSecondary;
   if (!resolved) {
     const err = new Error(
-      "TENANT_REQUIRED: Se requiere un tenant vÃ¡lido para generar el proof bundle."
+      "TENANT_REQUIRED: Se requiere un tenant válido para generar el proof bundle."
     );
     err.code = "TENANT_REQUIRED";
     throw err;
@@ -51,11 +51,11 @@ function resolveStrictTenant(rawEvidence = {}) {
   return resolved;
 }
 
-export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId) {
+export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId, options = {}) {
   const cleanTenant = normalizeTenantCode(tenantId || "");
   if (!cleanTenant) {
     const err = new Error(
-      "TENANT_REQUIRED: Se requiere un tenantId vÃ¡lido para metadatos de gobernanza."
+      "TENANT_REQUIRED: Se requiere un tenantId válido para metadatos de gobernanza."
     );
     err.code = "TENANT_REQUIRED";
     throw err;
@@ -118,11 +118,20 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId) {
       ? "PENDING_HUMAN_VERIFICATION"
       : "NOT_REQUIRED";
 
+  const observedProtection =
+    typeof options.confidentialDataProtected === "boolean"
+      ? options.confidentialDataProtected
+      : typeof incomingGov.hitlChecklist?.confidentialDataProtected === "boolean"
+        ? incomingGov.hitlChecklist.confidentialDataProtected
+        : typeof safeEvidence.hitlChecklist?.confidentialDataProtected === "boolean"
+          ? safeEvidence.hitlChecklist.confidentialDataProtected
+          : false;
+
   const defaultChecks = {
     officialSourceVerified: false,
     citationLiteralTextVerified: false,
     jurisdictionValidityDateChecked: false,
-    confidentialDataProtected: true,
+    confidentialDataProtected: observedProtection,
     humanFinalSignOff: false
   };
 
@@ -133,7 +142,8 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId) {
       : {}),
     ...(safeEvidence.hitlChecklist && typeof safeEvidence.hitlChecklist === "object"
       ? safeEvidence.hitlChecklist
-      : {})
+      : {}),
+    confidentialDataProtected: observedProtection
   };
 
   return {
@@ -161,7 +171,7 @@ export function buildLegalGovernanceMetadata(rawEvidence = {}, tenantId) {
         : LEGAL_PRECEDENTS_REFERENCE,
     governancePrinciple:
       incomingGov.governancePrinciple ||
-      "La IA genera propuestas y no es sujeto responsable por sÃ­ sola; la verificaciÃ³n en fuente oficial, vigencia/jurisdicciÃ³n y firma final corresponden al responsable humano o entidad del tenant."
+      "La IA genera propuestas y no es sujeto responsable por sí sola; la verificación en fuente oficial, vigencia/jurisdicción y firma final corresponden al responsable humano o entidad del tenant."
   };
 }
 
@@ -188,7 +198,7 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
 
   let grantCategory = "KIT_DIGITAL_CYBERSECURITY";
   let eligibleItem = "Agente Perimetral L7 Ex-Ante (RAM Zero-Disk)";
-  const dnshImpact = "ReducciÃ³n de consumo GPU por sanitizaciÃ³n previa en RAM";
+  const dnshImpact = "Reducción de consumo GPU por sanitización previa en RAM";
 
   if (
     category.includes("PII") ||
@@ -197,33 +207,44 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
     category.includes("RGPD")
   ) {
     grantCategory = "KIT_CONSULTING_GAP_ANALYSIS";
-    eligibleItem = "EvaluaciÃ³n de Impacto en Derechos Fundamentales (FRIA - EU AI Act)";
+    eligibleItem = "Evaluación de Impacto en Derechos Fundamentales (FRIA - EU AI Act)";
   } else if (
     category.includes("FINANCIAL") ||
     category.includes("DORA") ||
     category.includes("BANCA")
   ) {
     grantCategory = "IMPULSO_ECOSISTEMAS_IA";
-    eligibleItem = "MÃ³dulo de Resiliencia Operativa Digital DORA (Reglamento UE 2022/2554)";
+    eligibleItem = "Módulo de Resiliencia Operativa Digital DORA (Reglamento UE 2022/2554)";
   } else if (category.includes("ISO") || safeEvidence.merkleRoot) {
     grantCategory = "INCIBE_CDTI_CYBERSECURITY";
-    eligibleItem = "Evidencia Forense CriptogrÃ¡fica ISO/IEC 27037";
+    eligibleItem = "Evidencia Forense Criptográfica ISO/IEC 27037";
   }
 
+  const rawPromptText = typeof safeEvidence.prompt === "string" ? safeEvidence.prompt : "";
+  const sanitizedText =
+    typeof safeEvidence.sanitizedPayload === "string"
+      ? safeEvidence.sanitizedPayload
+      : typeof safeEvidence.sanitized_payload === "string"
+        ? safeEvidence.sanitized_payload
+        : "";
+
   let payloadString = "";
-  if (typeof safeEvidence.prompt === "string") {
-    payloadString = safeEvidence.prompt;
-  } else if (typeof safeEvidence.sanitizedPayload === "string") {
-    payloadString = safeEvidence.sanitizedPayload;
-  } else if (typeof safeEvidence.sanitized_payload === "string") {
-    payloadString = safeEvidence.sanitized_payload;
+  if (sanitizedText) {
+    payloadString = sanitizedText;
+  } else if (rawPromptText) {
+    payloadString = rawPromptText;
   } else {
     try {
-      payloadString = JSON.stringify(safeEvidence.prompt || safeEvidence.payload || "");
+      payloadString = JSON.stringify(safeEvidence.payload || "");
     } catch {
       payloadString = "";
     }
   }
+
+  const wasSanitized =
+    isDeny ||
+    Boolean(sanitizedText && rawPromptText && sanitizedText !== rawPromptText) ||
+    safeEvidence.sanitized === true;
 
   const payloadHash = await computeSha256(payloadString);
   const claimLevel = isDeny ? "VERIFIED" : "TESTED";
@@ -244,7 +265,9 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
   const traceId =
     safeEvidence.trace_id || `tr_${Date.now()}_${crypto.randomUUID().substring(0, 8)}`;
 
-  const legalGovernance = buildLegalGovernanceMetadata(safeEvidence, tenantId);
+  const legalGovernance = buildLegalGovernanceMetadata(safeEvidence, tenantId, {
+    confidentialDataProtected: wasSanitized
+  });
 
   const keyManager = new EnterpriseKeyManager(env);
   const canonicalSignPayload = `${tenantId}|${verdictId}|${traceId}|${payloadHash}|${signTimestamp}`;
@@ -257,16 +280,14 @@ export async function generateProofBundle(rawEvidence = {}, env = {}) {
     env?.EXPEDIENTE_ID || env?.SAFE_CREATIVE_EXPEDIENTE_ID || "DEFAULT-EXPEDIENTE"
   );
   const externalTsaHash = safeEvidence.tsaHash || env?.SAFE_CREATIVE_TSA_HASH || null;
+  const qualifiedHint = Boolean(safeEvidence.qualifiedTsaConfirmed);
   const tsaSeal = await tsaEngine.sealTransaction(
     { tenantId, verdictId, payloadHash, ed25519Signature, timestamp: signTimestamp },
-    externalTsaHash
+    externalTsaHash,
+    { qualified: qualifiedHint }
   );
 
-  const isQualifiedTSA = Boolean(
-    safeEvidence.qualifiedTsaConfirmed ||
-      (typeof tsaSeal.tsaHash === "string" &&
-        !tsaSeal.tsaHash.startsWith("TSA-RFC3161-"))
-  );
+  const isQualifiedTSA = Boolean(qualifiedHint && tsaSeal.qualified);
 
   const deterministicSuffix = (
     await computeSha256(`${tenantId}:${verdictId}:${payloadHash}`)

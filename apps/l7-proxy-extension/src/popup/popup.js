@@ -60,13 +60,16 @@ document.addEventListener('DOMContentLoaded', () => {
           res?.saareTenantLastDetoxMap && typeof res.saareTenantLastDetoxMap === 'object'
             ? res.saareTenantLastDetoxMap
             : null;
-        const detox = (cleanTenant && map && map[cleanTenant]) || res?.lastDetoxStatus || null;
+        const detox =
+          (cleanTenant && map && map[cleanTenant]) ||
+          (!cleanTenant ? res?.lastDetoxStatus : null) ||
+          null;
         const traces = Array.isArray(res?.saareEvidenceTraces) ? res.saareEvidenceTraces : [];
 
         const tenantTraces = cleanTenant
           ? traces.filter((t) => {
               const itemTenant = sanitizeTenant(t?.tenant_id || t?.tenant || '');
-              return !itemTenant || itemTenant === cleanTenant;
+              return itemTenant === cleanTenant;
             })
           : traces;
 
@@ -105,51 +108,50 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const cleanTenant = sanitizeTenant(cfg.tenantId);
+    if (tenantInput) {
+      tenantInput.value = cleanTenant;
+    }
     if (cleanTenant) {
-      if (tenantInput) tenantInput.value = cleanTenant;
       previousLoadedTenant = cleanTenant;
     }
 
-    const bProf = String(cfg.browserProfile || '').trim();
-    if (bProf && browserProfileInput) {
-      browserProfileInput.value = bProf;
+    if (browserProfileInput && typeof cfg.browserProfile === 'string') {
+      browserProfileInput.value = cfg.browserProfile.trim();
     }
 
-    const cProf = String(cfg.clientProfile || '').trim();
-    if (cProf && clientProfileInput) {
-      clientProfileInput.value = cProf;
+    if (clientProfileInput && typeof cfg.clientProfile === 'string') {
+      clientProfileInput.value = cfg.clientProfile.trim();
     }
 
-    if (typeof cfg.apiKey === 'string' && apiKeyInput) {
-      const incomingKey = cfg.apiKey.trim();
-      if (incomingKey || !apiKeyInput.value.trim()) {
-        apiKeyInput.value = incomingKey;
-      }
+    if (apiKeyInput && typeof cfg.apiKey === 'string') {
+      apiKeyInput.value = cfg.apiKey.trim();
     }
 
-    if (typeof cfg.userEmail === 'string' && userEmailInput) {
-      const incomingEmail = cfg.userEmail.trim();
-      if (incomingEmail || !userEmailInput.value.trim()) {
-        userEmailInput.value = incomingEmail;
-      }
+    if (userEmailInput && typeof cfg.userEmail === 'string') {
+      userEmailInput.value = cfg.userEmail.trim();
     }
 
-    if (typeof cfg.failClosed === 'boolean' && failClosedInput) {
+    if (failClosedInput && typeof cfg.failClosed === 'boolean') {
       failClosedInput.checked = cfg.failClosed;
     }
 
-    if (cleanTenant && syncStatusEl) {
-      const isSynced = Boolean(cfg.synced || cfg.hasLicenseKey || cfg.hasManagedPolicy);
-      const sourceLabel =
-        currentSource === 'MANAGED_POLICY'
-          ? 'Política GPO/MDM'
-          : isSynced
-            ? `Sincronizado (${cfg.syncedAt || 'activo'})`
-            : 'Pendiente de sincronizar';
-      syncStatusEl.textContent = `[${cleanTenant}] · ${sourceLabel}`;
-      syncStatusEl.style.color = isSynced ? '#34D399' : '#38BDF8';
-      refreshTenantTelemetry(cleanTenant);
+    if (syncStatusEl) {
+      if (cleanTenant) {
+        const isSynced = Boolean(cfg.synced || cfg.hasLicenseKey || cfg.hasManagedPolicy);
+        const sourceLabel =
+          currentSource === 'MANAGED_POLICY'
+            ? 'Política GPO/MDM'
+            : isSynced
+              ? `Sincronizado (${cfg.syncedAt || 'activo'})`
+              : 'Pendiente de sincronizar';
+        syncStatusEl.textContent = `[${cleanTenant}] · ${sourceLabel}`;
+        syncStatusEl.style.color = isSynced ? '#34D399' : '#38BDF8';
+      } else {
+        syncStatusEl.textContent = 'Esperando datos vinculados desde console.saare.es...';
+        syncStatusEl.style.color = '#94A3B8';
+      }
     }
+    refreshTenantTelemetry(cleanTenant);
   };
 
   [
@@ -179,7 +181,6 @@ document.addEventListener('DOMContentLoaded', () => {
     chrome.storage.local.get(['saareL7NodeConfig', 'saareConfig'], (result) => {
       const activeCfg = { ...(result?.saareConfig || {}), ...(result?.saareL7NodeConfig || {}) };
       populateFields(activeCfg);
-      refreshTenantTelemetry(activeCfg?.tenantId || '');
     });
   };
 
@@ -228,17 +229,11 @@ document.addEventListener('DOMContentLoaded', () => {
         loadInitialConfig(true);
         return;
       }
-      if (areaName === 'local' && (changes?.saareL7NodeConfig || changes?.saareConfig)) {
-        readLocalStorageFallback();
-        return;
-      }
       if (areaName !== 'local') return;
-      if (changes.saareL7NodeConfig?.newValue) {
-        populateFields(changes.saareL7NodeConfig.newValue);
-      } else if (changes.saareConfig?.newValue) {
-        populateFields(changes.saareConfig.newValue);
+      if (changes?.saareL7NodeConfig || changes?.saareConfig) {
+        readLocalStorageFallback();
       }
-      if (changes.saareTenantLastDetoxMap || changes.lastDetoxStatus || changes.saareEvidenceTraces) {
+      if (changes?.saareTenantLastDetoxMap || changes?.lastDetoxStatus || changes?.saareEvidenceTraces) {
         refreshTenantTelemetry(sanitizeTenant(tenantInput?.value || ''));
       }
     });
@@ -312,8 +307,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const mergedResp = {
               ...finalConfig,
               ...resp.config,
-              apiKey: resp.config.apiKey || finalConfig.apiKey,
-              userEmail: resp.config.userEmail || finalConfig.userEmail,
+              apiKey:
+                typeof resp.config.apiKey === 'string' ? resp.config.apiKey : finalConfig.apiKey,
+              userEmail:
+                typeof resp.config.userEmail === 'string'
+                  ? resp.config.userEmail
+                  : finalConfig.userEmail,
               tenantId: sanitizeTenant(resp.config.tenantId || finalConfig.tenantId),
               failClosed:
                 typeof resp.config.failClosed === 'boolean'

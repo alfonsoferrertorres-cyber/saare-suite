@@ -1,4 +1,4 @@
-﻿import { computeSha256 } from "./keyManager.js";
+import { computeSha256 } from "./keyManager.js";
 import { sanitizePlanId, getPlanEntitlements } from "../../core/packages/entitlements.js";
 
 function normalizeTenantId(rawId) {
@@ -213,7 +213,7 @@ export async function provisionTenantFromBilling({
   const baseSeats = entitlements.maxSeats || 2;
   const cleanTenant = normalizeTenantId(tenantId);
   if (!cleanTenant) {
-    throw new Error("[StripeWebhook] tenantId invÃ¡lido para aprovisionamiento.");
+    throw new Error("[StripeWebhook] tenantId inválido para aprovisionamiento.");
   }
   const cleanEmail = String(adminEmail || "").trim().toLowerCase();
 
@@ -281,23 +281,32 @@ export async function provisionTenantFromBilling({
     ];
 
     if (cleanEmail) {
-      statements.push(
-        env.DB.prepare(`
-          INSERT INTO users (email, tenant_id, password_hash, name, company, role, is_verified)
-          VALUES (?, ?, ?, ?, ?, 'CISO_ADMIN', 1)
-          ON CONFLICT(email) DO UPDATE SET
-            tenant_id = excluded.tenant_id,
-            company = excluded.company,
-            role = 'CISO_ADMIN',
-            is_verified = 1
-        `).bind(
-          cleanEmail,
-          cleanTenant,
-          passwordHash,
-          `Admin ${companyName || cleanTenant}`,
-          cleanTenant
-        )
-      );
+      const existingUser = await env.DB
+        .prepare("SELECT email, tenant_id, company FROM users WHERE email = ? LIMIT 1")
+        .bind(cleanEmail)
+        .first()
+        .catch(() => null);
+      const existingUserTenant = normalizeTenantId(existingUser?.tenant_id || existingUser?.company || "");
+
+      if (!existingUser || existingUserTenant === cleanTenant) {
+        statements.push(
+          env.DB.prepare(`
+            INSERT INTO users (email, tenant_id, password_hash, name, company, role, is_verified)
+            VALUES (?, ?, ?, ?, ?, 'CISO_ADMIN', 1)
+            ON CONFLICT(email) DO UPDATE SET
+              tenant_id = excluded.tenant_id,
+              company = excluded.company,
+              role = 'CISO_ADMIN',
+              is_verified = 1
+          `).bind(
+            cleanEmail,
+            cleanTenant,
+            passwordHash,
+            `Admin ${companyName || cleanTenant}`,
+            cleanTenant
+          )
+        );
+      }
     }
 
     await env.DB.batch(statements);

@@ -36,8 +36,10 @@ export class TelemetryServer {
       String(activeUserRole || "").toUpperCase()
     );
 
+    const isClosed = () => Boolean(request?.signal?.aborted);
+
     const safeWrite = async (chunk) => {
-      if (request?.signal?.aborted) {
+      if (isClosed()) {
         return false;
       }
       try {
@@ -181,10 +183,10 @@ export class TelemetryServer {
 
         let keepAliveCounter = 0;
 
-        for (let i = 0; i < 120; i++) {
-          if (request?.signal?.aborted) break;
+        for (let i = 0; i < 60; i++) {
+          if (isClosed()) break;
           await new Promise((r) => setTimeout(r, 2000));
-          if (request?.signal?.aborted) break;
+          if (isClosed()) break;
 
           keepAliveCounter++;
           if (keepAliveCounter >= 7) {

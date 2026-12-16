@@ -1,4 +1,4 @@
-﻿// control-plane/src/api/services/tenantManager.js â€” S.A.A.R.E. Enterprise SGP 1.0 (D1 + KV + Fail-Closed Billing)
+// control-plane/src/api/services/tenantManager.js — S.A.A.R.E. Enterprise SGP 1.0 (D1 + KV + Fail-Closed Billing)
 import { PLAN_IDS, sanitizePlanId, getPlanEntitlements, checkQuota } from "../../core/packages/entitlements.js";
 
 const CACHE_TTL_MS = 15000;
@@ -100,7 +100,7 @@ export class TenantManager {
         name ||
         (isSandbox
           ? `Entorno Sandbox (${cleanId})`
-          : `OrganizaciÃ³n (${cleanId})`),
+          : `Organización (${cleanId})`),
       plan_id: planId,
       planId,
       tier: isSandbox ? "SANDBOX" : safeCfg.tier || "ENTERPRISE",
@@ -133,7 +133,7 @@ export class TenantManager {
   async registerTenant(tenantId, name, config = {}) {
     const cleanId = this._normalizeId(tenantId);
     if (!cleanId) {
-      throw new Error("[TenantManager] tenantId invÃ¡lido o vacÃ­o.");
+      throw new Error("[TenantManager] tenantId inválido o vacío.");
     }
 
     const tenantData = this._buildTenantObject(cleanId, name, config);
@@ -285,7 +285,7 @@ export class TenantManager {
         return {
           allowed: false,
           code: "TENANT_UNPROVISIONED",
-          reason: `El Tenant ${tenant.tenantId || "(vacÃ­o)"} no estÃ¡ aprovisionado. Complete la suscripciÃ³n en saare.es.`
+          reason: `El Tenant ${tenant.tenantId || "(vacío)"} no está aprovisionado. Complete la suscripción en saare.es.`
         };
       }
 
@@ -304,7 +304,7 @@ export class TenantManager {
           return {
             allowed: false,
             code: "SUBSCRIPTION_EXPIRED",
-            reason: `La suscripciÃ³n del Tenant ${tenant.tenantId} expirÃ³ el ${expirationDate.toISOString()}.`
+            reason: `La suscripción del Tenant ${tenant.tenantId} expiró el ${expirationDate.toISOString()}.`
           };
         }
       }

@@ -29,7 +29,12 @@ const GENESIS_TRACE_HASH = "0000000000000000000000000000000000000000000000000000
 
 const ADMIN_WRITE_ROLES = new Set(["CISO_ADMIN", "SUPER_ADMIN", "ADMIN", "OWNER"]);
 const ALLOWED_RULE_ACTIONS = new Set(["BLOCK", "ALLOW", "SANITIZE", "QUARANTINE", "AUDIT"]);
-const ScenarioRegistry = [];
+const ScenarioRegistry = Object.freeze([
+  "razonamiento_activo_l7",
+  "cumplimiento_corporativo_integral",
+  "auditoria_dictamen_normativo",
+  "deepfake_fake_disprover"
+]);
 
 const AGE_TIERS = Object.freeze([
   "AGE_3_PLUS",
@@ -2378,11 +2383,29 @@ export default {
       }
 
       if ((path === "/api/v1/evaluation" || path === "/v1/evaluation" || path === "/evaluation") && method === "POST") {
-        return await handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp, scopedTenantId);
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        return await handleEvaluationRequest(request, env, ctx, corsHeaders, clientIp, targetRes.tenantId || scopedTenantId);
       }
 
       if ((path === "/api/v1/report/pdf" || path === "/v1/report/pdf" || path === "/report/pdf") && method === "GET") {
-        return await handleReportPdfDownload(request, env, corsHeaders, scopedTenantId);
+        const targetRes = resolveTargetTenant({
+          isGlobalAdmin,
+          boundTenant,
+          requestedTenant: urlObj.searchParams.get("tenant") || requestedTenantHeader,
+          fallbackTenant: scopedTenantId
+        });
+        if (targetRes.conflict) {
+          return tenantConflictResponse(corsHeaders, targetRes.requestedTenant, targetRes.boundTenant, null, targetRes.conflictReason);
+        }
+        return await handleReportPdfDownload(request, env, corsHeaders, targetRes.tenantId || scopedTenantId);
       }
 
       if ((path === "/api/v1/forensics/manifest" || path === "/v1/forensics/manifest" || path === "/forensics/manifest") && method === "GET") {
@@ -2463,7 +2486,7 @@ export default {
           protectionRegime: SAARE_V8_SGP1_RULES.protectionRegime,
           engine: "BLOCK LOGIC + SemanticDetox + RFC8785 + Mahalanobis",
           defaultTenant: configuredDefaultTenant || null,
-          activeScenarios: ScenarioRegistry?.length || 10,
+          activeScenarios: ScenarioRegistry.length,
           trustAnchor: env?.TRUST_ANCHOR || null,
           timestamp: new Date().toISOString()
         }, 200, corsHeaders, { "Cache-Control": "no-store" });
@@ -4353,13 +4376,96 @@ export default {
       }
 
       if ((path === "/api/v1/audit/seal" || path === "/v1/audit/seal" || path === "/audit/seal") && method === "POST") {
+        if (!isAuthenticated) return unauthorizedResponse(corsHeaders);
+        if (!tenantId && !isGlobalAdmin) return tenantRequiredResponse(corsHeaders);
         if (env?.DB) {
           await ensureD1TablesExist(env.DB);
         }
+
+        const rawSealBody = await request.clone().text().catch(() => "");
+        let parsedSealBody = {};
+        try {
+          parsedSealBody = rawSealBody ? JSON.parse(rawSealBody) : {};
+        } catch {}
+
         const sealRes = await handleAuditSealRequest(request, {
           DB: env?.DB,
-          SAARE_VAULT_KV: kv
+          SAARE_VAULT_KV: kv,
+          tenantId: tenantId || null
         });
+
+        if (sealRes.status === 201 && env?.DB) {
+          const recordTraceInVault = async () => {
+            try {
+              const sealJson = await sealRes.clone().json().catch(() => ({}));
+              const resolvedSealTenant = normalizeTenantCode(sealJson.tenant_id || tenantId || "");
+              const payloadHash = String(parsedSealBody.sanitized_payload_hash || "").trim().toLowerCase();
+              const sessionId = String(parsedSealBody.session_ephemeral_id || "").trim();
+              const shieldedCount = Number(parsedSealBody.entities_shielded_count) || 0;
+              const sealTimestamp = sealJson.timestamp_utc || new Date().toISOString();
+              const traceId = `tr_seal_${Date.now()}_${crypto.randomUUID().substring(0, 8)}`;
+              const evidenceId = `EV-SEAL-${payloadHash.substring(0, 10).toUpperCase()}`;
+              const prevHash = await getLatestTenantTraceHash(env.DB, resolvedSealTenant);
+              const sanitizedPayloadText = `[ZERO-DISK SEAL ${sealJson.seal_id || ""}] ${payloadHash}`;
+              const actor = identity?.email || cfIdentity?.userEmail || headerUser || sessionId || "l7_zero_disk";
+
+              const chainHash = await computeTraceIntegrityHash({
+                traceId,
+                evidenceId,
+                tenantId: resolvedSealTenant,
+                user: actor,
+                decision: "ALLOW",
+                verdict: "PERMITIDO",
+                timestamp: sealTimestamp,
+                sanitizedPayload: sanitizedPayloadText,
+                payloadHash,
+                prevHash,
+                canonicalJcs: sealJson.receipt_hash || ""
+              });
+
+              const vaultEngine = new EvidenceVaultEngine(env);
+              await vaultEngine.recordNodeEvidence({
+                trace_id: traceId,
+                evidence_id: evidenceId,
+                verdictId: `VRD-SEAL-${payloadHash.substring(0, 10).toUpperCase()}`,
+                tenant_id: resolvedSealTenant,
+                user: actor,
+                prompt: `[ZERO_DISK_AUDIT_SEAL] session=${sessionId} shielded=${shieldedCount}`,
+                sanitized_payload: sanitizedPayloadText,
+                responseOutput: `Sello Zero-Disk registrado (${sealJson.seal_id || traceId}).`,
+                latency: 0,
+                evaluator_chain: {
+                  final_evaluator: "SAARE_ZERO_DISK_AUDIT_SEAL",
+                  seal_id: sealJson.seal_id || null,
+                  receipt_hash: sealJson.receipt_hash || null,
+                  session_ephemeral_id: sessionId,
+                  entities_shielded_count: shieldedCount,
+                  prev_hash: prevHash,
+                  trace_integrity_hash: chainHash
+                },
+                verdict_data: {
+                  verdict: "PERMITIDO",
+                  action: "ALLOW",
+                  rules: shieldedCount > 0 ? ["RAM_ENTITIES_SHIELDED"] : ["ZERO_DISK_SEAL"],
+                  ms3vHash: chainHash,
+                  ms3vTimestampNs: `${Date.now()}000000`,
+                  executedCommand: "AUDIT_SEAL_ZERO_DISK"
+                },
+                compliance: ComplianceEngine.mapExecutionToCompliance("auditoria_dictamen_normativo", "ALLOW", "SEALED_ZERO_DISK"),
+                payload_hash: payloadHash
+              });
+            } catch (vaultErr) {
+              console.error("[audit/seal] Error enrutando sello a EvidenceVaultEngine:", vaultErr?.message || vaultErr);
+            }
+          };
+
+          if (ctx && typeof ctx.waitUntil === "function") {
+            ctx.waitUntil(recordTraceInVault());
+          } else {
+            await recordTraceInVault();
+          }
+        }
+
         const headers = new Headers(sealRes.headers);
         Object.entries(corsHeaders).forEach(([k, v]) => headers.set(k, v));
         return new Response(sealRes.body, {
@@ -4391,5 +4497,3 @@ export default {
     }
   }
 };
-
-

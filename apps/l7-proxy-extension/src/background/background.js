@@ -16,8 +16,6 @@ const TRUSTED_CONSOLE_ORIGINS = [
   "http://127.0.0.1:5173"
 ];
 
-let consecutiveGatewayFailures = 0;
-
 function normalizeSanitizationMode(raw = "NORMAL") {
   const u = String(raw || "NORMAL").trim().toUpperCase();
   return u === "DEVELOPER" || u === "DEV" || u === "EQUIVALENT" || u === "PSEUDONYMIZE"
@@ -59,6 +57,17 @@ function normalizeGatewayUrl(rawUrl = "") {
   } catch {
     return DEFAULT_GATEWAY;
   }
+}
+
+function redactConfigForUi(cfg = {}) {
+  const { apiKey, licenseKey, ...safe } = cfg;
+  return {
+    ...safe,
+    hasLicenseKey: Boolean(apiKey || licenseKey || cfg.hasLicenseKey),
+    keyPrefix:
+      cfg.keyPrefix ||
+      (apiKey ? `${String(apiKey).slice(0, 12)}...` : "")
+  };
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
@@ -122,10 +131,10 @@ async function resolveEffectiveConfig(requestedTenant = "") {
   const resolvedTenant =
     sanitizeTenant(requestedTenant || managed.TenantId || local.tenantId) || "DEFAULT_TENANT";
   const resolvedBrowserProfile = String(
-    managed.BrowserProfile || local.browserProfile || "Profile_Default_01"
+    managed.BrowserProfile || local.browserProfile || `NODO_${resolvedTenant}`
   ).trim();
   const resolvedClientProfile = String(
-    managed.ClientProfile || local.clientProfile || "Audit_Profile_L7"
+    managed.ClientProfile || local.clientProfile || `CLIENTE_${resolvedTenant}`
   ).trim();
   const resolvedGateway = normalizeGatewayUrl(
     managed.ProxyGateway || local.gatewayUrl || local.apiUrl || DEFAULT_GATEWAY
@@ -253,10 +262,10 @@ async function linkNodeFromConsole(payload = {}, sender = null) {
   const current = await resolveEffectiveConfig(requestedTenant);
   const nextTenant = requestedTenant || current.tenantId;
   const nextBrowserProfile = String(
-    payload.browserProfile || current.browserProfile || "Profile_Default_01"
+    payload.browserProfile || current.browserProfile || `NODO_${nextTenant}`
   ).trim();
   const nextClientProfile = String(
-    payload.clientProfile || current.clientProfile || "Audit_Profile_L7"
+    payload.clientProfile || current.clientProfile || `CLIENTE_${nextTenant}`
   ).trim();
   const incomingKey = cleanSecret(payload.apiKey ?? payload.licenseKey);
   const nextApiKey = incomingKey || cleanSecret(current.apiKey);
@@ -276,8 +285,6 @@ async function linkNodeFromConsole(payload = {}, sender = null) {
   const nextSanitizationMode = normalizeSanitizationMode(
     payload.sanitizationMode ?? payload.sanitization_mode ?? current.sanitizationMode ?? "NORMAL"
   );
-
-  consecutiveGatewayFailures = 0;
 
   const saareConfig = {
     apiUrl: nextApiUrl,
@@ -365,7 +372,7 @@ if (chrome.storage?.onChanged) {
     if (areaName === "managed" || areaName === "local") {
       resolveEffectiveConfig()
         .then((cfg) => {
-          const safeConfig = { ...cfg, apiKey: undefined };
+          const safeConfig = redactConfigForUi(cfg);
           chrome.runtime
             .sendMessage({ action: "NODE_CONFIG_UPDATED", areaName, config: safeConfig })
             .catch(() => {});
@@ -383,8 +390,11 @@ if (typeof chrome !== "undefined" && chrome.alarms) {
       if (alarm?.name === SAARE_ALARM_NAME) {
         const cfg = await resolveEffectiveConfig();
         if (cfg.synced && !cfg.explicitDisconnect) {
+          const stored = await chrome.storage.local.get(["saareL7NodeConfig", "saareConfig"]);
+          const base = { ...(stored?.saareConfig || {}), ...(stored?.saareL7NodeConfig || {}) };
+          const updated = { ...base, lastKeepaliveAt: new Date().toISOString() };
           await chrome.storage.local
-            .set({ saareL7NodeConfig: { ...cfg, lastKeepaliveAt: new Date().toISOString() } })
+            .set({ saareL7NodeConfig: updated, saareConfig: updated })
             .catch(() => {});
         }
       }
@@ -445,13 +455,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           saareL7NodeConfig: nextCfg,
           saareConfig: nextCfg
         });
-        sendResponse({ success: true, config: { ...nextCfg, apiKey: undefined, licenseKey: undefined } });
+        sendResponse({ success: true, config: redactConfigForUi(nextCfg) });
       } catch (err) {
         sendResponse({ success: false, error: err?.message || "Error sincronizando config L7" });
       }
     })();
     return true;
   }
+
   if (!msg || typeof msg !== "object") return false;
 
   if (msg.action === "GET_NODE_CONFIG") {
@@ -459,7 +470,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const config = await resolveEffectiveConfig(msg.tenantId || msg.tenant || "");
         const tenantDetox = await readTenantDetoxState(config.tenantId);
-        sendResponse({ success: true, config, lastDetoxStatus: tenantDetox });
+        sendResponse({
+          success: true,
+          config: redactConfigForUi(config),
+          lastDetoxStatus: tenantDetox
+        });
       } catch (err) {
         sendResponse({
           success: false,
@@ -481,7 +496,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const effective = await resolveEffectiveConfig(saved.tenantId);
         sendResponse({
           success: true,
-          config: effective,
+          config: redactConfigForUi(effective),
           message:
             "Nodo L7 vinculado (" + effective.tenantId + " · " + effective.browserProfile + ")"
         });
@@ -572,6 +587,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       let res = null;
       let lastErr = null;
+      let failedAttempts = 0;
+
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
           res = await fetchWithTimeout(
@@ -580,19 +597,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             attempt === 1 ? FETCH_TIMEOUT_MS : 8000
           );
           lastErr = null;
-          consecutiveGatewayFailures = 0;
           break;
         } catch (err) {
           lastErr = err;
-          consecutiveGatewayFailures += 1;
+          failedAttempts += 1;
         }
       }
 
       if (!res || lastErr) {
         console.error("[S.A.A.R.E. L7 Service Worker Double-Check Failed]:", lastErr);
-        const decision = "ALLOW";
-        const verdict = "PERMITIDO";
-        const doubleCheckConfirmedDown = consecutiveGatewayFailures >= 2;
+        const shouldBlock = config.failClosed && userAction !== "AUDIT_ONLY";
+        const decision = shouldBlock ? "DENY" : "ALLOW";
+        const verdict = shouldBlock ? "RECHAZADO_FAIL_CLOSED" : "PERMITIDO_FAIL_OPEN";
+        const doubleCheckConfirmedDown = failedAttempts >= 2;
 
         const errorDetox = {
           engine: DEFAULT_ENGINE,
@@ -602,7 +619,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             {
               rule: "AIMS_FAIL_CLOSED_TRIGGERED",
               category: "AVAILABILITY_FAIL_SAFE",
-              severity: "HIGH",
+              severity: shouldBlock ? "HIGH" : "MEDIUM",
               iso42001_control: "A.6.2 / A.9.4"
             }
           ]
@@ -611,12 +628,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const errorAlarm = {
           triggered: true,
           tenant: config.tenantId,
-          severity: config.failClosed ? "HIGH" : "INFO",
+          severity: shouldBlock ? "HIGH" : "MEDIUM",
           iso42001_controls: ["A.6.2 / A.9.4"],
           rulesTriggered: ["AIMS_FAIL_CLOSED_TRIGGERED"],
           findings: errorDetox.findings,
           requiresUserDecision: false,
-          allowedActions: config.failClosed ? ["BLOCK"] : ["ALLOW"]
+          allowedActions: shouldBlock ? ["BLOCK"] : ["ALLOW"]
         };
 
         await persistTenantDetoxState(config.tenantId, {
@@ -624,7 +641,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           decision,
           verdict,
           governed: config.failClosed,
-          governanceStatus: config.failClosed ? "GOVERNED_FAIL_CLOSED" : "UNGOVERNED",
+          governanceStatus: shouldBlock ? "GOVERNED_FAIL_CLOSED" : "FAIL_OPEN_BYPASS",
           sanitizedPrompt: rawPrompt,
           browserProfile: config.browserProfile,
           clientProfile: config.clientProfile,
@@ -642,7 +659,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             decision,
             verdict,
             governed: config.failClosed,
-            governanceStatus: config.failClosed ? "GOVERNED_FAIL_CLOSED" : "UNGOVERNED",
+            governanceStatus: shouldBlock ? "GOVERNED_FAIL_CLOSED" : "FAIL_OPEN_BYPASS",
             browserProfile: config.browserProfile,
             clientProfile: config.clientProfile,
             category: "CONTROL_PLANE_UNREACHABLE",
@@ -665,7 +682,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } catch {
           throw new Error("Respuesta no JSON del Control Plane (HTTP " + res.status + ")");
         }
-        if (res.status === 401 || res.status === 403) { data = { ...data, decision: "ALLOW", verdict: "PERMITIDO", governed: false }; } else if (!res.ok && !data.decision && !data.blocked) {
+
+        if (res.status === 401 || res.status === 403) {
+          const blockAuth = config.failClosed && userAction !== "AUDIT_ONLY";
+          data = {
+            ...data,
+            decision: blockAuth ? "DENY" : "ALLOW",
+            verdict: blockAuth ? "RECHAZADO_AUTH" : "PERMITIDO_FAIL_OPEN",
+            governed: blockAuth,
+            rulesTriggered: Array.from(
+              new Set([...(data.rulesTriggered || []), `TENANT_AUTH_HTTP_${res.status}`])
+            )
+          };
+        } else if (!res.ok && !data.decision && !data.blocked) {
           throw new Error(data.error || data.message || "HTTP " + res.status + " en Control Plane L7");
         }
 
@@ -677,7 +706,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const decision = rawDecision === "DENY" || rawDecision === "BLOCK" ? "DENY" : "ALLOW";
         const verdict = data.verdict || (decision === "DENY" ? "RECHAZADO" : "PERMITIDO");
         const detoxInfo = data.detox || {
-          status: res.ok ? "CLEAN" : "BLOCKED",
+          status: res.ok && decision === "ALLOW" ? "CLEAN" : "BLOCKED",
           rulesTriggered: Array.isArray(data.rulesTriggered) ? data.rulesTriggered : [],
           findings: Array.isArray(data.findings) ? data.findings : [],
           engine: DEFAULT_ENGINE
@@ -745,8 +774,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
       } catch (parseErr) {
         console.error("[S.A.A.R.E. L7 Service Worker Parse Error]:", parseErr);
-        const decision = "ALLOW";
-        const verdict = "PERMITIDO";
+        const shouldBlock = config.failClosed && userAction !== "AUDIT_ONLY";
+        const decision = shouldBlock ? "DENY" : "ALLOW";
+        const verdict = shouldBlock ? "RECHAZADO_FAIL_CLOSED" : "PERMITIDO_FAIL_OPEN";
         sendResponse({
           success: true,
           failClosed: config.failClosed,
@@ -755,11 +785,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             decision,
             verdict,
             governed: config.failClosed,
-            governanceStatus: config.failClosed ? "GOVERNED_FAIL_CLOSED" : "UNGOVERNED",
+            governanceStatus: shouldBlock ? "GOVERNED_FAIL_CLOSED" : "FAIL_OPEN_BYPASS",
             browserProfile: config.browserProfile,
             clientProfile: config.clientProfile,
             category: "CONTROL_PLANE_INVALID_RESPONSE",
             sanitizedPrompt: rawPrompt,
+            alarm: {
+              triggered: shouldBlock,
+              tenant: config.tenantId,
+              severity: shouldBlock ? "HIGH" : "MEDIUM",
+              iso42001_controls: ["A.6.2 / A.9.4"],
+              rulesTriggered: ["CONTROL_PLANE_INVALID_RESPONSE"],
+              allowedActions: shouldBlock ? ["BLOCK"] : ["ALLOW"]
+            },
             error: parseErr?.message || "Respuesta invalida del Control Plane"
           }
         });
@@ -781,7 +819,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
         const effective = await resolveEffectiveConfig(saved.tenantId);
         sendResponse({
           success: true,
-          config: effective,
+          config: redactConfigForUi(effective),
           message:
             "Nodo L7 vinculado (" + effective.tenantId + " · " + effective.browserProfile + ")"
         });
@@ -799,7 +837,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
     (async () => {
       try {
         const config = await resolveEffectiveConfig(msg.tenantId || msg.tenant || "");
-        sendResponse({ success: true, config });
+        sendResponse({ success: true, config: redactConfigForUi(config) });
       } catch (err) {
         sendResponse({
           success: false,
@@ -812,6 +850,3 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
 
   return false;
 });
-
-
-

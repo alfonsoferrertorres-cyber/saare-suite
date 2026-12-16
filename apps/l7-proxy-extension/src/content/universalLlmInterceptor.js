@@ -113,6 +113,10 @@
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg?.action === 'NODE_CONFIG_UPDATED' && msg.config) {
         applyConfigObject(msg.config);
+      } else if (msg?.action === 'OPEN_MODAL_ALARM' && msg.payload) {
+        if (typeof window.SAARE_MODAL_ALARM_VIEW?.open === 'function') {
+          void window.SAARE_MODAL_ALARM_VIEW.open(msg.payload);
+        }
       }
       return false;
     });
@@ -286,7 +290,40 @@
     return out;
   }
 
-  function openSensitiveDecisionModal(originalText) {
+  function openSensitiveDecisionModal(originalText, verdict = {}) {
+    const localFindings = scanLocalIso(originalText);
+    const sanitizedPrompt =
+      verdict?.sanitizedPrompt ||
+      (localFindings.length > 0 ? redactLocalIso(originalText) : '');
+
+    const modalPayload = {
+      decision: verdict?.decision || 'BLOCK',
+      verdict: verdict?.verdict || 'DATO_SENSIBLE_DETECTADO',
+      severity: localFindings.length > 0 ? 'HIGH' : verdict?.alarm?.severity || 'MEDIUM',
+      tenantId: activeNodeConfig.tenantId,
+      originalPrompt: originalText,
+      sanitizedPrompt,
+      message: verdict?.message || verdict?.error || '',
+      rulesTriggered: [
+        ...(verdict?.alarm?.rulesTriggered || []),
+        ...localFindings.map((f) => f.rule)
+      ],
+      iso42001_controls: [
+        ...(verdict?.alarm?.iso42001_controls || []),
+        ...localFindings.map((f) => f.iso42001_control)
+      ],
+      findings: [...(verdict?.alarm?.findings || []), ...localFindings]
+    };
+
+    if (typeof window.SAARE_MODAL_ALARM_VIEW?.open === 'function') {
+      return window.SAARE_MODAL_ALARM_VIEW.open(modalPayload).then((res) => {
+        if (res?.action === 'APPLY_SANITIZED') {
+          return { action: 'SANITIZE', text: res.text || sanitizedPrompt || originalText };
+        }
+        return { action: 'CANCEL', text: originalText };
+      });
+    }
+
     return new Promise((resolve) => {
       try {
         const existing = document.getElementById('saare-l7-sensitive-modal');
@@ -399,11 +436,13 @@
 
   const triggerAlarmUi = (verdict = {}, originalPrompt = '') => {
     const localFindings = scanLocalIso(originalPrompt);
+    const sanitizedPrompt =
+      verdict?.sanitizedPrompt ||
+      (localFindings.length > 0 ? redactLocalIso(originalPrompt) : '');
+
     const nextVerdict = {
       ...verdict,
-      sanitizedPrompt:
-        verdict?.sanitizedPrompt ||
-        (localFindings.length > 0 ? redactLocalIso(originalPrompt) : ''),
+      sanitizedPrompt,
       alarm: {
         ...(verdict?.alarm || {}),
         triggered: Boolean(verdict?.alarm?.triggered) || localFindings.length > 0,
@@ -418,6 +457,27 @@
         findings: [...(verdict?.alarm?.findings || []), ...localFindings]
       }
     };
+
+    const payload = {
+      decision: nextVerdict.decision || 'BLOCK',
+      verdict: nextVerdict.verdict || 'BLOQUEO_EX_ANTE',
+      severity: nextVerdict.alarm.severity,
+      tenantId: activeNodeConfig.tenantId,
+      originalPrompt,
+      sanitizedPrompt,
+      message: nextVerdict.message || nextVerdict.error || '',
+      rulesTriggered: nextVerdict.alarm.rulesTriggered || [],
+      iso42001_controls: nextVerdict.alarm.iso42001_controls || [],
+      findings: nextVerdict.alarm.findings || []
+    };
+
+    if (typeof window.SAARE_MODAL_ALARM_VIEW?.open === 'function') {
+      try {
+        void window.SAARE_MODAL_ALARM_VIEW.open(payload);
+        return;
+      } catch {}
+    }
+
     if (typeof window.SAARE_L7_ALARM?.show === 'function') {
       try {
         window.SAARE_L7_ALARM.show(nextVerdict, {
@@ -495,7 +555,7 @@
 
   const findPromptEditor = (target = null) => {
     const pathNodes = typeof target?.composedPath === 'function' ? target.composedPath() : [];
-    let seed =
+    const seed =
       pathNodes.find(
         (n) =>
           n &&
@@ -729,11 +789,11 @@
       sanitized !== rawPrompt;
 
     if (hasSensitive) {
-      triggerAlarmUi(verdict, rawPrompt);
       if (decision === 'DENY' || decision === 'BLOCK') {
+        triggerAlarmUi(verdict, rawPrompt);
         return;
       }
-      const chosen = await openSensitiveDecisionModal(rawPrompt);
+      const chosen = await openSensitiveDecisionModal(rawPrompt, verdict);
       if (chosen.action === 'CANCEL') {
         return;
       }
@@ -807,22 +867,19 @@
           }
           e.stopPropagation();
 
-          triggerAlarmUi(
-            {
-              decision: 'BLOCK',
-              verdict: 'ARCHIVO_SENSIBLE',
-              sanitizedPrompt: redactLocalIso(content),
-              alarm: {
-                triggered: true,
-                severity: 'HIGH',
-                findings,
-                iso42001_controls: findings.map((f) => f.iso42001_control)
-              }
-            },
-            content
-          );
+          const verdict = {
+            decision: 'BLOCK',
+            verdict: 'ARCHIVO_SENSIBLE',
+            sanitizedPrompt: redactLocalIso(content),
+            alarm: {
+              triggered: true,
+              severity: 'HIGH',
+              findings,
+              iso42001_controls: findings.map((f) => f.iso42001_control)
+            }
+          };
 
-          const chosen = await openSensitiveDecisionModal(content);
+          const chosen = await openSensitiveDecisionModal(content, verdict);
           if (chosen.action === 'CANCEL') {
             input.value = '';
             return;
@@ -928,15 +985,4 @@
             if (decision === 'DENY' || decision === 'BLOCK') {
               return new Response(
                 JSON.stringify({ error: 'Blocked by S.A.A.R.E. L7 ex-ante policy', verdict }),
-                { status: 403, headers: { 'Content-Type': 'application/json' } }
-              );
-            }
-            if (
-              typeof verdict?.sanitizedPrompt === 'string' &&
-              verdict.sanitizedPrompt !== foundPrompt
-            ) {
-              extractAndReplacePromptInJson(parsed, () => verdict.sanitizedPrompt);
-              const nextBody = JSON.stringify(parsed);
-              rememberBodyBypass(bodyStr);
-              rememberBodyBypass(nextBody);
-              markInspected(verdict.sanitizedPrompt
+                { status

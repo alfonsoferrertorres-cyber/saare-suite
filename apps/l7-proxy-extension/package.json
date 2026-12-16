@@ -4,7 +4,7 @@
   "description": "Extensión perimetral L7 ex-ante y sincronización multitenant para S.A.A.R.E.",
   "type": "module",
   "scripts": {
-    "build": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');const cwd=process.cwd();const req=['manifest.json','schema.json','src/background/background.js','src/content/alarmOverlay.js','src/content/contentScript.js','src/content/universalLlmInterceptor.js','src/popup/popup.html','src/popup/popup.js','assets/icon.png'];const miss=req.filter(f=>!fs.existsSync(path.join(cwd,f)));if(miss.length){console.error('[SAARE-EXT BUILD ERROR] Missing files:',miss.join(','));process.exit(1);}if(fs.existsSync(path.join(cwd,'tsconfig.json'))){try{cp.execSync('npx tsc --noEmit',{stdio:'inherit'});}catch{console.warn('[SAARE-EXT BUILD WARN] TypeScript check skipped or reported warnings.');}}console.log('[SAARE-EXT BUILD OK] v1.5.0 verified for master deploy.');\""
+    "build": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');const cwd=process.cwd();const req=['manifest.json','schema.json','src/background/background.js','src/content/ModalAlarmView.js','src/content/alarmOverlay.js','src/content/contentScript.js','src/content/universalLlmInterceptor.js','src/popup/popup.html','src/popup/popup.js','assets/icon.png'];const miss=req.filter(f=>!fs.existsSync(path.join(cwd,f)));if(miss.length){console.error('[SAARE-EXT BUILD ERROR] Missing files:',miss.join(','));process.exit(1);}if(fs.existsSync(path.join(cwd,'tsconfig.json'))){cp.execSync('npx tsc --noEmit',{stdio:'inherit'});}console.log('[SAARE-EXT BUILD OK] v1.5.0 verified for master deploy.');\""
   },
   "dependencies": {
     "@saare/l7-core-ts": "workspace:*"
