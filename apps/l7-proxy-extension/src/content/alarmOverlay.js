@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
   if (window.__SAARE_L7_ALARM_OVERLAY_INSTALLED__) {
     return;
   }
@@ -61,7 +61,7 @@
         const t = String(el.type || 'text').toLowerCase();
         return ['text', 'search', 'email', 'url', ''].includes(t) && !el.disabled && !el.readOnly;
       }
-      return Boolean(el.isContentEditable);
+      return Boolean(el.isContentEditable || el.getAttribute?.('contenteditable') === 'true');
     };
 
     const target =
@@ -76,17 +76,25 @@
     try {
       target.focus();
       if (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT') {
-        const proto = target.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const proto =
+          target.tagName === 'TEXTAREA'
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
         const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
         if (setter) {
           setter.call(target, draftText);
         } else {
           target.value = draftText;
         }
-      } else if (target.isContentEditable) {
-        target.textContent = draftText;
+      } else if (target.isContentEditable || target.getAttribute?.('contenteditable') === 'true') {
+        target.textContent = '';
+        const lines = String(draftText).split('\n');
+        lines.forEach((line, idx) => {
+          if (idx > 0) target.appendChild(document.createElement('br'));
+          target.appendChild(document.createTextNode(line));
+        });
       }
-      target.dispatchEvent(new Event('input', { bubbles: true }));
+      target.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
       target.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     } catch {
@@ -139,12 +147,11 @@
 
     const sanitizedPrompt =
       typeof verdict?.sanitizedPrompt === 'string' ? verdict.sanitizedPrompt : '';
-    const rawDraft =
-      sanitizedPrompt.trim()
-        ? sanitizedPrompt
-        : typeof detox?.sanitizedPayload === 'string' && detox.sanitizedPayload.trim()
-          ? detox.sanitizedPayload
-          : '';
+    const rawDraft = sanitizedPrompt.trim()
+      ? sanitizedPrompt
+      : typeof detox?.sanitizedPayload === 'string' && detox.sanitizedPayload.trim()
+        ? detox.sanitizedPayload
+        : '';
     const originalPrompt =
       typeof meta?.originalPrompt === 'string' ? meta.originalPrompt : '';
     const hasDraft =
@@ -164,7 +171,9 @@
       alarm.severity || (isDenied ? 'HIGH' : hasDraft ? 'MEDIUM' : 'INFO')
     ).toUpperCase();
     const tenant = String(verdict?.tenant_id || alarm?.tenant || meta?.tenantId || '').trim();
-    const verdictCode = String(verdict?.verdict || (isDenied ? 'RECHAZADO' : hasDraft ? 'SANEADO' : 'AVISO')).trim();
+    const verdictCode = String(
+      verdict?.verdict || (isDenied ? 'RECHAZADO' : hasDraft ? 'SANEADO' : 'AVISO')
+    ).trim();
     const checkTag = isRetryPending
       ? ' · Doble check: RETRY_PENDING'
       : verdict?.doubleCheckConfirmedDown === true
@@ -407,4 +416,3 @@
     hide: removeExistingOverlay
   };
 })();
-

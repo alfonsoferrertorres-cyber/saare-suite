@@ -1,72 +1,3 @@
-﻿const SAARE_U_DNI_MAP = "TRWAGMYFPDXBNJZSQVHLCKE";
-function saareVerifySpanishIdU(token) {
-  const clean = String(token || "").trim().toUpperCase().replace(/[\s-]/g, "");
-  const dniMatch = /^(\d{8})([A-Z])$/.exec(clean);
-  if (dniMatch) {
-    return SAARE_U_DNI_MAP[Number.parseInt(dniMatch[1], 10) % 23] === dniMatch[2];
-  }
-  const nieMatch = /^([XYZ])(\d{7})([A-Z])$/.exec(clean);
-  if (nieMatch) {
-    const mapPrefix = { X: "0", Y: "1", Z: "2" };
-    const full = Number.parseInt(`${mapPrefix[nieMatch[1]]}${nieMatch[2]}`, 10);
-    return SAARE_U_DNI_MAP[full % 23] === nieMatch[3];
-  }
-  return false;
-}
-function saareLocalIsoScanU(text) {
-  const src = String(text || "");
-  const findings = [];
-  for (const m of src.matchAll(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g)) {
-    findings.push({
-      type: /^[XYZxyz]/i.test(m[0]) ? "NIE" : "DNI",
-      value: m[0],
-      isoValid: saareVerifySpanishIdU(m[0]),
-      iso42001_control: "A.6.2.6 / ISO-27701-PII",
-      rule: "DLP_PII_ID_ES"
-    });
-  }
-  for (const m of src.matchAll(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g)) {
-    findings.push({
-      type: "IBAN",
-      value: m[0],
-      isoValid: true,
-      iso42001_control: "A.6.2.6 / ISO-27001-A8.12",
-      rule: "DLP_PII_IBAN"
-    });
-  }
-  return findings;
-}
-function saareLocalIsoRedactU(text) {
-  return String(text || "")
-    .replace(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g, "[ID_SANITIZADO_ISO]")
-    .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, "[IBAN_SANITIZADO_ISO]")
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[EMAIL_SANITIZADO_ISO]")
-    .replace(/\b(?:\+34[\s-]?)?[6789]\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/g, "[TEL_SANITIZADO_ISO]");
-}
-function saareCollectEditablesDeepU(rootNode, out = []) {
-  if (!rootNode) return out;
-  const nodes = rootNode.querySelectorAll ? rootNode.querySelectorAll('textarea, input[type="text"], [contenteditable="true"]') : [];
-  for (const el of nodes) out.push(el);
-  const all = rootNode.querySelectorAll ? rootNode.querySelectorAll('*') : [];
-  for (const host of all) {
-    if (host && host.shadowRoot) saareCollectEditablesDeepU(host.shadowRoot, out);
-  }
-  return out;
-}
-function saareFindSendButtonDeepU(event) {
-  const selectors = 'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]';
-  const direct = event.target?.closest?.(selectors);
-  if (direct) return direct;
-  const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
-  for (const node of path) {
-    if (node && typeof node.matches === 'function' && node.matches(selectors)) return node;
-    if (node && typeof node.closest === 'function') {
-      const found = node.closest(selectors);
-      if (found) return found;
-    }
-  }
-  return null;
-}
 (() => {
   if (window.__SAARE_UNIVERSAL_LLM_INTERCEPTOR_INSTALLED__) {
     return;
@@ -74,6 +5,7 @@ function saareFindSendButtonDeepU(event) {
   window.__SAARE_UNIVERSAL_LLM_INTERCEPTOR_INSTALLED__ = true;
 
   const EXT_SOURCE = 'SAARE_L7_UNIVERSAL_LLM_INTERCEPTOR';
+  const DNI_MAP = 'TRWAGMYFPDXBNJZSQVHLCKE';
   const inspectedSignatures = new Map();
   const bypassedBodiesSet = new Set();
   const replayingElements = new WeakSet();
@@ -91,7 +23,7 @@ function saareFindSendButtonDeepU(event) {
 
   const normalizeSanitizationMode = (raw = 'NORMAL') => {
     const up = String(raw || 'NORMAL').trim().toUpperCase();
-    return up === 'DEVELOPER' || up === 'DEV' || up === 'EQUIVALENT' || up === 'PSEUDONYMIZE'
+    return ['DEVELOPER', 'DEV', 'EQUIVALENT', 'PSEUDONYMIZE'].includes(up)
       ? 'DEVELOPER'
       : 'NORMAL';
   };
@@ -152,7 +84,7 @@ function saareFindSendButtonDeepU(event) {
 
         if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
           pending += 1;
-          chrome.runtime.sendMessage({ action: 'GET_NODE_CONFIG' }, (resp) => {
+          chrome.runtime.sendMessage({ source: EXT_SOURCE, action: 'GET_NODE_CONFIG' }, (resp) => {
             try {
               if (!chrome.runtime?.lastError && resp?.success && resp.config) {
                 applyConfigObject(resp.config);
@@ -183,6 +115,250 @@ function saareFindSendButtonDeepU(event) {
         applyConfigObject(msg.config);
       }
       return false;
+    });
+  }
+
+  // Puente seguro desde consola web S.A.A.R.E. hacia la extensión
+  window.addEventListener('message', (event) => {
+    try {
+      if (event.source !== window) return;
+      if (event.origin && event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.source !== 'SAARE_CONSOLE_WEB' || data.type !== 'SAARE_INJECT_L7_NODE_CONFIG') {
+        return;
+      }
+
+      const cfgPayload =
+        data.payload && typeof data.payload === 'object' ? data.payload : data;
+      const resolvedKey = String(
+        cfgPayload.apiKey ?? cfgPayload.licenseKey ?? data.apiKey ?? data.licenseKey ?? ''
+      ).trim();
+      const resolvedTenant = sanitizeTenant(cfgPayload.tenantId ?? data.tenantId ?? '');
+      const resolvedEmail = String(cfgPayload.userEmail ?? data.userEmail ?? '').trim();
+      const resolvedGateway = String(
+        cfgPayload.gatewayUrl ?? cfgPayload.apiUrl ?? data.gatewayUrl ?? ''
+      ).trim();
+
+      applyConfigObject({
+        ...cfgPayload,
+        tenantId: resolvedTenant,
+        apiKey: resolvedKey,
+        userEmail: resolvedEmail,
+        ...(resolvedGateway ? { gatewayUrl: resolvedGateway } : {})
+      });
+
+      if (!chrome?.runtime?.sendMessage) return;
+
+      chrome.runtime.sendMessage(
+        {
+          source: EXT_SOURCE,
+          action: 'SYNC_NODE_CONFIG',
+          type: 'SAARE_INJECT_L7_NODE_CONFIG',
+          payload: {
+            ...cfgPayload,
+            tenantId: resolvedTenant,
+            apiKey: resolvedKey,
+            licenseKey: resolvedKey,
+            userEmail: resolvedEmail,
+            ...(resolvedGateway ? { gatewayUrl: resolvedGateway, apiUrl: resolvedGateway } : {}),
+            synced: true,
+            linkedFromConsole: true,
+            syncedAt: cfgPayload.syncedAt || new Date().toISOString()
+          }
+        },
+        (resp) => {
+          if (chrome.runtime?.lastError) return;
+          try {
+            window.postMessage(
+              {
+                source: 'SAARE_L7_EXTENSION',
+                type: 'SAARE_INJECT_L7_NODE_CONFIG_ACK',
+                tenantId: resolvedTenant,
+                synced: Boolean(resp?.success !== false),
+                config: resp?.config || {
+                  tenantId: resolvedTenant,
+                  userEmail: resolvedEmail,
+                  synced: true
+                }
+              },
+              window.location.origin
+            );
+          } catch {}
+        }
+      );
+    } catch {}
+  });
+
+  function verifySpanishId(token) {
+    const clean = String(token || '').trim().toUpperCase().replace(/[\s-]/g, '');
+    const dniMatch = /^(\d{8})([A-Z])$/.exec(clean);
+    if (dniMatch) {
+      return DNI_MAP[Number.parseInt(dniMatch[1], 10) % 23] === dniMatch[2];
+    }
+    const nieMatch = /^([XYZ])(\d{7})([A-Z])$/.exec(clean);
+    if (nieMatch) {
+      const prefix = { X: '0', Y: '1', Z: '2' };
+      const full = Number.parseInt(`${prefix[nieMatch[1]]}${nieMatch[2]}`, 10);
+      return DNI_MAP[full % 23] === nieMatch[3];
+    }
+    return false;
+  }
+
+  function scanLocalIso(text) {
+    const src = String(text || '');
+    const findings = [];
+    if (!src.trim()) return findings;
+
+    for (const m of src.matchAll(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g)) {
+      findings.push({
+        type: /^[XYZxyz]/i.test(m[0]) ? 'NIE' : 'DNI',
+        value: m[0],
+        isoValid: verifySpanishId(m[0]),
+        iso42001_control: 'A.6.2.6 / ISO-27701-PII',
+        rule: 'DLP_PII_ID_ES'
+      });
+    }
+    for (const m of src.matchAll(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g)) {
+      findings.push({
+        type: 'IBAN',
+        value: m[0],
+        isoValid: true,
+        iso42001_control: 'A.6.2.6 / ISO-27001-A8.12',
+        rule: 'DLP_PII_IBAN'
+      });
+    }
+    for (const m of src.matchAll(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi)) {
+      findings.push({
+        type: 'EMAIL',
+        value: m[0],
+        isoValid: true,
+        iso42001_control: 'A.6.2.6 / ISO-27701-PII',
+        rule: 'DLP_PII_EMAIL'
+      });
+    }
+    for (const m of src.matchAll(/\b(?:\+34[\s-]?)?[6789]\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/g)) {
+      findings.push({
+        type: 'PHONE_ES',
+        value: m[0],
+        isoValid: true,
+        iso42001_control: 'A.6.2.6 / ISO-27701-PII',
+        rule: 'DLP_PII_PHONE_ES'
+      });
+    }
+    for (const m of src.matchAll(/\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{25,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g)) {
+      findings.push({
+        type: 'SECRET_TOKEN',
+        value: m[0],
+        isoValid: true,
+        iso42001_control: 'A.8.24 / ISO-27001-A8.12',
+        rule: 'DLP_SECRET_TOKEN'
+      });
+    }
+    return findings;
+  }
+
+  function redactLocalIso(text) {
+    return String(text || '')
+      .replace(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g, '[ID_SANITIZADO_ISO]')
+      .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, '[IBAN_SANITIZADO_ISO]')
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[EMAIL_SANITIZADO_ISO]')
+      .replace(/\b(?:\+34[\s-]?)?[6789]\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/g, '[TEL_SANITIZADO_ISO]')
+      .replace(/\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{25,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g, '[SECRET_SANITIZADO_ISO]');
+  }
+
+  function maskSensitiveText(raw, mode = 'ENCRYPT') {
+    let out = String(raw || '');
+    const replacer = (match) => {
+      if (mode === 'REDACT') return '[SANEADO_RAM]';
+      let h = 2166136261;
+      for (let i = 0; i < match.length; i += 1) {
+        h ^= match.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return `[ENC_${(h >>> 0).toString(16).toUpperCase().padStart(8, '0')}]`;
+    };
+    out = out.replace(/\b(\d{8}[-\s]?[A-Za-z]|[XYZxyz][-\s]?\d{7}[-\s]?[A-Za-z])\b/g, replacer);
+    out = out.replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, replacer);
+    out = out.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, replacer);
+    out = out.replace(/\b(?:\+34[\s-]?)?[6789]\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/g, replacer);
+    out = out.replace(/\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{25,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g, replacer);
+    return out;
+  }
+
+  function openSensitiveDecisionModal(originalText) {
+    return new Promise((resolve) => {
+      try {
+        const existing = document.getElementById('saare-l7-sensitive-modal');
+        if (existing) existing.remove();
+
+        const overlay = document.createElement('div');
+        overlay.id = 'saare-l7-sensitive-modal';
+        overlay.style.cssText =
+          'position:fixed;inset:0;z-index:2147483647;background:rgba(2,6,23,0.78);display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,-apple-system,sans-serif;';
+
+        const card = document.createElement('div');
+        card.style.cssText =
+          'width:100%;max-width:440px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:12px;padding:18px;box-shadow:0 20px 50px rgba(0,0,0,0.6);';
+
+        const title = document.createElement('div');
+        title.textContent = 'Dato sensible detectado (S.A.A.R.E. L7)';
+        title.style.cssText = 'font-size:14px;font-weight:700;color:#fca5a5;margin-bottom:6px;';
+
+        const desc = document.createElement('div');
+        desc.textContent = 'Elige cómo proteger el contenido antes de continuar:';
+        desc.style.cssText = 'font-size:12px;color:#cbd5e1;margin-bottom:10px;';
+
+        const preview = document.createElement('pre');
+        preview.textContent = String(originalText || '').slice(0, 220);
+        preview.style.cssText =
+          'margin:0 0 14px 0;padding:10px;border-radius:8px;background:#020617;border:1px solid #1e293b;color:#e2e8f0;font-size:11px;white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;';
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;';
+
+        const cleanup = (choice) => {
+          try {
+            overlay.remove();
+          } catch {}
+          resolve(choice);
+        };
+
+        const btnCancel = document.createElement('button');
+        btnCancel.type = 'button';
+        btnCancel.textContent = 'Cancelar envío';
+        btnCancel.style.cssText =
+          'padding:8px 12px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;';
+        btnCancel.onclick = () => cleanup({ action: 'CANCEL', text: originalText });
+
+        const btnEncrypt = document.createElement('button');
+        btnEncrypt.type = 'button';
+        btnEncrypt.textContent = 'Seudonimizar';
+        btnEncrypt.style.cssText =
+          'padding:8px 12px;border-radius:8px;border:1px solid #0284c7;background:#0369a1;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;';
+        btnEncrypt.onclick = () =>
+          cleanup({ action: 'ENCRYPT', text: maskSensitiveText(originalText, 'ENCRYPT') });
+
+        const btnSanitize = document.createElement('button');
+        btnSanitize.type = 'button';
+        btnSanitize.textContent = 'Sanitizar ISO';
+        btnSanitize.style.cssText =
+          'padding:8px 12px;border-radius:8px;border:1px solid #059669;background:#10b981;color:#052e16;font-size:12px;font-weight:700;cursor:pointer;';
+        btnSanitize.onclick = () =>
+          cleanup({ action: 'SANITIZE', text: redactLocalIso(originalText) });
+
+        actions.appendChild(btnCancel);
+        actions.appendChild(btnEncrypt);
+        actions.appendChild(btnSanitize);
+        card.appendChild(title);
+        card.appendChild(desc);
+        card.appendChild(preview);
+        card.appendChild(actions);
+        overlay.appendChild(card);
+        (document.body || document.documentElement).appendChild(overlay);
+      } catch {
+        resolve({ action: 'SANITIZE', text: redactLocalIso(originalText) });
+      }
     });
   }
 
@@ -222,33 +398,33 @@ function saareFindSendButtonDeepU(event) {
   };
 
   const triggerAlarmUi = (verdict = {}, originalPrompt = '') => {
-    const localFindings = saareLocalIsoScanU(originalPrompt);
-    verdict = {
+    const localFindings = scanLocalIso(originalPrompt);
+    const nextVerdict = {
       ...verdict,
-      sanitizedPrompt: verdict?.sanitizedPrompt || (localFindings.length ? saareLocalIsoRedactU(originalPrompt) : ''),
+      sanitizedPrompt:
+        verdict?.sanitizedPrompt ||
+        (localFindings.length > 0 ? redactLocalIso(originalPrompt) : ''),
       alarm: {
         ...(verdict?.alarm || {}),
         triggered: Boolean(verdict?.alarm?.triggered) || localFindings.length > 0,
-        severity: localFindings.length > 0 ? 'HIGH' : (verdict?.alarm?.severity || 'MEDIUM'),
-        iso42001_controls: Array.from(new Set([
-          ...((verdict?.alarm?.iso42001_controls) || []),
-          ...localFindings.map((f) => f.iso42001_control)
-        ])),
-        findings: [
-          ...((verdict?.alarm?.findings) || []),
-          ...localFindings
-        ]
+        severity:
+          localFindings.length > 0 ? 'HIGH' : verdict?.alarm?.severity || 'MEDIUM',
+        iso42001_controls: Array.from(
+          new Set([
+            ...(verdict?.alarm?.iso42001_controls || []),
+            ...localFindings.map((f) => f.iso42001_control)
+          ])
+        ),
+        findings: [...(verdict?.alarm?.findings || []), ...localFindings]
       }
     };
     if (typeof window.SAARE_L7_ALARM?.show === 'function') {
       try {
-        window.SAARE_L7_ALARM.show(verdict, {
+        window.SAARE_L7_ALARM.show(nextVerdict, {
           originalPrompt,
           tenantId: activeNodeConfig.tenantId
         });
-      } catch {
-        // No romper el flujo si falla el overlay
-      }
+      } catch {}
     }
   };
 
@@ -304,17 +480,42 @@ function saareFindSendButtonDeepU(event) {
     return false;
   };
 
-  const findPromptEditor = (target) => {
-    if (!target) return null;
-    if (
-      target.tagName === 'TEXTAREA' ||
-      target.tagName === 'INPUT' ||
-      target.isContentEditable ||
-      target.getAttribute?.('contenteditable') === 'true'
-    ) {
-      return target;
+  const collectEditablesDeep = (rootNode, out = []) => {
+    if (!rootNode) return out;
+    const nodes = rootNode.querySelectorAll
+      ? rootNode.querySelectorAll('textarea, input[type="text"], [contenteditable="true"]')
+      : [];
+    for (const el of nodes) out.push(el);
+    const all = rootNode.querySelectorAll ? rootNode.querySelectorAll('*') : [];
+    for (const host of all) {
+      if (host && host.shadowRoot) collectEditablesDeep(host.shadowRoot, out);
     }
-    const container = target.closest?.(
+    return out;
+  };
+
+  const findPromptEditor = (target = null) => {
+    const pathNodes = typeof target?.composedPath === 'function' ? target.composedPath() : [];
+    let seed =
+      pathNodes.find(
+        (n) =>
+          n &&
+          (n.tagName === 'TEXTAREA' ||
+            n.tagName === 'INPUT' ||
+            n.isContentEditable ||
+            n.getAttribute?.('contenteditable') === 'true')
+      ) || target;
+
+    if (
+      seed &&
+      (seed.tagName === 'TEXTAREA' ||
+        seed.tagName === 'INPUT' ||
+        seed.isContentEditable ||
+        seed.getAttribute?.('contenteditable') === 'true')
+    ) {
+      return seed;
+    }
+
+    const container = seed?.closest?.(
       'form, [role="form"], main, [data-testid*="composer" i], [data-testid*="prompt" i], [class*="composer" i], [class*="prompt" i], [class*="input" i]'
     );
     if (container) {
@@ -325,17 +526,36 @@ function saareFindSendButtonDeepU(event) {
         if (readElementValue(candidates[i]).trim()) return candidates[i];
       }
     }
+
     if (
       document.activeElement &&
       (document.activeElement.tagName === 'TEXTAREA' ||
+        document.activeElement.tagName === 'INPUT' ||
         document.activeElement.isContentEditable ||
         document.activeElement.getAttribute?.('contenteditable') === 'true')
     ) {
       return document.activeElement;
     }
-    const allEditables = saareCollectEditablesDeepU(document);
+
+    const allEditables = collectEditablesDeep(document);
     for (let i = allEditables.length - 1; i >= 0; i -= 1) {
       if (readElementValue(allEditables[i]).trim()) return allEditables[i];
+    }
+    return allEditables[allEditables.length - 1] || null;
+  };
+
+  const findSendButtonDeep = (event) => {
+    const selectors =
+      'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]';
+    const direct = event.target?.closest?.(selectors);
+    if (direct) return direct;
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    for (const node of path) {
+      if (node && typeof node.matches === 'function' && node.matches(selectors)) return node;
+      if (node && typeof node.closest === 'function') {
+        const found = node.closest(selectors);
+        if (found) return found;
+      }
     }
     return null;
   };
@@ -343,8 +563,8 @@ function saareFindSendButtonDeepU(event) {
   const sendInspectionAttempt = (clean, userAction, originalText) =>
     new Promise((resolve) => {
       try {
+        const failClosed = activeNodeConfig.failClosed !== false;
         if (!chrome?.runtime?.sendMessage) {
-          const failClosed = activeNodeConfig.failClosed !== false;
           resolve({
             __transportError: true,
             decision: failClosed ? 'DENY' : 'ALLOW',
@@ -353,7 +573,7 @@ function saareFindSendButtonDeepU(event) {
             alarm: {
               triggered: failClosed,
               severity: failClosed ? 'HIGH' : 'INFO',
-              iso42001_controls: failClosed ? ['A.6.2', 'A.9.4'] : [],
+              iso42001_controls: failClosed ? ['A.6.2.6', 'A.9.4'] : [],
               rulesTriggered: failClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
             },
             error: 'chrome.runtime.sendMessage no disponible'
@@ -375,25 +595,23 @@ function saareFindSendButtonDeepU(event) {
             userEmail: activeNodeConfig.userEmail,
             sanitizationMode: mode,
             sanitization_mode: mode,
-            failClosed: activeNodeConfig.failClosed,
+            failClosed,
             origin: window.location.hostname
           },
           (response) => {
             if (chrome.runtime?.lastError || !response || !response.success) {
-              const failClosed =
-                response?.failClosed !== undefined
-                  ? Boolean(response.failClosed)
-                  : activeNodeConfig.failClosed !== false;
+              const resolvedFailClosed =
+                response?.failClosed !== undefined ? Boolean(response.failClosed) : failClosed;
               resolve({
                 __transportError: true,
-                decision: failClosed ? 'DENY' : 'ALLOW',
-                verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
+                decision: resolvedFailClosed ? 'DENY' : 'ALLOW',
+                verdict: resolvedFailClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
                 sanitizedPrompt: originalText,
                 alarm: {
-                  triggered: failClosed,
-                  severity: failClosed ? 'HIGH' : 'INFO',
-                  iso42001_controls: failClosed ? ['A.6.2', 'A.9.4'] : [],
-                  rulesTriggered: failClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
+                  triggered: resolvedFailClosed,
+                  severity: resolvedFailClosed ? 'HIGH' : 'INFO',
+                  iso42001_controls: resolvedFailClosed ? ['A.6.2.6', 'A.9.4'] : [],
+                  rulesTriggered: resolvedFailClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
                 },
                 error:
                   chrome.runtime?.lastError?.message ||
@@ -405,24 +623,18 @@ function saareFindSendButtonDeepU(event) {
             resolve(response.verdict || { decision: 'ALLOW', sanitizedPrompt: originalText });
           }
         );
-      } catch {
+      } catch (err) {
         const failClosed = activeNodeConfig.failClosed !== false;
         resolve({
           __transportError: true,
           decision: failClosed ? 'DENY' : 'ALLOW',
           verdict: failClosed ? 'FAIL_CLOSED_BLOCKED' : 'FAIL_OPEN_ALLOWED',
           sanitizedPrompt: originalText,
-          alarm: {
-            triggered: failClosed,
-            severity: failClosed ? 'HIGH' : 'INFO',
-            iso42001_controls: failClosed ? ['A.6.2', 'A.9.4'] : [],
-            rulesTriggered: failClosed ? ['AIMS_FAIL_CLOSED_TRIGGERED'] : []
-          }
+          error: err?.message || 'Error al contactar con el nodo L7'
         });
       }
     });
 
-  // Doble check: si la primera llamada falla por suspensión del worker o red transitoria, rehidrata config y reintenta una vez más
   const inspectExAnte = async (text, userAction) => {
     const clean = normalizeText(text).trim();
     if (!clean || clean.length < 2) {
@@ -442,74 +654,30 @@ function saareFindSendButtonDeepU(event) {
     return verdict;
   };
 
-  const handleUiSendInterception = async (event, userAction) => {
-    const editor = findPromptEditor(event.target);
-    if (editor && replayingElements.has(editor)) return;
-
-    const activeEl = document.activeElement;
-    const rawPrompt =
-      (editor ? readElementValue(editor) : '') ||
-      readElementValue(activeEl) ||
-      saareCollectEditablesDeepU(document).map((el) => readElementValue(el)).find((t) => saareLocalIsoScanU(t).length > 0) ||
-      '';
-    const localFindings = saareLocalIsoScanU(rawPrompt);
-    if (localFindings.length > 0) {
-      event.preventDefault();
-      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
-      event.stopPropagation();
-      try {
-        window.SAARE_L7_ALARM?.show?.({
-          decision: 'BLOCK',
-          verdict: 'RECHAZADO',
-          alarm: {
-            triggered: true,
-            severity: 'HIGH',
-            findings: localFindings,
-            iso42001_controls: localFindings.map((f) => f.iso42001_control)
-          },
-          sanitizedPrompt: saareLocalIsoRedactU(rawPrompt)
-        }, { originalPrompt: rawPrompt, tenantId: activeNodeConfig.tenantId });
-      } catch {}
+  const replaySubmission = (editor, sendBtn, userAction) => {
+    if (userAction === 'LLM_FORM_SUBMIT') {
+      const form = editor?.closest?.('form') || sendBtn?.closest?.('form');
+      if (form) {
+        if (typeof form.requestSubmit === 'function') {
+          form.requestSubmit();
+          return;
+        }
+        if (typeof form.submit === 'function') {
+          form.submit();
+          return;
+        }
+      }
+    }
+    if (sendBtn && typeof sendBtn.click === 'function') {
+      sendBtn.click();
       return;
     }
-
-    if (!editor) return;
-    if (!rawPrompt.trim() || rawPrompt.trim().length < 2) return;
-    if (wasRecentlyInspected(rawPrompt)) return;
-
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    markInspected(rawPrompt);
-
-    const verdict = await inspectExAnte(rawPrompt, userAction);
-    const decision = String(verdict?.decision || 'ALLOW').toUpperCase();
-    const sanitized =
-      typeof verdict?.sanitizedPrompt === 'string' && verdict.sanitizedPrompt.trim()
-        ? verdict.sanitizedPrompt
-        : rawPrompt;
-
-    if (
-      Boolean(verdict?.alarm?.triggered) ||
-      decision === 'DENY' ||
-      decision === 'BLOCK' ||
-      sanitized !== rawPrompt
-    ) {
-      triggerAlarmUi(verdict, rawPrompt);
-    }
-
-    if (decision === 'DENY' || decision === 'BLOCK' || decision === 'CANCEL') {
+    const form = editor?.closest?.('form');
+    if (form && typeof form.requestSubmit === 'function') {
+      form.requestSubmit();
       return;
     }
-
-    if (sanitized !== rawPrompt) {
-      writeElementValue(editor, sanitized);
-    }
-
-    replayingElements.add(editor);
-    markInspected(sanitized);
-    setTimeout(() => replayingElements.delete(editor), 450);
-
-    if (userAction === 'LLM_KEY_ENTER') {
+    if (editor) {
       editor.dispatchEvent(
         new KeyboardEvent('keydown', {
           key: 'Enter',
@@ -520,32 +688,84 @@ function saareFindSendButtonDeepU(event) {
           cancelable: true
         })
       );
-    } else if (userAction === 'LLM_FORM_SUBMIT') {
-      const form = editor.closest?.('form');
-      if (form) {
-        if (typeof form.requestSubmit === 'function') {
-          form.requestSubmit();
-        } else if (typeof form.submit === 'function') {
-          form.submit();
-        }
-      }
-    } else if (userAction === 'LLM_SEND_CLICK') {
-      const sendBtn = event.target?.closest?.(
-        'button[type="submit"], button[aria-label*="send" i], button[aria-label*="enviar" i], button[data-testid*="send" i], [role="button"][aria-label*="send" i], [role="button"][aria-label*="enviar" i]'
-      );
-      if (sendBtn && typeof sendBtn.click === 'function') {
-        sendBtn.click();
-      }
     }
+  };
+
+  const handleUiSendInterception = async (event, userAction, sendBtn = null) => {
+    const editor = findPromptEditor(event.target);
+    if (editor && replayingElements.has(editor)) return;
+
+    const rawPrompt =
+      (editor ? readElementValue(editor) : '') ||
+      readElementValue(document.activeElement) ||
+      '';
+
+    if (!rawPrompt.trim() || rawPrompt.trim().length < 2) return;
+    if (wasRecentlyInspected(rawPrompt)) return;
+
+    const localFindings = scanLocalIso(rawPrompt);
+
+    event.preventDefault();
+    if (typeof event.stopImmediatePropagation === 'function') {
+      event.stopImmediatePropagation();
+    }
+    event.stopPropagation();
+    markInspected(rawPrompt);
+
+    const verdict = await inspectExAnte(rawPrompt, userAction);
+    let decision = String(verdict?.decision || 'ALLOW').toUpperCase();
+    let sanitized =
+      typeof verdict?.sanitizedPrompt === 'string' && verdict.sanitizedPrompt.trim()
+        ? verdict.sanitizedPrompt
+        : localFindings.length > 0
+          ? redactLocalIso(rawPrompt)
+          : rawPrompt;
+
+    const hasSensitive =
+      localFindings.length > 0 ||
+      Boolean(verdict?.alarm?.triggered) ||
+      decision === 'DENY' ||
+      decision === 'BLOCK' ||
+      sanitized !== rawPrompt;
+
+    if (hasSensitive) {
+      triggerAlarmUi(verdict, rawPrompt);
+      if (decision === 'DENY' || decision === 'BLOCK') {
+        return;
+      }
+      const chosen = await openSensitiveDecisionModal(rawPrompt);
+      if (chosen.action === 'CANCEL') {
+        return;
+      }
+      sanitized = chosen.text;
+      decision = 'ALLOW';
+    }
+
+    if (editor && sanitized !== rawPrompt) {
+      writeElementValue(editor, sanitized);
+    }
+
+    if (editor) {
+      replayingElements.add(editor);
+      setTimeout(() => replayingElements.delete(editor), 500);
+    }
+    markInspected(sanitized);
+    replaySubmission(editor, sendBtn, userAction);
   };
 
   window.addEventListener(
     'keydown',
     (event) => {
-      if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
+      if (
+        event.key !== 'Enter' ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey
+      ) {
         return;
       }
-      void handleUiSendInterception(event, 'LLM_KEY_ENTER');
+      void handleUiSendInterception(event, 'LLM_KEY_ENTER', null);
     },
     true
   );
@@ -553,7 +773,7 @@ function saareFindSendButtonDeepU(event) {
   window.addEventListener(
     'submit',
     (event) => {
-      void handleUiSendInterception(event, 'LLM_FORM_SUBMIT');
+      void handleUiSendInterception(event, 'LLM_FORM_SUBMIT', null);
     },
     true
   );
@@ -561,18 +781,58 @@ function saareFindSendButtonDeepU(event) {
   window.addEventListener(
     'click',
     (event) => {
-      const sendBtn = saareFindSendButtonDeepU(event);
+      const sendBtn = findSendButtonDeep(event);
       if (!sendBtn) return;
-      void handleUiSendInterception(event, 'LLM_SEND_CLICK');
+      void handleUiSendInterception(event, 'LLM_SEND_CLICK', sendBtn);
     },
     true
   );
-  window.addEventListener(
-    'pointerdown',
-    (event) => {
-      const sendBtn = saareFindSendButtonDeepU(event);
-      if (!sendBtn) return;
-      void handleUiSendInterception(event, 'LLM_SEND_POINTERDOWN');
+
+  document.addEventListener(
+    'change',
+    async (e) => {
+      const input = e?.target;
+      if (!input || input.type !== 'file' || !input.files?.length) return;
+      const file = input.files[0];
+      if (!file || file.size > 512000) return;
+      if (!/\.(txt|csv|json|md|log|xml|yaml|yml)$/i.test(file.name || '')) return;
+
+      try {
+        const content = await file.text();
+        const findings = scanLocalIso(content);
+        if (findings.length > 0) {
+          e.preventDefault();
+          if (typeof e.stopImmediatePropagation === 'function') {
+            e.stopImmediatePropagation();
+          }
+          e.stopPropagation();
+
+          triggerAlarmUi(
+            {
+              decision: 'BLOCK',
+              verdict: 'ARCHIVO_SENSIBLE',
+              sanitizedPrompt: redactLocalIso(content),
+              alarm: {
+                triggered: true,
+                severity: 'HIGH',
+                findings,
+                iso42001_controls: findings.map((f) => f.iso42001_control)
+              }
+            },
+            content
+          );
+
+          const chosen = await openSensitiveDecisionModal(content);
+          if (chosen.action === 'CANCEL') {
+            input.value = '';
+            return;
+          }
+          const editor = findPromptEditor(input);
+          if (editor && chosen.text) {
+            writeElementValue(editor, chosen.text);
+          }
+        }
+      } catch {}
     },
     true
   );
@@ -679,22 +939,4 @@ function saareFindSendButtonDeepU(event) {
               const nextBody = JSON.stringify(parsed);
               rememberBodyBypass(bodyStr);
               rememberBodyBypass(nextBody);
-              markInspected(verdict.sanitizedPrompt);
-              const nextInit = applyNodeHeadersToInit({ ...(init || {}), body: nextBody });
-              return nativeFetch(input, nextInit);
-            }
-            rememberBodyBypass(bodyStr);
-          }
-        }
-
-        if (isSaareTarget && init) {
-          return nativeFetch(input, applyNodeHeadersToInit(init));
-        }
-      } catch {
-        // Cuerpos no JSON pasan al flujo nativo
-      }
-      return nativeFetch(...args);
-    };
-  }
-})();
-
+              markInspected(verdict.sanitizedPrompt
