@@ -1,7 +1,19 @@
 // control-plane/scripts/generar_despacho.js — Generador de Dossiers y Paquetes de Evidencias (SGP 1.0 / v8.4)
-import { computeSha256, EnterpriseKeyManager } from "../src/services/keyManager.js";
-import { dispatchWebhookEvent } from "../src/services/subsidiesWebhook.js";
-import { registerEvidenceInSafeCreative } from "../src/services/safeCreativeClient.js";
+import { computeSha256, EnterpriseKeyManager } from "../src/api/services/keyManager.js";
+import { registerEvidenceInSafeCreative } from "../src/api/services/safeCreativeClient.js";
+
+async function dispatchWebhookEvent(tenantId, payload = {}, env = {}) {
+  const webhookUrl = env?.SUBSIDIES_WEBHOOK_URL || process.env?.SUBSIDIES_WEBHOOK_URL || "";
+  if (!webhookUrl) {
+    return { delivered: false, skipped: true, reason: "NO_SUBSIDIES_WEBHOOK_URL", tenantId, eventType: payload?.event_type || null };
+  }
+  const res = await fetch(webhookUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tenantId, ...payload })
+  });
+  return { delivered: res.ok, status: res.status };
+}
 
 /**
  * Catálogo de plantillas de subvención y líneas de financiación admitidas
