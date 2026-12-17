@@ -8,8 +8,8 @@ export async function runIntegrityExperiment(iterations = 1000) {
   for (let i = 0; i < iterations; i++) {
     const base = `SAARE-EVIDENCE-${i}`;
     const mutated = `${base}-TAMPERED`;
-    const hBase = sha256Hex(base);
-    const hMut = sha256Hex(mutated);
+    const hBase = await sha256Hex(base);
+    const hMut = await sha256Hex(mutated);
     if (hBase !== hMut) detected += 1;
     if (i < 5) samples.push({ index: i, hBase, hMut });
   }
@@ -48,3 +48,4 @@ if (import.meta.url === `file://${process.argv[1].replace(/\\/g, "/")}`) {
   console.log(JSON.stringify(res, null, 2));
   process.exit(res.dossier.accepted ? 0 : 1);
 }
+

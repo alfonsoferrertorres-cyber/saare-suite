@@ -12,7 +12,7 @@ export async function runLatencyExperiment(iterations = 500, maxP95Ms = 5.0) {
   for (let i = 0; i < iterations; i++) {
     const t0 = process.hrtime.bigint();
     const payload = JSON.stringify({ seq: i, tenant: "ENTERPRISE", marker: "SAARE-LATENCY" });
-    void sha256Hex(payload);
+    await sha256Hex(payload);
     const dtMs = Number(process.hrtime.bigint() - t0) / 1e6;
     samplesMs.push(dtMs);
   }
@@ -63,3 +63,4 @@ if (import.meta.url === `file://${process.argv[1].replace(/\\/g, "/")}`) {
   console.log(JSON.stringify(res, null, 2));
   process.exit(res.dossier.accepted ? 0 : 1);
 }
+
