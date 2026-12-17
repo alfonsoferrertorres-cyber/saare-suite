@@ -326,6 +326,7 @@ export function useVolatileSession(options: UseVolatileSessionOptions = {}) {
     setDictionaryEntries([]);
     setLastReport(null);
     setLastStreamStats(null);
+    setQuarantineAlerts([]);
 
     return summary;
   }, [
