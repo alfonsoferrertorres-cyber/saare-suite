@@ -283,6 +283,21 @@ export default function OfficialReportModal({
     return isValidTenantCode(raw) ? sanitizeTenantCode(raw) : '';
   }, [propTenantId, reportData]);
 
+  const merkleRoot = String(
+    reportData?.merkleRoot ??
+      reportData?.merkle_root ??
+      evidence?.merkleRoot ??
+      evidence?.merkle_root ??
+      ''
+  ).trim();
+  const signature = String(
+    reportData?.signature ??
+      reportData?.ed25519Signature ??
+      evidence?.ed25519Signature ??
+      evidence?.cryptoSeal ??
+      ''
+  ).trim();
+
   const mappedVaultProps = useMemo(() => {
     const rawList = Array.isArray(reportData?.evidences)
       ? reportData.evidences
@@ -325,21 +340,7 @@ export default function OfficialReportModal({
     return single ? [single] : [];
   }, [reportData, evidence]);
 
-  const merkleRoot = String(
-    reportData?.merkleRoot ??
-      reportData?.merkle_root ??
-      evidence?.merkleRoot ??
-      evidence?.merkle_root ??
-      ''
-  ).trim();
 
-  const signature = String(
-    reportData?.signature ??
-      reportData?.ed25519Signature ??
-      evidence?.ed25519Signature ??
-      evidence?.cryptoSeal ??
-      ''
-  ).trim();
 
   const tsaRecord = String(
     reportData?.tsaRecord ??
