@@ -1,6 +1,5 @@
 // apps/saare-console/src/components/HeaderTenantSelector.jsx
-import React, { useId, useMemo } from 'react';
-import { useTenant } from '../context/TenantContext';
+import React, { useId, useMemo, useState } from 'react';
 
 const normalizeTenantId = (raw = '') =>
   String(raw || '')
@@ -26,11 +25,28 @@ const normalizeOption = (item) => {
   return null;
 };
 
-export const HeaderTenantSelector = ({ availableTenants = [] }) => {
-  const selectId = useId();
-  const { activeTenant, updateTenant } = useTenant();
+const readInitialTenant = (propTenant) => {
+  if (propTenant) return normalizeTenantId(propTenant);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const stored = window.localStorage.getItem('saare_tenant_domain') || window.localStorage.getItem('saare_tenant') || '';
+      return normalizeTenantId(stored);
+    }
+  } catch {
+    // ignorar acceso restringido a storage
+  }
+  return '';
+};
 
-  const normalizedActiveTenant = normalizeTenantId(activeTenant);
+export const HeaderTenantSelector = ({
+  availableTenants = [],
+  activeTenant: propActiveTenant = '',
+  onTenantChange = null
+}) => {
+  const selectId = useId();
+  const [localTenant, setLocalTenant] = useState(() => readInitialTenant(propActiveTenant));
+
+  const currentTenant = propActiveTenant ? normalizeTenantId(propActiveTenant) : localTenant;
 
   const options = useMemo(() => {
     const map = new Map();
@@ -43,20 +59,28 @@ export const HeaderTenantSelector = ({ availableTenants = [] }) => {
       }
     }
 
-    if (normalizedActiveTenant && !map.has(normalizedActiveTenant)) {
-      map.set(normalizedActiveTenant, {
-        id: normalizedActiveTenant,
-        name: String(activeTenant || normalizedActiveTenant).trim() || normalizedActiveTenant
+    if (currentTenant && !map.has(currentTenant)) {
+      map.set(currentTenant, {
+        id: currentTenant,
+        name: currentTenant
       });
     }
 
     return Array.from(map.values());
-  }, [availableTenants, activeTenant, normalizedActiveTenant]);
+  }, [availableTenants, currentTenant]);
 
   const handleChange = (e) => {
     const nextValue = normalizeTenantId(e.target.value);
-    if (typeof updateTenant === 'function') {
-      updateTenant(nextValue);
+    setLocalTenant(nextValue);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage && nextValue) {
+        window.localStorage.setItem('saare_tenant_domain', nextValue);
+      }
+    } catch {
+      // ignorar acceso restringido a storage
+    }
+    if (typeof onTenantChange === 'function') {
+      onTenantChange(nextValue);
     }
   };
 
@@ -70,7 +94,7 @@ export const HeaderTenantSelector = ({ availableTenants = [] }) => {
       </label>
       <select
         id={selectId}
-        value={normalizedActiveTenant}
+        value={currentTenant}
         onChange={handleChange}
         disabled={options.length === 0}
         className="bg-transparent text-emerald-400 font-semibold mt-1 focus:outline-none cursor-pointer disabled:opacity-60"
