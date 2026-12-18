@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import pdfGeneratorService, { generatePdfFromElement } from '../services/pdfGeneratorService';
+import { sanitizeTenantCode, isValidTenantCode } from '../services/api/apiService';
+import { generateVirginizedGovernancePackage } from '../services/governanceTemplatesEngine';
+import { mapGovernancePackageToReportProps } from '../services/reportTemplateMapper';
+import { VaultReportTemplate } from './reports/VaultReportTemplate';
 
 const LOGGED_OUT_FLAG_KEY = 'saare_explicit_logout';
 
@@ -270,6 +274,49 @@ export default function OfficialReportModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  const cleanTenant = useMemo(() => {
+    const raw =
+      propTenantId ||
+      reportData?.tenantId ||
+      reportData?.tenant_id ||
+      '';
+    return isValidTenantCode(raw) ? sanitizeTenantCode(raw) : '';
+  }, [propTenantId, reportData]);
+
+  const mappedVaultProps = useMemo(() => {
+    const rawList = Array.isArray(reportData?.evidences)
+      ? reportData.evidences
+      : reportData?.evidence
+        ? [reportData.evidence]
+        : [];
+    const scoped = cleanTenant
+      ? rawList.filter((ev) => {
+          if (!ev || typeof ev !== 'object') return false;
+          const evTenant =
+            ev.tenantId || ev.tenant || ev.tenant_id || ev.raw?.tenant_id || ev.raw?.tenant || '';
+          return sanitizeTenantCode(evTenant) === cleanTenant;
+        })
+      : [];
+
+    const pkg = generateVirginizedGovernancePackage({
+      tenantId: cleanTenant,
+      userEmail,
+      evidences: scoped
+    });
+
+    const { vault } = mapGovernancePackageToReportProps(pkg, {
+      vault: {
+        audit_id: reportData?.auditId || reportData?.audit_id || undefined,
+        tenant_id: cleanTenant || undefined,
+        tenantId: cleanTenant || undefined,
+        operator_email: userEmail || undefined,
+        merkle_root: merkleRoot || undefined
+      }
+    });
+
+    return vault;
+  }, [cleanTenant, userEmail, reportData, merkleRoot]);
+
   const auditEvidences = useMemo(() => {
     if (Array.isArray(reportData?.evidences) && reportData.evidences.length > 0) {
       return reportData.evidences.map(normalizeEvidenceItem).filter(Boolean);
@@ -354,6 +401,9 @@ export default function OfficialReportModal({
       style={styles.backdrop}
     >
       <div id="official-report-document" style={styles.modal}>
+        <div style={{ marginBottom: '20px' }}>
+          <VaultReportTemplate id="vault-report-certificate-view" data={mappedVaultProps} />
+        </div>
         <header style={styles.header}>
           <div>
             <h1 id="official-report-modal-title" style={styles.title}>

@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import { generatePdfFromElement } from '../services/pdfGeneratorService';
+import { generateVirginizedGovernancePackage } from '../services/governanceTemplatesEngine';
+import { mapGovernancePackageToReportProps } from '../services/reportTemplateMapper';
+import { GrcReportTemplate } from './reports/GrcReportTemplate';
 
 async function computeSha256Hex(input) {
   const encoded = new TextEncoder().encode(String(input ?? ''));
@@ -132,10 +135,26 @@ export function ReportExportModal({ isOpen = false, onClose, tenantId, evidences
       }
 
       if (exportFormat === 'PDF') {
+        const governancePkg = generateVirginizedGovernancePackage({
+          tenantId: safeTenantName,
+          evidences: enriched,
+          metrics: {
+            residualRiskLevel: null
+          }
+        });
+        const mappedTemplates = mapGovernancePackageToReportProps(governancePkg, {
+          grc: {
+            company_name: safeTenantName,
+            evaluation_date: exportTimestamp
+          }
+        });
+
         setPreparedSnapshot({
           exportTimestamp,
           bundleMerkleRoot,
-          evidences: enriched
+          evidences: enriched,
+          governancePkg,
+          mappedTemplates
         });
 
         await new Promise((resolve) => {
@@ -369,10 +388,14 @@ export function ReportExportModal({ isOpen = false, onClose, tenantId, evidences
             width: '800px',
             background: '#ffffff',
             color: '#0f172a',
-            padding: '40px',
+            padding: '24px',
             fontFamily: 'Arial, sans-serif'
           }}
         >
+          <GrcReportTemplate
+            id="grc-report-draft-template"
+            data={preparedSnapshot?.mappedTemplates?.grc || { company_name: safeTenantName, evaluation_date: pdfIssuedAt }}
+          />
           <h1
             style={{
               color: '#0284c7',

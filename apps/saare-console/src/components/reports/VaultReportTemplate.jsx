@@ -1,17 +1,25 @@
 import React from 'react';
-import { useTenant } from '../context/TenantContext';
 
 const formatUtcIso = (value) => {
   if (!value) return new Date().toISOString();
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString();
+  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
 };
 
-export const VaultReportTemplate = ({ data, id = 'vault-report-template' }) => {
-  const { session, activeTenant } = useTenant() || {};
+export const VaultReportTemplate = ({
+  data,
+  id = 'vault-report-template',
+  tenantId = '',
+  operatorEmail = ''
+}) => {
+  const tenantDomain =
+    data?.tenant_id ??
+    data?.tenantId ??
+    (String(tenantId || '').trim() || 'N/A');
 
-  const tenantDomain = data?.tenant_id ?? data?.tenantId ?? activeTenant ?? session?.tenantId ?? 'N/A';
-  const userEmail = data?.operator_email ?? session?.email ?? 'N/A';
+  const resolvedOperator =
+    data?.operator_email ??
+    (String(operatorEmail || '').trim() || 'N/A');
 
   return (
     <div
@@ -26,7 +34,7 @@ export const VaultReportTemplate = ({ data, id = 'vault-report-template' }) => {
         <h2 className="font-semibold text-sm border-b pb-1 mb-2">1. CABECERA DE CUSTODIA Y AUDITORÍA</h2>
         <p><strong>ID de Verificación:</strong> {data?.audit_id ?? 'N/A'}</p>
         <p><strong>Organización / Tenant:</strong> {tenantDomain}</p>
-        <p><strong>Operador Custodio:</strong> {userEmail}</p>
+        <p><strong>Operador Custodio:</strong> {resolvedOperator}</p>
         <p><strong>Nodo Auditor Autorizado:</strong> {data?.audit_node ?? 'N/A'}</p>
         <p><strong>Fecha y Hora (UTC):</strong> {formatUtcIso(data?.timestamp)}</p>
         <p>

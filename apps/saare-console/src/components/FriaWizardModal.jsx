@@ -1,11 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api/legacyApi';
+import { sanitizeTenantCode, isValidTenantCode } from '../services/api/apiService';
 import pdfGeneratorService, { generatePdfFromElement } from '../services/pdfGeneratorService';
+import { generateVirginizedGovernancePackage } from '../services/governanceTemplatesEngine';
+import { mapGovernancePackageToReportProps } from '../services/reportTemplateMapper';
+import { FriaReportTemplate } from './reports/FriaReportTemplate';
 
-export default function FriaWizardModal({ isOpen = false, onClose, onGenerate, friaData }) {
+export default function FriaWizardModal({
+  isOpen = false,
+  onClose,
+  onGenerate,
+  friaData,
+  tenantId: propTenantId = '',
+  userEmail: propUserEmail = ''
+}) {
   const currentUser = api?.getCurrentUser?.() || {};
-  const userEmail = currentUser.email || '';
-  const tenantDomain = currentUser.tenantId || friaData?.tenantId || 'NO_DEFINIDO';
+  const resolvedEmail = String(propUserEmail || currentUser.email || '').trim();
+  const rawTenant = propTenantId || currentUser.tenantId || friaData?.tenantId || '';
+  const cleanTenant = isValidTenantCode(rawTenant) ? sanitizeTenantCode(rawTenant) : '';
+  const tenantDomain = cleanTenant || 'NO_DEFINIDO';
 
   if (!isOpen) return null;
 
@@ -47,7 +60,7 @@ export default function FriaWizardModal({ isOpen = false, onClose, onGenerate, f
 
     try {
       if (pdfGeneratorService && typeof pdfGeneratorService.generateFromElement === 'function') {
-        await pdfGeneratorService.generateFromElement('fria-report-document', { filename });
+        await pdfGeneratorService.generateFromElement('fria-report-document', { filename, tenantId: cleanTenant });
       } else if (typeof generatePdfFromElement === 'function') {
         await generatePdfFromElement('fria-report-document', filename);
       } else if (typeof window !== 'undefined') {
@@ -71,6 +84,36 @@ export default function FriaWizardModal({ isOpen = false, onClose, onGenerate, f
     merkleRoot: '',
     signature: ''
   };
+
+  const scopedEvidences = Array.isArray(friaData?.evidences)
+    ? friaData.evidences.filter((ev) => {
+        if (!ev || typeof ev !== 'object' || !cleanTenant) return false;
+        const rawEvTenant =
+          ev.tenantId || ev.tenant || ev.tenant_id || ev.raw?.tenant_id || ev.raw?.tenant || '';
+        return sanitizeTenantCode(rawEvTenant) === cleanTenant;
+      })
+    : [];
+
+  const friaGovernancePkg = generateVirginizedGovernancePackage({
+    tenantId: cleanTenant,
+    userEmail: resolvedEmail,
+    evidences: scopedEvidences
+  });
+
+  const { fria: mappedFriaProps } = mapGovernancePackageToReportProps(friaGovernancePkg, {
+    fria: {
+      use_case_name: useCaseName.trim() || friaData?.systemName || friaData?.use_case_name || undefined,
+      department: department.trim() || friaData?.department || undefined,
+      risk_category: highRiskCategory || friaData?.aiCategory || friaData?.risk_category || undefined,
+      human_oversight_type: humanOversight.trim() || friaData?.humanOversightMode || undefined,
+      oversight_description: friaData?.purpose || undefined,
+      impact_bias: aiModel.trim() ? ("Modelo evaluado: " + aiModel.trim()) : undefined,
+      affected_rights: friaData?.affectedGroups || undefined,
+      mitigation_controls: friaData?.mitigationMeasures || undefined,
+      compliance_status: friaData?.riskLevel || undefined,
+      signature_hash: friaData?.merkleRoot || friaData?.signature || undefined
+    }
+  });
 
   if (typeof onGenerate === 'function' && !friaData) {
     return (
@@ -238,6 +281,9 @@ export default function FriaWizardModal({ isOpen = false, onClose, onGenerate, f
           border: '1px solid #e2e8f0'
         }}
       >
+        <div style={{ marginBottom: '20px' }}>
+          <FriaReportTemplate id="fria-report-template-view" data={mappedFriaProps} />
+        </div>
         <div
           style={{
             borderBottom: '2px solid #059669',
@@ -275,7 +321,7 @@ export default function FriaWizardModal({ isOpen = false, onClose, onGenerate, f
               <strong style={{ color: '#1e293b' }}>Tenant:</strong> {tenantDomain}
             </div>
             <div>
-              <strong style={{ color: '#1e293b' }}>Evaluador:</strong> {userEmail || 'No especificado'}
+              <strong style={{ color: '#1e293b' }}>Evaluador:</strong> {resolvedEmail || 'No especificado'}
             </div>
             <div>
               <strong style={{ color: '#1e293b' }}>Fecha:</strong> {new Date().toLocaleDateString()}
