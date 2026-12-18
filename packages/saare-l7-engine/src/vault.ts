@@ -72,9 +72,11 @@ export class VolatileSessionVault {
 
   private async hmacSha256Bytes(message: string): Promise<Uint8Array> {
     const enc = new TextEncoder();
+    const saltBuffer = new Uint8Array(this.saltBytes.byteLength);
+    saltBuffer.set(this.saltBytes);
     const key = await globalThis.crypto.subtle.importKey(
       "raw",
-      this.saltBytes,
+      saltBuffer,
       { name: "HMAC", hash: "SHA-256" },
       false,
       ["sign"]
