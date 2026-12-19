@@ -1,7 +1,15 @@
 import React, { useState, useMemo } from 'react';
 import { StatusPill, ProgressBar } from '../../components/SharedUI';
+import { useConsole } from '../../config/context/ConsoleContext';
 import { useExtensionBridge } from '../../hooks/useExtensionBridge';
 import { sanitizeTenantCode, isValidTenantCode } from '../../services/api/apiService';
+
+const ROUTE_ALIASES = {
+  overview: ['overview', 'summary', 'dashboard'],
+  evidence: ['evidence', 'evidences', 'forensics', 'vault'],
+  runtime: ['runtime', 'security', 'l7', 'secops'],
+  governance: ['governance', 'compliance', 'grc', 'matrix']
+};
 
 function readIssuedSeatsCount(tenantCode) {
   if (!tenantCode) return 0;
@@ -22,6 +30,8 @@ export default function OverviewView({
   onRevokeSeat,
   onNavigateTab
 }) {
+  const consoleCtx = typeof useConsole === 'function' ? useConsole() : null;
+
   const normalizedTenant = useMemo(() => {
     const clean = sanitizeTenantCode(tenantId || '');
     return isValidTenantCode(tenantId || '') ? clean : '';
@@ -64,8 +74,28 @@ export default function OverviewView({
   );
 
   const handleNavigate = (routeKey) => {
-    if (typeof onNavigateTab !== 'function') return;
-    onNavigateTab(String(routeKey || '').toLowerCase());
+    const raw = String(routeKey || '').trim().toLowerCase();
+    if (!raw) return;
+
+    const routeList = Array.isArray(consoleCtx?.routeList) ? consoleCtx.routeList : [];
+    const candidates = new Set([raw, ...(ROUTE_ALIASES[raw] || [])]);
+
+    const matched = routeList.find((r) => {
+      const id = String(r?.id || '').replace(/^\/+/, '').toLowerCase();
+      const path = String(r?.path || '').replace(/^\/+/, '').toLowerCase();
+      return candidates.has(id) || candidates.has(path);
+    });
+
+    const target = matched?.raw ?? matched?.id ?? matched?.path ?? matched ?? raw;
+
+    if (typeof onNavigateTab === 'function') {
+      onNavigateTab(target);
+      return;
+    }
+
+    if (typeof consoleCtx?.navigateTo === 'function') {
+      consoleCtx.navigateTo(target);
+    }
   };
 
   const handleRevokeClick = async (e) => {
