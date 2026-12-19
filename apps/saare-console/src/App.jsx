@@ -1325,7 +1325,6 @@ function SaareConsoleContent() {
       userRole={userRole}
       activeRoute={ctxActiveRoute}
       onNavigate={navigateTo}
-      onNavigateTab={navigateTo}
       onSelectTenant={(nextTenant) => {
         const clean = sanitizeTenantCode(nextTenant);
         if (!clean) return;
@@ -1363,6 +1362,7 @@ function SaareConsoleContent() {
           onOpenExportModal={() => setShowExportModal(true)}
           onSelectJson={setSelectedJson}
           onSelectEvidenceForPdf={setSelectedEvidenceForPdf}
+          onNavigateTab={navigateTo}
         />
       )}
 
