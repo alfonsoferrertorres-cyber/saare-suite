@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ConsoleProvider, useConsole } from './config/context/ConsoleContext';
 import ConsoleShell from './features/ConsoleShell';
 import OverviewView from './features/overview/OverviewView';
@@ -1325,6 +1325,7 @@ function SaareConsoleContent() {
       userRole={userRole}
       activeRoute={ctxActiveRoute}
       onNavigate={navigateTo}
+      onNavigateTab={navigateTo}
       onSelectTenant={(nextTenant) => {
         const clean = sanitizeTenantCode(nextTenant);
         if (!clean) return;
