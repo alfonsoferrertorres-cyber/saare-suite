@@ -40,6 +40,13 @@ const ROLE_LABELS = {
   READ_ONLY: 'Read Only'
 };
 
+const ROUTE_ALIASES = {
+  overview: ['overview', 'summary', 'dashboard'],
+  evidence: ['evidence', 'evidences', 'forensics', 'vault'],
+  runtime: ['runtime', 'security', 'l7', 'secops'],
+  governance: ['governance', 'compliance', 'grc', 'matrix']
+};
+
 function toSafeText(value, fallback = '') {
   if (value === null || value === undefined) return fallback;
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
@@ -79,17 +86,56 @@ function formatRoleLabel(role) {
   return ROLE_LABELS[clean] || clean.replace(/_/g, ' ');
 }
 
-export default function ConsoleShell({ sanitizationMode, onChangeSanitizationMode,
+function resolveRouteTarget(route, routeList = [], fallbackNavigate) {
+  if (route && typeof route === 'object') {
+    return route.id || route.path || route;
+  }
+
+  const raw = String(route || '').trim();
+  if (!raw) return route;
+
+  const cleanSlug = raw.replace(/^\/+/, '').toLowerCase();
+  const candidates = new Set([cleanSlug]);
+
+  for (const [key, aliases] of Object.entries(ROUTE_ALIASES)) {
+    if (key === cleanSlug || aliases.includes(cleanSlug)) {
+      candidates.add(key);
+      aliases.forEach((a) => candidates.add(a));
+    }
+  }
+
+  const matched = routeList.find((item) => {
+    const itemId = String(item?.id || '').replace(/^\/+/, '').toLowerCase();
+    const itemPath = String(item?.path || '').replace(/^\/+/, '').toLowerCase();
+    return candidates.has(itemId) || candidates.has(itemPath);
+  });
+
+  if (matched) {
+    return matched.raw ?? matched.id ?? matched.path;
+  }
+
+  if (typeof fallbackNavigate === 'function') {
+    return raw;
+  }
+
+  return raw;
+}
+
+export default function ConsoleShell({
+  sanitizationMode,
+  onChangeSanitizationMode,
   children,
   detailPanel = null,
   onLinkNode,
   onLogout,
+  onNavigate = null,
+  onNavigateTab = null,
   headerActions = null,
   logoSrc = defaultSaareLogo,
-    deployNodeActions = [],
-    showDeployHubModal = false,
-    onCloseDeployHub = null
-  }) {
+  deployNodeActions = [],
+  showDeployHubModal = false,
+  onCloseDeployHub = null
+}) {
   const {
     tenantId,
     userEmail,
@@ -121,12 +167,31 @@ export default function ConsoleShell({ sanitizationMode, onChangeSanitizationMod
     setLogoLoadFailed(false);
   }, [logoSrc]);
 
+  const safeRouteList = Array.isArray(routeList)
+    ? routeList.map((r, idx) => ({
+        raw: r,
+        id: toSafeText(r?.id, `route-${idx}`),
+        label: toSafeText(r?.label ?? r?.name ?? r?.id, `Módulo ${idx + 1}`),
+        description: toSafeText(r?.description, ''),
+        path: toSafeText(r?.path, '/overview')
+      }))
+    : [];
+
   const handleNavigate = (route) => {
     if (typeof setMobileNavOpen === 'function') {
       setMobileNavOpen(false);
     }
+    const target = resolveRouteTarget(route, safeRouteList, navigateTo || onNavigateTab || onNavigate);
     if (typeof navigateTo === 'function') {
-      navigateTo(route);
+      navigateTo(target);
+      return;
+    }
+    if (typeof onNavigateTab === 'function') {
+      onNavigateTab(target);
+      return;
+    }
+    if (typeof onNavigate === 'function') {
+      onNavigate(target);
     }
   };
 
@@ -153,16 +218,6 @@ export default function ConsoleShell({ sanitizationMode, onChangeSanitizationMod
       onLogout();
     }
   };
-
-  const safeRouteList = Array.isArray(routeList)
-    ? routeList.map((r, idx) => ({
-        raw: r,
-        id: toSafeText(r?.id, `route-${idx}`),
-        label: toSafeText(r?.label ?? r?.name ?? r?.id, `Módulo ${idx + 1}`),
-        description: toSafeText(r?.description, ''),
-        path: toSafeText(r?.path, '/overview')
-      }))
-    : [];
 
   const safeActiveRoute = activeRoute
     ? {
